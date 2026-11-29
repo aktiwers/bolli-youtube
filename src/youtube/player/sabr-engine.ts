@@ -37,7 +37,8 @@ import { base64Bytes, BufferedRange, FormatId, SabrAnswer, SabrReader, sabrReque
 import { streamRequest } from '../api/sabr-stream.js';
 import { Format, Sabr } from '../api/streams.js';
 import { youtubePage } from '../api/youtube.js';
-import { BEHIND_MB, BEHIND_S, bufferedEnd, decodeLoad, Engine, hopHole, jumpTarget, KEYFRAME_IN, landingBetween, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, RETRIES, roomAhead, seekTold, SPEED_BYTES, STILL_AHEAD, SWITCH_MIN_S, TICK_MS, TIMEOUT_MS, windowFrom } from './engine.js';
+import { aheadPace, BEHIND_MB, BEHIND_S, bufferedEnd, decodeLoad, Engine, hopHole, jumpTarget, KEYFRAME_IN, landingBetween, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, RETRIES, roomAhead, seekTold, SPEED_BYTES, STILL_AHEAD, SWITCH_MIN_S, TICK_MS, TIMEOUT_MS, windowFrom } from './engine.js';
+import { bufferedOf, durationOf, pace, timeOf, toContent } from './pace.js';
 import { framesFrom, trackScale, wholeFrames } from './containers.js';
 import { lineAnswered, networkFailed, onNetwork, stallWatch } from './networks.js';
 import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, spoilingFail } from './pipeline.js';
@@ -420,6 +421,11 @@ export class SabrEngine implements Engine {
     private speeds: number[] = [];
     /** Seeks get a window of their own (Engine.quick) */
     quick = false;
+    /** A start in the middle of a video that was playing (Engine.near: a speed or a format picked): it lands by the
+     * segment there as a jump past a skipped part does (startFrom), on the place itself where the keyframe after is
+     * not the sooner way on, not on the keyframe before (up to a segment, ~5 s, seen again: 2026-11-27 at a speed
+     * picked, 5.1 and 6.0 s back) */
+    near = false;
 
     /** onFail: 'expired', 'protection', 'sabr', 'network', 'media' */
     private onFail: (why: string) => void;
@@ -448,6 +454,7 @@ export class SabrEngine implements Engine {
             this.pending = startAt;
             this.snap = true;
             this.snapFrom = -1;
+            this.snapPast = this.near;
         } else {
             this.openWindow(0);
         }
@@ -503,7 +510,7 @@ export class SabrEngine implements Engine {
                 if (self.window && self.landed < 0 && !self.going && !self.played) {
                     self.played = true;
                     self.playedAt = Date.now();
-                    self.playedFrom = self.video.currentTime;
+                    self.playedFrom = timeOf(self.video);
                 }
             });
             self.on('timeupdate', function () { self.land(); });
@@ -628,12 +635,12 @@ export class SabrEngine implements Engine {
             return;
         }
         this.switchTo = null;
-        var t = this.video.currentTime;
+        var t = timeOf(this.video);
         var last = track.pieces[track.pieces.length - 1];
         var cut = last ? last.endMs / 1000 : t;
         if (!this.switchAfter) {
             for (var i = 0; i < track.pieces.length; i++) {
-                if (track.pieces[i].startMs / 1000 >= t + SWITCH_MIN_S) {
+                if (track.pieces[i].startMs / 1000 >= t + toContent(SWITCH_MIN_S)) {
                     cut = track.pieces[i].startMs / 1000;
                     break;
                 }
@@ -698,7 +705,7 @@ export class SabrEngine implements Engine {
             return;
         }
         this.soundTo = null;
-        var t = this.video.currentTime;
+        var t = timeOf(this.video);
         var at = t + this.soundAhead;
         var p = track.pieces[track.at(at)];
         var from: number;
@@ -725,7 +732,7 @@ export class SabrEngine implements Engine {
      * still has a lifted one's */
     realLength(): number {
         // (a lifted window's end stays the element's length until its buffers are idle: pipeline.ts setLengthSoon)
-        return this.window || this.length > 0 && this.video.duration < this.length - 0.5 ? this.length : 0;
+        return this.window || this.length > 0 && durationOf(this.video) < this.length - 0.5 ? this.length : 0;
     }
 
     /** A seek waits behind an earlier seek's window still up (its segments past that window are held back) */
@@ -808,14 +815,14 @@ export class SabrEngine implements Engine {
         var from = seek ? this.landed : this.playedFrom;
         var since = seek ? this.seekedAt : this.playedAt;
         var edge = this.within(this.window, from) || this.window;
-        if (v.currentTime > from + LIFT_S && (!seek || since > 0) && Date.now() - since >= LIFT_MS || v.currentTime > edge - LIFT_END_S) {
+        if (timeOf(v) > from + LIFT_S && (!seek || since > 0) && Date.now() - since >= LIFT_MS || timeOf(v) > edge - LIFT_END_S) {
             this.lift();
         }
     }
 
     /** Where the playhead is or is going (s; until the pipeline is in, currentTime may be the previous video's) */
     private get playhead(): number {
-        return this.pending >= 0 ? this.pending : this.pipe ? this.video.currentTime : this.startAt;
+        return this.pending >= 0 ? this.pending : this.pipe ? timeOf(this.video) : this.startAt;
     }
 
     /** Sends each track's next request when due: it needs more, has none in flight and the server's backoff is over (a
@@ -839,7 +846,7 @@ export class SabrEngine implements Engine {
         var now = Date.now();
         this.tracks.forEach(function (track) {
             var ahead = track.ahead(t);
-            if (!track.doneFrom(t) && roomAhead(ahead.end - t, ahead.bytes, self.most || READAHEAD_S) && !track.xhr && now >= track.waitUntil &&
+            if (!track.doneFrom(t) && roomAhead(ahead.end - t, ahead.bytes, self.most || READAHEAD_S * aheadPace()) && !track.xhr && now >= track.waitUntil &&
                 !(self.snap && track.kind === SOUND)) {
                 self.ask(track);
             }
@@ -854,7 +861,7 @@ export class SabrEngine implements Engine {
     /** Engine.readahead: at most this much is loaded ahead (a video loaded ahead of its start: what it holds), which
      * Auto judges what is loaded against (it had waited for 15 s ahead to step up, which never comes) */
     get readahead(): number {
-        return this.most || READAHEAD_S;
+        return this.most || READAHEAD_S * aheadPace();
     }
 
     private ask(track: Track): void {
@@ -879,6 +886,7 @@ export class SabrEngine implements Engine {
         var audio = this.tracks[1];
         var body = sabrRequest({
             playerMs: this.playhead * 1000,
+            rate: pace(),
             tracks: track.kind,
             video: video.id,
             audio: audio.id,
@@ -1138,7 +1146,7 @@ export class SabrEngine implements Engine {
 
     /** Failed request: retried after a delay while the buffer plays, else a 'network' failure */
     private retry(track: Track): void {
-        var ahead = bufferedEnd(this.video.buffered, this.video.currentTime) - this.video.currentTime;
+        var ahead = bufferedEnd(bufferedOf(this.video), timeOf(this.video)) - timeOf(this.video);
         if (++track.failures > RETRIES && ahead < STILL_AHEAD) {
             this.onFail('network');
             return;
@@ -1194,6 +1202,11 @@ export class SabrEngine implements Engine {
         });
         // Nothing new (attestation still pending, or nothing the track lacks): retried after a growing wait, a few times
         track.empty = taken || redirected ? 0 : track.empty + 1;
+        // (paced, with media buffered ahead of a picture that does not move on, the server rightly has nothing new: the
+        // picture is the TV's decoder's to move, which the player watches for, own-player.ts freezes; not YouTube's)
+        if (track.empty > EMPTY_ANSWERS && pace() !== 1 && bufferedEnd(bufferedOf(this.video), timeOf(this.video)) - timeOf(this.video) >= STILL_AHEAD) {
+            track.empty = EMPTY_ANSWERS;
+        }
         if (track.empty > EMPTY_ANSWERS) {
             this.onFail('sabr nothing came');
             return;
@@ -1841,16 +1854,16 @@ export class SabrEngine implements Engine {
         }
         // (a seek's window up: the landing is where this seek goes, also a hop's or a nudge's)
         if (this.landed >= 0) {
-            this.landed = this.video.currentTime;
+            this.landed = timeOf(this.video);
         }
-        this.restart(this.video.currentTime);
+        this.restart(timeOf(this.video));
         this.pump();
     }
 
     /** Over BEHIND_S or BEHIND_MB behind the playhead: trims to half, at a segment start, between appends (a segment
      * waiting on a full buffer does not block it) */
     private trim(): void {
-        var t = this.video.currentTime;
+        var t = timeOf(this.video);
         if (this.video.seeking || this.pending >= 0) {
             return;
         }
@@ -1884,7 +1897,7 @@ export class SabrEngine implements Engine {
 
     /** Signals end of stream once both formats have all their segments in */
     private endIfDone(): void {
-        var t = this.video.currentTime;
+        var t = timeOf(this.video);
         // (not while the last segment still comes in by its parts: counted from its first part, not in the queue)
         var all = this.tracks.every(function (track) { return track.doneFrom(t) && !track.queue.length && !track.streamed && !!track.sb && !track.sb.updating; });
         if (all && this.pipe && this.pipe.source.readyState === 'open') {

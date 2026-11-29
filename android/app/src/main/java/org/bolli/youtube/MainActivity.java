@@ -423,6 +423,128 @@ public class MainActivity extends Activity {
         return fps > 0 ? caps.areSizeAndRateSupported(width, height, fps) : caps.isSizeSupported(width, height);
     }
 
+    /** The video types the page asks about, as Android names them (videoType) */
+    private static final String[] VIDEO_TYPES = { "video/avc", "video/x-vnd.on2.vp9", "video/av01" };
+
+    /** A decoder of one of those types: whether it is in hardware, and what it takes */
+    private static final class Decoder {
+        final String type;
+        final boolean hardware;
+        final MediaCodecInfo.CodecCapabilities caps;
+
+        Decoder(String type, boolean hardware, MediaCodecInfo.CodecCapabilities caps) {
+            this.type = type;
+            this.hardware = hardware;
+            this.caps = caps;
+        }
+    }
+
+    /** The device's video decoders, read once (the list does not change while the app runs; reading it makes an
+     * object for every codec the device has, and asking one what it takes a copy of that: at every call of decodes
+     * before) */
+    private static volatile Decoder[] decoders;
+
+    private static Decoder[] decoders() {
+        Decoder[] list = decoders;
+        if (list == null) {
+            List<Decoder> found = new ArrayList<>();
+            for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (info.isEncoder()) {
+                    continue;
+                }
+                for (String type : info.getSupportedTypes()) {
+                    for (String asked : VIDEO_TYPES) {
+                        if (type.equalsIgnoreCase(asked)) {
+                            found.add(new Decoder(asked, inHardware(info), info.getCapabilitiesForType(type)));
+                        }
+                    }
+                }
+            }
+            list = decoders = found.toArray(new Decoder[0]);
+        }
+        return list;
+    }
+
+    /** Whether a decoder of this type (videoType), in hardware alone where hardware says so, takes a picture of this
+     * size at this frame rate (0: any) and names each of profiles (none: whatever it names) */
+    private static boolean decoder(String type, boolean hardware, int[] profiles, int width, int height, double fps) {
+        for (Decoder d : decoders()) {
+            if (!d.type.equals(type) || hardware && !d.hardware || !takes(d.caps.getVideoCapabilities(), width, height, fps)) {
+                continue;
+            }
+            boolean all = true;
+            for (int i = 0; all && i < profiles.length; i++) {
+                all = names(d.caps, profiles[i]);
+            }
+            if (all) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Android's type of a page's video codec (an MSE codec: avc1, vp9, vp09, av01) */
+    private static String videoType(String codec) {
+        return codec.startsWith("av01") ? "video/av01" : codec.startsWith("vp9") || codec.startsWith("vp09") ? "video/x-vnd.on2.vp9"
+                : "video/avc";
+    }
+
+    /** Whether a decoder's video capabilities take a picture of this size at this frame rate (0: any); an upright
+     * picture also as the same one lying: decoders name their sizes lying, 1920x1088 at most on many, and play
+     * 1080x1920 all the same; Android's own player asks them so too */
+    private static boolean takes(MediaCodecInfo.VideoCapabilities caps, int width, int height, double fps) {
+        return caps != null && (sized(caps, width, height, fps) || height > width && sized(caps, height, width, fps));
+    }
+
+    /** The profiles a decoder must name to play YouTube's HDR in this codec and range (eotf: smpte2084, PQ, HDR10;
+     * arib-std-b67, HLG), each of them: VP9's 10-bit profile 2, and for PQ its HDR one too (Android asks a decoder
+     * that plays HDR10 in VP9 to name both); AV1's 10-bit HDR10 profile for either range (Media3 asks for it where
+     * the format's colours are HDR's: org.bolli.youtube.Sent). None: no HDR in the codec, or before the API that
+     * names the profile */
+    private static int[] hdrProfiles(String type, String eotf) {
+        boolean pq = "smpte2084".equals(eotf);
+        if (!pq && !"arib-std-b67".equals(eotf) || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return null;
+        }
+        if (type.equals("video/x-vnd.on2.vp9")) {
+            return pq ? new int[] { MediaCodecInfo.CodecProfileLevel.VP9Profile2, MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR }
+                    : new int[] { MediaCodecInfo.CodecProfileLevel.VP9Profile2 };
+        }
+        if (type.equals("video/av01") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return new int[] { MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10 };
+        }
+        return null;
+    }
+
+    /** Whether a decoder names this profile at any level */
+    private static boolean names(MediaCodecInfo.CodecCapabilities caps, int profile) {
+        for (MediaCodecInfo.CodecProfileLevel pl : caps.profileLevels) {
+            if (pl.profile == profile) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The HDR types the screen shows in its mode now (Display.HdrCapabilities' HDR_TYPE_*): the mode's own list
+     * from Android 14 (the screen's list is out of use there), with the screen's list besides, which a device may
+     * still fill where the mode's is empty; before Android 7.0 none */
+    @SuppressWarnings("deprecation")
+    private static int[] screenHdrTypes(Display display) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return new int[0];
+        }
+        Display.HdrCapabilities caps = display.getHdrCapabilities();
+        int[] all = caps == null ? new int[0] : caps.getSupportedHdrTypes();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            int[] mode = display.getMode().getSupportedHdrTypes();
+            int[] both = Arrays.copyOf(mode, mode.length + all.length);
+            System.arraycopy(all, 0, both, mode.length, all.length);
+            all = both;
+        }
+        return all;
+    }
+
     /** The page's calls (src/core/platform.ts: AndroidShell); they come on a thread of their own */
     /** The page's second copy (keep, kept): a power cut cannot break it, where the web view's own storage can lose
      * what was written after a write the cut broke (Android keeps the file before as a backup while it writes it anew
@@ -501,26 +623,36 @@ public class MainActivity extends Activity {
          * (0: any); AV1 only in hardware (in software it is too slow for a TV box) */
         @JavascriptInterface
         public boolean decodes(String codec, int width, int height, double fps) {
-            String mime = codec.startsWith("av01") ? "video/av01" : codec.startsWith("vp9") || codec.startsWith("vp09")
-                    ? "video/x-vnd.on2.vp9" : "video/avc";
-            boolean hardware = mime.equals("video/av01");
-            for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
-                if (info.isEncoder() || hardware && !inHardware(info)) {
-                    continue;
-                }
-                for (String type : info.getSupportedTypes()) {
-                    if (!type.equalsIgnoreCase(mime)) {
-                        continue;
-                    }
-                    MediaCodecInfo.VideoCapabilities caps = info.getCapabilitiesForType(type).getVideoCapabilities();
-                    // (an upright picture also as the same one lying: decoders name their sizes lying, 1920x1088
-                    // at most on many, and play 1080x1920 all the same; Android's own player asks them so too)
-                    if (caps != null && (sized(caps, width, height, fps) || height > width && sized(caps, height, width, fps))) {
-                        return true;
-                    }
+            String type = videoType(codec);
+            return decoder(type, type.equals("video/av01"), new int[0], width, height, fps);
+        }
+
+        /** The HDR ranges the screen shows in its mode now (src/core/platform.ts hdrTypes): hdr10, hlg, hdr10+, dv,
+         * commas between ("": none, and before Android 7.0). On an HDMI device it is the TV's own word (its EDID), so
+         * the page asks again when the app comes back to the front */
+        @JavascriptInterface
+        public String hdrTypes() {
+            StringBuilder names = new StringBuilder();
+            for (int type : screenHdrTypes(screen())) {
+                String name = type == Display.HdrCapabilities.HDR_TYPE_HDR10 ? "hdr10" : type == Display.HdrCapabilities.HDR_TYPE_HLG ? "hlg"
+                        : type == Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS ? "hdr10+"
+                        : type == Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION ? "dv" : null;
+                if (name != null && (',' + names.toString() + ',').indexOf(',' + name + ',') < 0) {
+                    names.append(names.length() > 0 ? "," : "").append(name);
                 }
             }
-            return false;
+            return names.toString();
+        }
+
+        /** Whether a decoder in hardware plays this video codec (vp9, vp09, av01) in HDR in range eotf (smpte2084,
+         * arib-std-b67): it names the codec's HDR profiles for the range (hdrProfiles), and takes the size at the
+         * frame rate (0: any), as decodes. Software decoders are left out: 10-bit 4K is too much for a TV box's
+         * processor */
+        @JavascriptInterface
+        public boolean decodesHdr(String codec, String eotf, int width, int height, double fps) {
+            String type = videoType(codec);
+            int[] profiles = hdrProfiles(type, eotf);
+            return profiles != null && decoder(type, true, profiles, width, height, fps);
         }
 
         @JavascriptInterface

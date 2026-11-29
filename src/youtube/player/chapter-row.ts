@@ -58,6 +58,11 @@ export class ChapterRow {
         return this.at >= 0 ? this.chapters[this.at] : null;
     }
 
+    /** Whether the selected chapter is the one playing at t (s) */
+    plays(t: number): boolean {
+        return this.at >= 0 && chapterIndex(this.chapters, t) === this.at;
+    }
+
     /** The video's chapters (other ones close the row) */
     set(chapters: Chapter[]): void {
         if (chapters === this.chapters || !chapters.length && !this.chapters.length) {

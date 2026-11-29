@@ -4,9 +4,11 @@
 // Media Source fixes: a hole just ahead of a stalled playhead is hopped over, and
 // a seek that sticks is nudged on.
 
+import { nativeLayer } from '../core/platform.js';
 import { Format, Streams } from '../api/streams.js';
 import { note, ranges } from './play-log.js';
 import { OFF_START_S, Pipeline, setLengthSoon } from './pipeline.js';
+import { bufferedOf, durationOf, pace, seekVideo, timeOf, toContent } from './pace.js';
 
 /** What the player needs from an engine */
 export interface Engine {
@@ -23,7 +25,8 @@ export interface Engine {
     /** Set before load for a start in the middle of a video that was playing (another format picked: a pipeline of
      * its own): it begins on the keyframe nearest where the picture would be by the time it shows (the given time and
      * SWAP_S on), the one after it too, not always the one before (a keyframe every ~5 s: up to that long seen again).
-     * An engine without it starts at the keyframe before. */
+     * SABR's lands as a jump past a skipped part does (landingBetween: on the place itself, unless the keyframe after is
+     * the sooner way on). An engine without it starts at the keyframe before. */
     near?: boolean;
     /** Stops; the pipeline is kept, paused, for the next video (player/pipeline.ts keepPipeline), or left playing to
      * go where the player said so before (leaveFor, leaveSoon) */
@@ -100,7 +103,7 @@ export interface NativeHook {
 
 /** The Android app's own video layer, where the APK's script named it (none on webOS) */
 export function nativeHook(): NativeHook | undefined {
-    return (window as unknown as { BolliNative?: NativeHook }).BolliNative;
+    return nativeLayer() as NativeHook | undefined;
 }
 
 /** A part the player will skip (s) */
@@ -123,7 +126,13 @@ export var ALWAYS_AHEAD_S = 6;
  * ALWAYS_AHEAD_S ahead of the playhead (reach, s; by default what is buffered: a hole at the playhead then counts as
  * none) */
 export function roomAhead(seconds: number, bytes: number, most: number, reach?: number): boolean {
-    return seconds <= most && (bytes <= AHEAD_MB * MB || (reach === undefined ? seconds : reach) < ALWAYS_AHEAD_S);
+    return seconds <= most && (bytes <= AHEAD_MB * MB || (reach === undefined ? seconds : reach) < ALWAYS_AHEAD_S * aheadPace());
+}
+
+/** Loading ahead by seconds of content is by seconds of the clock times this: faster than normal, as many seconds of
+ * the clock ahead as at normal speed (more content), slower, as many of content (pace.ts) */
+export function aheadPace(): number {
+    return Math.max(1, pace());
 }
 export var TICK_MS = 500;
 /** A failed request is tried RETRIES times more, then again while at least STILL_AHEAD s are buffered ahead */
@@ -137,7 +146,9 @@ export var WINDOW_S = 9.5;
 
 /** Where a start's window may end (s; 0: none, for a start this near the end) */
 export function windowFrom(start: number, length: number): number {
-    return length - start > WINDOW_S + 1 ? start + WINDOW_S : 0;
+    // (the TV's measure is its media's seconds: content seconds at the pace in force, pace.ts)
+    var w = toContent(WINDOW_S);
+    return length - start > w + 1 ? start + w : 0;
 }
 /** A seek's window (quick jumps, Engine.quick): as a start's, the TV is told the video ends within WINDOW_S of where
  * the seek lands, so its engine shows the picture at once (measured on the TV, guest 4K, to the picture moving: a jump
@@ -288,20 +299,20 @@ export function holeAfter(b: TimeRanges, t: number): number {
     return -1;
 }
 
-/** A video's length when it is known (else 0) */
+/** A video's length when it is known (else 0; content seconds: pace.ts) */
 export function lengthOf(v: HTMLVideoElement): number {
-    return v.duration > 0 && isFinite(v.duration) ? v.duration : 0;
+    return v.duration > 0 && isFinite(v.duration) ? durationOf(v) : 0;
 }
 
 /** Moves a stalled playhead over a short hole just before buffered data (holeAfter: also from a sliver of a range that
  * ends right before it), written in the play log to the ms (a hole of a few ms does not show in tenths) */
 export function hopHole(v: HTMLVideoElement): void {
-    var t = v.currentTime;
-    var to = holeAfter(v.buffered, t);
+    var t = timeOf(v);
+    var to = holeAfter(bufferedOf(v), t);
     if (to >= 0) {
-        v.currentTime = to + 0.01;
+        seekVideo(v, to + 0.01);
         // (what is buffered is as it was: the hop only moved the playhead)
-        note('hole', 'at ' + t.toFixed(3) + ', buffered ' + ranges(v.buffered, 3) + ': on to ' + v.currentTime.toFixed(3));
+        note('hole', 'at ' + t.toFixed(3) + ', buffered ' + ranges(bufferedOf(v), 3) + ': on to ' + timeOf(v).toFixed(3));
     }
 }
 
@@ -311,23 +322,23 @@ export function hopHole(v: HTMLVideoElement): void {
  * the seek a hair past t where the video stands there already (a seek to the current position does not reach the
  * TV's media pipeline, which would show that video's stale picture). Returns seekNudged's timer. */
 export function seekTold(v: HTMLVideoElement, pipe: Pipeline, t: number, length: number, own: boolean): number {
-    var early = own && length > 0 && !(v.duration >= t + 1);
+    var early = own && length > 0 && !(durationOf(v) >= t + 1);
     if (early) {
         setLengthSoon(pipe, length);
     }
-    var timer = seekNudged(v, own && Math.abs(v.currentTime - t) < OFF_START_S ? t + OFF_START_S : t);
+    var timer = seekNudged(v, own && Math.abs(timeOf(v) - t) < OFF_START_S ? t + OFF_START_S : t);
     if (length > 0 && !early) {
         setLengthSoon(pipe, length);
     }
     return timer;
 }
 
-/** Seeks v to t; returns the timer that nudges the seek on if it is not done after SEEK_STUCK_MS */
+/** Seeks v to t (content seconds); returns the timer that nudges the seek on if it is not done after SEEK_STUCK_MS */
 export function seekNudged(v: HTMLVideoElement, t: number): number {
-    v.currentTime = t;
+    seekVideo(v, t);
     return setTimeout(function () {
         if (v.seeking) {
-            v.currentTime = v.currentTime + NUDGE_S;
+            seekVideo(v, timeOf(v) + NUDGE_S);
         }
     }, SEEK_STUCK_MS) as unknown as number;
 }

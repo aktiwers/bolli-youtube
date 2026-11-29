@@ -1049,5 +1049,11 @@
   "Today": "Namuhla",
   "Videos": "Amavidiyo",
   "Visit channel": "Vakashela isiteshi",
-  "Mix": "Ingxube"
+  "Mix": "Ingxube",
+  "Plays at {1} on this video": "Le vidiyo idlala ngo-{1}",
+  "How loud videos play in Bolli's player": "Ivolumu yamavidiyo kusidlali se-Bolli",
+  "as loud as the video is": "ivolumu yevidiyo uqobo",
+  "this device cannot decode HDR video": "le divayisi ayikwazi ukuqopha ividiyo ye-HDR",
+  "needs Android's video player, which is off": "idinga isidlali sevidiyo se-Android, esivaliwe",
+  "not available in this version of the app": "akutholakali kule nguqulo ye-app"
 }

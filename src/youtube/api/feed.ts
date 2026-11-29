@@ -1309,23 +1309,47 @@ export function commandsOf(command: any): any[] {
     return inner ? inner.reduce(function (all: any[], c: any) { return all.concat(commandsOf(c)); }, []) : command ? [command] : [];
 }
 
-/** The message YouTube gives with a command (its toast, or an overlay message shown as one, e.g. Saved to library; ''
- * none) */
+/** The message YouTube gives with a command (its toast, or an overlay message shown as one: by its style, e.g. Saved
+ * to library, or by the popup that holds it, e.g. Channel removed from recommendations; '' none) */
 export function toastOf(command: any): string {
-    var message = first(command, 'overlayMessageRenderer');
-    return text(get(first(command, 'overlayToastRenderer'), 'title')) || (message && /TOAST/.test(message.style) ? text(message.title) : '');
+    var toast = text(get(first(command, 'overlayToastRenderer'), 'title'));
+    var message = toast ? null : first(command, 'overlayMessageRenderer');
+    if (!message) {
+        return toast;
+    }
+    var shown = /TOAST/.test(message.style) || all(command, 'openPopupAction').some(function (popup) {
+        return popup.popupType === 'TOAST' && get(popup, 'popup', 'overlayMessageRenderer') === message;
+    });
+    return shown ? text(message.title) : '';
 }
 
-/** A confirmation in an overlay panel: its header and yes/no buttons, where yes runs a command named in names (null:
- * not one) */
+/** Feedback and playlist edits YouTube asks about first (a tile menu's Don't recommend channel) */
+export var ASKED_FIRST = ['feedbackEndpoint', 'playlistEditEndpoint'];
+
+/** What a command asks before it is done: YouTube's modal over it (a heading, a line under it, yes and no), where its
+ * yes runs a command named in names; null: it asks nothing. Such a command is only the question: nothing of it is run */
+export function askIn(command: any, names: string[]): Ask | null {
+    var modal = commandsOf(command).map(function (c) { return c.openPopupAction; }).filter(function (popup) {
+        return popup && popup.popupType === 'MODAL';
+    })[0];
+    return modal ? askOf(first(modal, 'overlayPanelRenderer'), names) : null;
+}
+
+/** A confirmation in an overlay panel: its header and yes/no buttons (two buttons, or two links as a tile menu's Don't
+ * recommend channel has them), where yes runs a command named in names (null: not one) */
 export function askOf(panel: any, names: string[]): Ask | null {
     var head = get(panel, 'header', 'overlayPanelHeaderRenderer');
     var buttons = all(panel, 'buttonRenderer');
-    var command = buttons.length === 2 && commandsOf(buttons[0].command).filter(function (c) {
+    if (!buttons.length) {
+        buttons = all(get(panel, 'content'), 'compactLinkRenderer');
+    }
+    var press = function (button: any): any { return button.command || button.serviceEndpoint; };
+    var command = buttons.length === 2 && commandsOf(press(buttons[0])).filter(function (c) {
         return names.some(function (name) { return !!c[name]; });
     })[0];
     return head && command ? { title: text(head.title), subtitle: text(head.subtitle), picture: picture(head.image),
-        yes: text(buttons[0].text), no: text(buttons[1].text), command: command, done: toastOf(buttons[0].command) } : null;
+        yes: text(buttons[0].text || buttons[0].title), no: text(buttons[1].text || buttons[1].title), command: command,
+        done: toastOf(press(buttons[0])) } : null;
 }
 
 /** A lineRenderer's item texts, joined (pictures skipped) */

@@ -1049,5 +1049,11 @@
   "Today": "Täna",
   "Videos": "Videod",
   "Visit channel": "Külasta kanalit",
-  "Mix": "Miks"
+  "Mix": "Miks",
+  "Plays at {1} on this video": "See video mängib kiirusel {1}",
+  "How loud videos play in Bolli's player": "Kui valjult videod Bolli pleieris mängivad",
+  "as loud as the video is": "nii valjult kui video ise",
+  "this device cannot decode HDR video": "see seade ei suuda HDR-videot dekodeerida",
+  "needs Android's video player, which is off": "vajab Androidi videopleierit, mis on välja lülitatud",
+  "not available in this version of the app": "rakenduse selles versioonis pole saadaval"
 }

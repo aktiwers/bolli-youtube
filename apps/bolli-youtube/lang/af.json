@@ -1049,5 +1049,11 @@
   "Today": "Vandag",
   "Videos": "Video's",
   "Visit channel": "Besoek kanaal",
-  "Mix": "Mengsel"
+  "Mix": "Mengsel",
+  "Plays at {1} on this video": "Speel teen {1} by hierdie video",
+  "How loud videos play in Bolli's player": "Hoe hard video's in Bolli se speler speel",
+  "as loud as the video is": "so hard as die video self",
+  "this device cannot decode HDR video": "hierdie toestel kan nie HDR-video dekodeer nie",
+  "needs Android's video player, which is off": "benodig Android se videospeler, wat af is",
+  "not available in this version of the app": "nie beskikbaar in hierdie weergawe van die app nie"
 }

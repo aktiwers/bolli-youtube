@@ -1049,5 +1049,11 @@
   "Today": "Danas",
   "Videos": "Videozapisi",
   "Visit channel": "Posjeti kanal",
-  "Mix": "Mix"
+  "Mix": "Mix",
+  "Plays at {1} on this video": "Ovaj se videozapis reproducira na {1}",
+  "How loud videos play in Bolli's player": "Koliko glasno se videozapisi reproduciraju u Bollijevom playeru",
+  "as loud as the video is": "glasno koliko i sam videozapis",
+  "this device cannot decode HDR video": "ovaj uređaj ne može dekodirati HDR video",
+  "needs Android's video player, which is off": "potreban je Androidov video player, koji je isključen",
+  "not available in this version of the app": "nije dostupno u ovoj verziji aplikacije"
 }

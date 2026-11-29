@@ -1049,5 +1049,11 @@
   "Today": "Šiandien",
   "Videos": "Vaizdo įrašai",
   "Visit channel": "Apsilankyti kanale",
-  "Mix": "Miksas"
+  "Mix": "Miksas",
+  "Plays at {1} on this video": "Šis vaizdo įrašas leidžiamas {1} sparta",
+  "How loud videos play in Bolli's player": "Kaip garsiai vaizdo įrašai groja Bolli grotuve",
+  "as loud as the video is": "tokiu garsumu, kokiu yra pats vaizdo įrašas",
+  "this device cannot decode HDR video": "šis įrenginys negali dekoduoti HDR vaizdo įrašų",
+  "needs Android's video player, which is off": "reikia Android vaizdo grotuvo, kuris išjungtas",
+  "not available in this version of the app": "nepasiekiama šioje programos versijoje"
 }

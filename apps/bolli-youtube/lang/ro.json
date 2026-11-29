@@ -1049,5 +1049,11 @@
   "Today": "Azi",
   "Videos": "Videoclipuri",
   "Visit channel": "Accesează canalul",
-  "Mix": "Mix"
+  "Mix": "Mix",
+  "Plays at {1} on this video": "Acest videoclip se redă la {1}",
+  "How loud videos play in Bolli's player": "Cât de tare se aud videoclipurile în playerul Bolli",
+  "as loud as the video is": "la volumul videoclipului",
+  "this device cannot decode HDR video": "acest dispozitiv nu poate decoda video HDR",
+  "needs Android's video player, which is off": "necesită playerul video Android, care este dezactivat",
+  "not available in this version of the app": "nu este disponibil în această versiune a aplicației"
 }

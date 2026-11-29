@@ -31,10 +31,10 @@ import { AccountGroup, AccountSetting, historySettings } from '../api/account-se
 import { Ask } from '../api/feed.js';
 import { FilterScreen } from '../api/filters.js';
 import { ALWAYS, audioLanguages, languageName, offeredLanguages } from '../api/languages.js';
-import { CAPTION_SIZES, Choice, Choices, ChoiceSetting, HIGHEST, prefDefault, prefs, Prefs, setNames, setPref, Value } from '../api/prefs.js';
+import { CAPTION_SIZES, Choice, Choices, ChoiceSetting, HIGHEST, prefDefault, prefs, Prefs, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
 import { keyName, shortcutOf, shortcuts } from '../api/shortcuts.js';
 import { PARTS } from '../api/sponsorblock.js';
-import { codecPlays, hdrPlays, soundName, soundPlays, SOUNDS } from '../api/streams.js';
+import { codecPlays, hdrBlocked, soundName, soundPlays, SOUNDS } from '../api/streams.js';
 import { appVersion, checkAgain, hasVersionCheck, newerVersion } from '../api/version-check.js';
 import { apply, askToClear } from '../ui/account.js';
 import { choiceButton, choiceTile } from '../ui/choice-button.js';
@@ -667,11 +667,15 @@ export function codecChoices(): Choice[] {
     }));
 }
 
-/** HDR's choices: On (where this device shows no HDR, api/streams.ts hdrPlays, it says so: chosen, videos play in SDR)
- * and Off */
+/** HDR's choices: On (where this device plays no HDR, api/streams.ts hdrBlocked, it says why: chosen, videos play in
+ * SDR) and Off. The TV is named only where its screen shows no HDR; on Android also a decoder that takes none, Android's
+ * own video player switched off (the one player there that shows it), or an app here that has no such player */
 export function hdrChoices(): Choice[] {
     var list = onOff(tr('a video that has HDR plays in it'), tr('every video plays in standard range (SDR)'));
-    return hdrPlays() ? list : [{ value: true, name: list[0].name, note: tr('this TV cannot show HDR'), off: true }, list[1]];
+    var blocked = hdrBlocked();
+    var why = blocked === 'screen' ? tr('this TV cannot show HDR') : blocked === 'decoder' ? tr('this device cannot decode HDR video') :
+        blocked === 'player' ? tr('needs Android\'s video player, which is off') : tr('not available in this version of the app');
+    return !blocked ? list : [{ value: true, name: list[0].name, note: why, off: true }, list[1]];
 }
 
 /** Audio codec's choices: Auto, then every sound YouTube has (api/streams.ts SOUNDS); one this device does not play
@@ -1042,6 +1046,11 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             pref(tr('Super resolution'), tr('YouTube\'s sharper copies of videos uploaded in low resolution'), pic('clear_search_history'), 'upscaled',
                 onOff(tr('a video that has upscaled copies plays the sharpest'), tr('videos play no higher than they were uploaded'))),
             pref(tr('Audio codec'), tr('The sound videos play with, where they have it'), pic('clear_search_history'), 'sound', soundChoices),
+            // (a user's wish, r/webos 2026-11-27: the TV's sound out to an amplifier, which the TV's volume does not reach,
+            // louder from this app than from others; each video starts at it: own-player.ts takeVolume)
+            pref(tr('Volume'), tr('How loud videos play in Bolli\'s player'), pic('clear_search_history'), 'volume', VOLUMES.map(function (level) {
+                return { value: level, name: level + ' %', note: level === 100 ? tr('as loud as the video is') : '' };
+            })),
             // Its picture drawn for the app, as Most replayed's
             pref(tr('Pause on chapters'), tr('Up in a video shows its chapters to pick from'), pic('clear_search_history'), 'chaptersPause',
                 onOff(tr('the video waits while you pick'), tr('the video plays on while you pick'))),

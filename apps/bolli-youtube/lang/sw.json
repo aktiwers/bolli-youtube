@@ -1049,5 +1049,11 @@
   "Today": "Leo",
   "Videos": "Video",
   "Visit channel": "Tembelea chaneli",
-  "Mix": "Mchanganyiko"
+  "Mix": "Mchanganyiko",
+  "Plays at {1} on this video": "Video hii inacheza kwa {1}",
+  "How loud videos play in Bolli's player": "Sauti ya video kwenye kichezaji cha Bolli",
+  "as loud as the video is": "sauti ya video yenyewe",
+  "this device cannot decode HDR video": "kifaa hiki hakiwezi kusimbua video ya HDR",
+  "needs Android's video player, which is off": "kinahitaji kichezaji video cha Android, ambacho kimezimwa",
+  "not available in this version of the app": "haipatikani katika toleo hili la programu"
 }

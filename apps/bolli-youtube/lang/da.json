@@ -1049,5 +1049,11 @@
   "each press jumps 10 s, as in YouTube's TV app": "hvert tryk springer 10 s, som i YouTubes tv-app",
   "Jump on OK": "Spring ved OK",
   "they move the marker and show the picture there; OK jumps, Back stays": "de flytter markøren og viser billedet dér; OK springer, Tilbage bliver",
-  "Left / Right choose a place (twice: chapter), OK jumps there": "Venstre / Højre vælg et sted (to gange: kapitel), OK springer dertil"
+  "Left / Right choose a place (twice: chapter), OK jumps there": "Venstre / Højre vælg et sted (to gange: kapitel), OK springer dertil",
+  "Plays at {1} on this video": "Afspilles med {1} i denne video",
+  "How loud videos play in Bolli's player": "Hvor højt videoer spiller i Bollis afspiller",
+  "as loud as the video is": "så højt som videoen selv",
+  "this device cannot decode HDR video": "denne enhed kan ikke afkode HDR-video",
+  "needs Android's video player, which is off": "kræver Androids videoafspiller, som er slået fra",
+  "not available in this version of the app": "ikke tilgængelig i denne version af appen"
 }

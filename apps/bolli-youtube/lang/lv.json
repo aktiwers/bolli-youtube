@@ -1049,5 +1049,11 @@
   "Today": "Šodien",
   "Videos": "Videoklipi",
   "Visit channel": "Apmeklēt kanālu",
-  "Mix": "Mikss"
+  "Mix": "Mikss",
+  "Plays at {1} on this video": "Šis video tiek atskaņots ātrumā {1}",
+  "How loud videos play in Bolli's player": "Cik skaļi videoklipi skan Bolli atskaņotājā",
+  "as loud as the video is": "tik skaļi, cik pats videoklips",
+  "this device cannot decode HDR video": "šī ierīce nevar dekodēt HDR video",
+  "needs Android's video player, which is off": "nepieciešams Android video atskaņotājs, kas ir izslēgts",
+  "not available in this version of the app": "nav pieejams šajā lietotnes versijā"
 }

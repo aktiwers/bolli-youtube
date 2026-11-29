@@ -17,13 +17,14 @@
 import { fakedStreams } from '../core/fake-net.js';
 import { ABORTED, abortSent, getText, HttpError } from '../core/http.js';
 import { language, tr } from '../core/i18n.js';
-import { android } from '../core/platform.js';
+import { android, AndroidShell, nativeLayer } from '../core/platform.js';
 import { load, save } from '../core/store.js';
 import { Ended, paramBytes, text } from './feed.js';
 import { languageOrder, subtitleLanguages, trackName } from './languages.js';
 import { prefs } from './prefs.js';
 import { forgetScript, playerScript, playerSts, scriptAtHand } from './player-script.js';
 import { SabrClient } from './sabr.js';
+import { pace, pacedVideos } from '../player/pace.js';
 import { forgetOnesie, onesie, prepareOnesie } from './onesie.js';
 import { freshSignIn, innertubeViaText, lastAccount, newCpn, noAnswer, objectAt, postYouTubeJson, restartPage, tvClient, youtubeLanguage } from './youtube.js';
 
@@ -299,8 +300,8 @@ export function sabrStreams(id: string, reloadToken?: string, fresh?: boolean): 
 }
 
 /** The method that worked lately where the other failed for reasons not the video's own (SABR or as a guest): it goes
- * first until LEARNED_MS later (SABR: BOT_MS), then the Settings choice again */
-var learned: { sabr: boolean; at: number } | null = null;
+ * first until its time is up (the guest path LEARNED_MS, SABR BOT_MS), then the Settings choice again */
+var learned: { sabr: boolean; until: number } | null = null;
 var LEARNED_MS = 30 * 60 * 1000;
 /** SABR first for every video after YouTube's bot check refused the guest path (which it does for every video alike
  * while it lasts: a start would pay two refused requests first), until the guest path is asked again this much later.
@@ -319,23 +320,27 @@ export function sabrFirstNow(sabrFirst: boolean, id?: string): boolean {
     if (id && signedInOnlyNow(id)) {
         return true;
     }
-    return learned && Date.now() - learned.at < (learned.sabr ? BOT_MS : LEARNED_MS) ? learned.sabr : sabrFirst;
+    return learned && Date.now() < learned.until ? learned.sabr : sabrFirst;
 }
 
 /** Whether only SABR played video id lately (the guest path refused it for a reason of its own) */
 function signedInOnlyNow(id: string): boolean {
-    return Date.now() - (signedInOnly[id] || 0) < LEARNED_MS;
+    var at = signedInOnly[id];
+    return !!at && Date.now() - at < LEARNED_MS;
 }
 
 /** The method (sabr or as a guest) played where the other failed (why: the other's reason, if known; none: the
  * player's ladder switched methods for a start that did not move). SABR goes first for every video only after the bot
- * check (botRefused): after any other refusal, or a ladder's switch, SABR goes first for that video (id) alone; the
- * guest path goes first for a while after SABR failed for a reason not the video's own */
+ * check (botRefused), and for one video (id) only after a refusal about that video (an age check, members only: it is
+ * then played by SABR alone); any other failure of the guest path, or a ladder's switch to SABR, teaches nothing: the
+ * next start asks as a guest again. The guest path goes first for a while after SABR failed for a reason not the
+ * video's own */
 export function learnMethod(sabr: boolean, why?: NoStreams, id?: string): void {
     var now = Date.now();
-    if (sabr ? !!why && botRefused(why) : !why || !aboutTheVideo(why)) {
-        learned = { sabr: sabr, at: now };
-    } else if (sabr && id) {
+    var video = !!why && aboutTheVideo(why);
+    if (sabr ? !!why && botRefused(why) : !video) {
+        learned = { sabr: sabr, until: now + (sabr ? BOT_MS : LEARNED_MS) };
+    } else if (sabr && id && video) {
         for (var other in signedInOnly) {
             if (now - signedInOnly[other] >= LEARNED_MS) {
                 delete signedInOnly[other];
@@ -498,11 +503,22 @@ function keptOf(id: string, sabr: boolean, now: number): typeof kept[0] | undefi
     return kept.filter(function (k) { return k.id === id && k.sabr === sabr && now - k.at < (k.got ? KEEP_MS : stuckFor(sabr)); })[0];
 }
 
-/** The settings that decide what is kept of a video's formats, as they are now: HDR, and YouTube's upscaled copies;
- * and the HDR kinds left alone for this run (hdrFailed) */
+/** The settings that decide what is kept of a video's formats, as they are now: HDR (and on Android whether a player
+ * that shows it is on: hdrHere), and YouTube's upscaled copies; the HDR kinds left alone for this run (hdrFailed); and
+ * on Android the screen's ranges where they changed in this run (screenChanges: streams held from before, the
+ * player's or a video's loaded ahead, are made again, else they kept HDR formats for a screen that shows none now) */
 function readUnder(): string {
     var p = prefs();
-    return (p.hdr ? 'hdr' : '') + (p.upscaled ? ' upscaled' : '') + failedHdr;
+    return (p.hdr ? 'hdr' : '') + (hdrHere(p) ? '' : ' sdr') + (p.upscaled ? ' upscaled' : '') + failedHdr +
+        (screenChanges ? ' screen' + screenChanges : '');
+}
+
+/** Whether HDR formats may play here as Settings are: everywhere but on Android, where only Android's own player shows
+ * them (the web view's draws a video into the page, in SDR), so only where the app has it (its script named it on the
+ * page: player/engine.ts nativeHook) and Settings › Android's video player has it on. A start that falls to the web
+ * view's player all the same (Android's declines a video) takes none either: own-player.ts startable */
+function hdrHere(p: { nativePlayer: boolean }): boolean {
+    return typeof window === 'undefined' || !android() || !!nativeLayer() && p.nativePlayer;
 }
 
 /** The HDR kinds that did not start in this run of the app while the video then played in another kind (' -kind'
@@ -525,9 +541,17 @@ export function hdrFailed(kind: string): void {
  * a video plays no higher than uploaded) */
 function chosen(every: Format[]): Format[] {
     var p = prefs();
-    return p.hdr && p.upscaled && !failedHdr ? every : every.filter(function (f) {
-        return (p.hdr && notFailed(f) || !hdrOf(f.mime)) && (p.upscaled || !f.upscaled);
+    var hdr = p.hdr && hdrHere(p);
+    return hdr && p.upscaled && !failedHdr && !screenChanges ? every : every.filter(function (f) {
+        return (!hdrOf(f.mime) || hdr && notFailed(f) && stillShown(f)) && (p.upscaled || !f.upscaled);
     });
+}
+
+/** Whether the screen shows HDR format f's range now. Asked only on Android once its screen's ranges changed in this
+ * run (screenChanges): every was made under the ranges before (another TV since, or its HDR switched off) */
+function stillShown(f: Format): boolean {
+    var shell = screenChanges ? android() : null;
+    return !shell || screenShows(shell, hdrOf(f.mime));
 }
 
 /** Whether f's kind has not been left alone in this run (hdrFailed) */
@@ -551,10 +575,11 @@ export function reread(s: Streams): boolean {
 }
 
 /** Whether every has formats in HDR that may still play in this run: not of a kind left alone since it showed no
- * picture (hdrFailed). The player offers its HDR switch for them alone: after the fallback on the TV (2026-11-25, the
- * failure made to happen) the switch stood at On over a picture in SDR, and did nothing */
+ * picture (hdrFailed), and not on Android while no player there shows them (hdrHere). The player offers its HDR switch
+ * for them alone: after the fallback on the TV (2026-11-25, the failure made to happen) the switch stood at On over a
+ * picture in SDR, and did nothing */
 function playableHdr(every: Format[]): boolean {
-    return every.some(function (f) { return !!hdrOf(f.mime) && notFailed(f); });
+    return hdrHere(prefs()) && every.some(function (f) { return !!hdrOf(f.mime) && notFailed(f) && stillShown(f); });
 }
 
 /** Whether f is among what the settings now keep of s's formats (a video loaded ahead in a format they no longer
@@ -944,7 +969,7 @@ function botCheck(playable: any): boolean {
 /** Whether e is YouTube's bot check ("Sign in to confirm you're not a bot"): a refusal of the guest path itself, for
  * every video alike while it lasts (seen 2026-11-27 for every signed-out client from one home's address, after two
  * days of test starts) */
-export function botRefused(e: NoStreams): boolean {
+function botRefused(e: NoStreams): boolean {
     return e.status === 'LOGIN_REQUIRED' && botCheck(e);
 }
 
@@ -979,7 +1004,7 @@ function ask(id: string, again: boolean): Promise<Streams> {
             return streamsOf(reply);
         }
         // A bot check (not an age check, private video etc.): retry with a new visitor id
-        if (!again && playable.status === 'LOGIN_REQUIRED' && botCheck(playable)) {
+        if (!again && botRefused(playable)) {
             return ask(id, true);
         }
         var details = reply && reply.videoDetails || {};
@@ -1167,6 +1192,12 @@ function boostOf(track: AudioTrack): Format | null {
  * else in the sound it plays in (played), the stable-volume copy if on and there is one (YouTube has each as a copy of
  * its own, none with both) */
 export function audioOf(track: AudioTrack): Format {
+    // Played at another pace: stereo AAC, the one sound Web Audio decodes on this TV (player/sound.ts), its Voice boost
+    // or stable-volume copy as Settings say
+    var aac = pace() !== 1 ? track.sounds.aac : null;
+    if (aac) {
+        return prefs().voiceBoost && aac.boost || prefs().stableVolume && aac.stable || aac.format;
+    }
     var boost = prefs().voiceBoost ? boostOf(track) : null;
     if (boost) {
         return boost;
@@ -1315,6 +1346,11 @@ var SUPPORTED: { [key: string]: boolean } = {};
 export function takeSized(on: boolean): void {
     sized = on;
     ranged = on;
+    forgetAnswers();
+}
+
+/** What the device plays is asked anew: the answers so far and the streams kept (made by them) are let go */
+function forgetAnswers(): void {
     SUPPORTED = {};
     kept = [];
 }
@@ -1329,19 +1365,85 @@ var screenHdr: boolean | null = null;
 
 /** The device's own word on whether its screen shows HDR (a webOS TV's model configuration, asked once as the app
  * starts: main.ts). Where it says no, HDR formats are not played (a decoder may take them all the same, the picture
- * then mapped down by the TV, or shown flat), Settings › HDR says so (hdrPlays), and the answers so far and the
+ * then mapped down by the TV, or shown flat), Settings › HDR says so (hdrBlocked), and the answers so far and the
  * streams kept are let go; where it says yes, nothing changes: the Media Source is asked as ever. */
 export function takeScreenHdr(shows: boolean): void {
     var was = screenHdr !== false;
     screenHdr = shows;
     if (was !== shows) {
-        SUPPORTED = {};
-        kept = [];
+        forgetAnswers();
     }
 }
+
+/** On Android, the HDR ranges its screen shows as the shell names them ('hdr10,hlg'; '': none, or a shell that does
+ * not tell; null: not asked yet). Asked when an HDR format is first asked about (screenRanges), and again as the app
+ * comes back to the front (screenAgain) */
+var ranges: string | null = null;
+/** For a check on a device whose screen shows no HDR (debug.ts hdrAs, the debug hook alone): the screen's ranges and
+ * the decoders' word on HDR formats (decodes null: their own) taken in place of the shell's (null: none taken) */
+var rangesAs: { types: string; decodes: boolean | null } | null = null;
+/** How often Android's screen's ranges changed in this run (screenAgain; a check's: takeRangesAs): readUnder */
+var screenChanges = 0;
+
+/** The ranges Android's screen shows (ranges), asked of the shell once */
+function screenRanges(shell: AndroidShell): string {
+    if (rangesAs) {
+        return rangesAs.types;
+    }
+    if (ranges === null) {
+        ranges = shell.hdrTypes ? shell.hdrTypes() : '';
+    }
+    return ranges;
+}
+
+/** Whether Android's screen shows an HDR format's range (eotf: smpte2084 needs HDR10, arib-std-b67 HLG) */
+function screenShows(shell: AndroidShell, eotf: string): boolean {
+    return (',' + screenRanges(shell) + ',').indexOf(eotf === 'smpte2084' ? ',hdr10,' : ',hlg,') >= 0;
+}
+
+/** Android, the app back in front: the screen's ranges asked again where they were asked before (another TV, or the
+ * same one's HDR switched in its settings, meanwhile); where they changed, the answers so far and the streams kept are
+ * let go, as takeScreenHdr does. One call of the shell's, nothing where they were never asked; none on webOS */
+export function screenAgain(): void {
+    var shell = android();
+    if (!shell || ranges === null) {
+        return;
+    }
+    var was = ranges;
+    ranges = null;
+    if (screenRanges(shell) !== was) {
+        screenChanges++;
+        forgetAnswers();
+    }
+}
+
+/** For a check in Android's emulator, whose screen shows no HDR (debug.ts hdrAs): the screen taken to show types
+ * ('hdr10,hlg'), and the decoders to say decodes of every HDR format (null: their own word); types null: the shell's
+ * word again, asked anew. The answers so far and the streams kept are let go */
+export function takeRangesAs(types: string | null, decodes?: boolean | null): void {
+    rangesAs = types === null ? null : { types: types, decodes: typeof decodes === 'boolean' ? decodes : null };
+    ranges = null;
+    screenChanges++;
+    forgetAnswers();
+}
+
+/** Whether Android's own player here plays an HDR format (eotf its range): the screen shows the range, and a hardware
+ * decoder takes the codec's 10-bit HDR profile at its size and frame rate (the shell's decodesHdr). The web view's
+ * Media Source is not asked: it does not answer for a range, and it does not play these (hdrHere) */
+function androidHdr(shell: AndroidShell, f: any, codec: string, eotf: string): boolean {
+    if (!screenShows(shell, eotf) || !f.width || !f.height) {
+        return false;
+    }
+    if (rangesAs && rangesAs.decodes !== null) {
+        return rangesAs.decodes;
+    }
+    return !!shell.decodesHdr && shell.decodesHdr(codec, eotf, f.width, f.height, f.fps || 0);
+}
+
 /** Whether this device plays the format: its codec, and its size and frame rate where Media Source checks them (webOS)
  * or, on Android, as its decoders say; so 8K, 60 fps or AV1 formats are used only where the device plays them. AV1
- * not where nothing tells (a Media Source may say yes to AV1 it would decode in software) */
+ * not where nothing tells (a Media Source may say yes to AV1 it would decode in software). An HDR format on Android as
+ * Android's own player would play it: androidHdr */
 function supported(f: any): boolean {
     if (typeof MediaSource === 'undefined') {
         return true;
@@ -1355,7 +1457,8 @@ function supported(f: any): boolean {
     if (eotf && screenHdr === false) {
         return false;
     }
-    if (eotf && ranged === null) {
+    var shell = android();
+    if (eotf && ranged === null && !shell) {
         // A range every HDR TV knows and one none does: only a Media Source that reads the field tells them apart (one
         // that ignores it says yes to both, and then says nothing about HDR: a desktop's, a web view's)
         ranged = sized && MediaSource.isTypeSupported('video/webm; codecs="vp9"; eotf=bt709') &&
@@ -1363,11 +1466,14 @@ function supported(f: any): boolean {
     }
     var key = f.mimeType + ' ' + eotf + ' ' + (f.width || 0) + 'x' + (f.height || 0) + ' ' + (f.fps || 0);
     if (SUPPORTED[key] === undefined) {
+        var codec = (/codecs="([^".]+)/.exec(f.mimeType) || [])[1] || '';
+        if (eotf && shell) {
+            SUPPORTED[key] = androidHdr(shell, f, codec, eotf);
+            return SUPPORTED[key];
+        }
         // (HDR only where the device's Media Source answers for the range: nothing else tells whether its screen shows it)
         var asked = (!eotf || !!ranged) && MediaSource.isTypeSupported(f.mimeType + (eotf ? '; eotf=' + eotf : '') +
             (sized && f.width && f.height ? '; width=' + f.width + '; height=' + f.height + (f.fps ? '; framerate=' + f.fps : '') : ''));
-        var shell = android();
-        var codec = (/codecs="([^".]+)/.exec(f.mimeType) || [])[1] || '';
         var decoders = shell && shell.decodes && f.width && f.height ? shell.decodes(codec, f.width, f.height, f.fps || 0) : null;
         SUPPORTED[key] = asked && (decoders !== null ? decoders : sized || !/av01/.test(f.mimeType));
     }
@@ -1380,11 +1486,38 @@ export function codecName(mime: string): string {
     return kind === 'video/webm vp9' ? 'VP9' : kind === 'video/mp4 av01' ? 'AV1' : kind === 'video/mp4 avc1' ? 'H.264' : '';
 }
 
-/** Whether this device plays HDR at all (Settings say so where it plays none): YouTube's HDR10 in VP9 or AV1, at
- * 1080p, asked as its formats are (supported) */
-export function hdrPlays(): boolean {
+/** Why this device plays no HDR now ('' it does), for Settings › HDR: 'screen', its screen shows none (webOS: also
+ * where its Media Source plays none, which is where its screen shows none); on Android also 'decoder', no hardware
+ * decoder takes HDR; 'player', Settings have Android's own video player off, the one player here that shows HDR;
+ * 'app', the app here has no player that shows it (a build without Android's own player) or its shell cannot tell */
+export function hdrBlocked(): string {
+    var shell = typeof window === 'undefined' ? null : android();
+    if (!shell) {
+        return hdrSamples(false) ? '' : 'screen';
+    }
+    if (!shell.hdrTypes && !rangesAs) {
+        return 'app';
+    }
+    if (!screenShows(shell, 'smpte2084') && !screenShows(shell, 'arib-std-b67')) {
+        return 'screen';
+    }
+    return !hdrHere(prefs()) ? (nativeLayer() ? 'player' : 'app') : hdrSamples(true) ? '' : 'decoder';
+}
+
+/** Whether the device plays YouTube's HDR10 in VP9 or AV1 at 1080p (and on Android, hlg: its HLG in VP9), asked as
+ * its formats are (supported) */
+function hdrSamples(hlg: boolean): boolean {
     return supported({ mimeType: 'video/webm; codecs="vp9.2"', width: 1920, height: 1080, fps: 30 }) ||
-        supported({ mimeType: 'video/mp4; codecs="av01.0.08M.10.0.110.09.16.09.0"', width: 1920, height: 1080, fps: 30 });
+        supported({ mimeType: 'video/mp4; codecs="av01.0.08M.10.0.110.09.16.09.0"', width: 1920, height: 1080, fps: 30 }) ||
+        hlg && supported({ mimeType: 'video/webm; codecs="vp09.02.40.10.01.09.18.09.00"', width: 1920, height: 1080, fps: 30 });
+}
+
+/** Android's screen's HDR ranges as Stats for nerds names them ("HDR10, HLG", "none"), where they were asked ('' not
+ * yet: nothing is asked for it) */
+export function screenRangesName(): string {
+    var shell = android();
+    var types = rangesAs ? rangesAs.types : ranges;
+    return !shell || types === null ? '' : types ? types.toUpperCase().split(',').join(', ') : 'none';
 }
 
 /** Settings › Video codec's choices as format kinds without their range (codecKind) */
@@ -1418,7 +1551,8 @@ function sizePlays(f: any): boolean {
 export function preferred(videos: Format[]): Format[] {
     var kind = CODEC_KINDS[prefs().codec];
     var mine = kind ? videos.filter(function (f) { return codecKind(f.mime) === kind; }) : [];
-    return mine.length ? mine : videos;
+    // (played faster than normal, none the decoder would fall behind on: player/pace.ts)
+    return pacedVideos(mine.length ? mine : videos);
 }
 
 /** The most lines the player plays: 8K, where the device plays it (supported, shown) */

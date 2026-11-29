@@ -1049,5 +1049,11 @@
   "each press jumps 10 s, as in YouTube's TV app": "누를 때마다 10초 이동(YouTube TV 앱과 같음)",
   "Jump on OK": "OK로 이동",
   "they move the marker and show the picture there; OK jumps, Back stays": "표시를 옮기고 그 위치의 화면을 보여 줍니다. OK는 이동, 뒤로는 그대로",
-  "Left / Right choose a place (twice: chapter), OK jumps there": "왼쪽 / 오른쪽 위치 선택(두 번: 챕터), OK로 그곳으로 이동"
+  "Left / Right choose a place (twice: chapter), OK jumps there": "왼쪽 / 오른쪽 위치 선택(두 번: 챕터), OK로 그곳으로 이동",
+  "Plays at {1} on this video": "이 동영상은 {1} 속도로 재생됩니다",
+  "How loud videos play in Bolli's player": "Bolli 플레이어에서 동영상이 재생되는 음량",
+  "as loud as the video is": "동영상 원래 음량",
+  "this device cannot decode HDR video": "이 기기는 HDR 동영상을 디코딩할 수 없습니다",
+  "needs Android's video player, which is off": "Android 동영상 플레이어가 필요하지만 꺼져 있습니다",
+  "not available in this version of the app": "이 버전의 앱에서는 사용할 수 없습니다"
 }

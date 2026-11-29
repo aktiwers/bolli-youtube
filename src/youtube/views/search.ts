@@ -36,9 +36,10 @@ var SUGGEST_MS = 80;
  * (not a held key's repeat nor quick taps: core/keys.ts ownPress) right after the frame that moves the focus (ASK_MS) */
 var REST_MS = 400;
 var SUGGESTIONS_MAX = 10;
-/** Recent searches listed with nothing typed: as many as fit above YouTube's recommended searches under the keyboard
- * (its heading starts below the sixth line) */
-var RECENT_SHOWN = 6;
+/** Suggestions (and the recent searches listed with nothing typed) over rows under the keyboard, a term's results or
+ * YouTube's recommended searches: as many as fit above the rows' heading, which starts below the sixth line (ten ran
+ * through the heading and into the first tiles) */
+var OVER_ROWS = 6;
 /** Keyboard languages listed as Recent in its picker */
 
 /** Where the focus is: the back arrow, the suggestions, the keyboard or the results */
@@ -435,7 +436,7 @@ export class SearchView implements View {
         this.suggestTimer = setTimeout(function () {
             suggestions(term, self.keys.language.id).then(function (list) {
                 if (asked === self.suggestAsked) {
-                    self.showSuggestions(list.slice(0, SUGGESTIONS_MAX));
+                    self.showSuggestions(list);
                 }
             }, function () { return undefined; });
         }, wait) as unknown as number;
@@ -489,6 +490,7 @@ export class SearchView implements View {
         this.filteredBy = filterStamp('search');
         this.paging.set(shelves, rows.next);
         this.stack.setRows(this.tiles.rows(shelves, true));
+        this.fitSuggestions();
         return shelves.length > 0;
     }
 
@@ -504,7 +506,7 @@ export class SearchView implements View {
 
     /** The recent searches, as suggestions (as many as fit above the recommended searches) */
     private recent(): Suggestion[] {
-        return recentSearches().slice(0, RECENT_SHOWN).map(function (text) {
+        return recentSearches().slice(0, OVER_ROWS).map(function (text) {
             return { text: text };
         });
     }
@@ -539,9 +541,22 @@ export class SearchView implements View {
         return item;
     }
 
-    /** Replaces the shown suggestions with list (rows are reused; only their parts are rewritten) */
-    private showSuggestions(list: Suggestion[]): void {
+    /** How many suggestions fit: all, or over rows under the keyboard those above the rows' heading */
+    private room(): number {
+        return this.stack.rows.length ? OVER_ROWS : SUGGESTIONS_MAX;
+    }
+
+    /** Rows came under the keyboard: the suggestions that fit over them (drawn again only where fewer do) */
+    private fitSuggestions(): void {
+        if (this.suggested.length > this.room()) {
+            this.showSuggestions(this.suggested);
+        }
+    }
+
+    /** Replaces the shown suggestions with those of all that fit (rows are reused; only their parts are rewritten) */
+    private showSuggestions(all: Suggestion[]): void {
         var typed = this.keyboard.text.trim().toLowerCase();
+        var list = all.slice(0, this.room());
         this.suggested = list;
         for (var i = 0; i < this.items.length; i++) {
             var s = list[i];

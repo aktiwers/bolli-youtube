@@ -36,6 +36,8 @@ import { PanelLine, paragraphs, SidePanel } from '../ui/side-panel.js';
 import { metrics, themed } from '../ui/theme.js';
 import { copied, gridLines, VideoTiles } from '../views/tiles.js';
 import { bufferedEnd } from './engine.js';
+import { bufferedOf } from './pace.js';
+import { shownTime } from './sound.js';
 import { liveShare, LiveSpan, liveTime } from './live-engine.js';
 import { BarMarks } from './bar-marks.js';
 import { CommentsView } from './comments-view.js';
@@ -1069,7 +1071,7 @@ export class WatchPage {
     private update(): void {
         var v = this.video;
         var d = this.actions.length();
-        var t = v.currentTime;
+        var t = shownTime(v);
         var span = this.actions.live();
         // The segment's or chapter's name after the time, as on YouTube; live: LIVE or how far behind, over the
         // stream's window
@@ -1079,7 +1081,7 @@ export class WatchPage {
             return (span ? liveShare(at, span) : d ? Math.min(1, at / d) : 0).toFixed(3);
         };
         var played = share(t);
-        var loaded = share(bufferedEnd(v.buffered, t, 1));
+        var loaded = share(bufferedEnd(bufferedOf(v), t, 1));
         if (played !== this.drawn.played) {
             this.drawn.played = played;
             this.played.style.webkitTransform = 'scaleX(' + played + ')';

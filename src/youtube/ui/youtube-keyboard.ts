@@ -2,10 +2,11 @@
 // the caller's letters, then Space, as wide as the keys beside it, and Clear), and
 // Search's (SearchKeyboard): a language's letters (ui/keyboard-languages.ts) with Delete, &123 (YouTube's numbers and
 // symbols, ABC back) and the language key at the ends of the first three rows, the TV keyboard key (the TV's own
-// keyboard: ui/tv-field.ts, as Settings' text page has it) at the fourth's, Space, Clear and Search in its words.
+// keyboard: ui/tv-field.ts, as Settings' text page has it) at the fourth's, Space, Clear and Search in its words, or in
+// the app's language where one was chosen (wordsOf).
 
 import { setText } from '../core/dom.js';
-import { tr } from '../core/i18n.js';
+import { language, tr } from '../core/i18n.js';
 import { Keyboard, KeyboardLabels } from './keyboard.js';
 import { icon } from './icons.js';
 import { composed, erased, GAP, KeyboardLanguage, keyboardLanguage, SYMBOLS } from './keyboard-languages.js';
@@ -39,9 +40,20 @@ export function sideKey(keyboard: Keyboard, label: string, name?: string): void 
     }
 }
 
+/** A keyboard's Space, Clear and Search (and the field's hint where it is another word): in the app's language where one
+ * was chosen for it (the letters picked to type with say nothing of the language read: an app in Romanian, which has
+ * no keyboard of its own, said SPACE, CLEAR and SEARCH on the English one), the keyboard's own (YouTube's) where it is
+ * that language's, and in an app left in English, as it starts everywhere: there the keyboard is the device's language */
+function wordsOf(l: KeyboardLanguage): string[] {
+    var app = language();
+    return app === 'en' || l.id === app ? l.words : [tr('Space'), tr('Clear'), tr('Search')];
+}
+
 export class SearchKeyboard {
     keyboard: Keyboard;
     language: KeyboardLanguage;
+    /** Space, Clear, Search and the field's hint where it is another word, as shown (wordsOf) */
+    private words: string[];
     /** The numbers and symbols show (&123) */
     private symbols = false;
     /** The language key was pressed; the keys changed (another language, or &123 and ABC: its height may differ) */
@@ -54,6 +66,7 @@ export class SearchKeyboard {
     constructor(id: string, onChange: (text: string) => void) {
         var self = this;
         this.language = keyboardLanguage(id);
+        this.words = wordsOf(this.language);
         this.keyboard = new Keyboard(this.labels(), onChange, this.lines());
         this.keyboard.actions[NUMBERS] = function () { self.showSymbols(true); };
         this.keyboard.actions[LETTERS] = function () { self.showSymbols(false); };
@@ -64,18 +77,19 @@ export class SearchKeyboard {
         this.dress();
     }
 
-    /** The submitting key's label (the language's Search) */
+    /** The submitting key's label (Search) */
     get enter(): string {
-        return this.language.words[2];
+        return this.words[2];
     }
 
     /** The field's hint while nothing is typed */
     get hint(): string {
-        return this.language.words[3] || this.language.words[2];
+        return this.words[3] || this.words[2];
     }
 
     setLanguage(id: string): void {
         this.language = keyboardLanguage(id);
+        this.words = wordsOf(this.language);
         this.symbols = false;
         this.draw();
     }
@@ -87,7 +101,7 @@ export class SearchKeyboard {
     }
 
     private labels(): KeyboardLabels {
-        var words = this.language.words;
+        var words = this.words;
         return { space: words[0], del: DELETE, clear: words[1], enter: words[2], spaceUnits: 2 };
     }
 
@@ -105,7 +119,7 @@ export class SearchKeyboard {
             var keys = row.split('').map(function (c) { return c === GAP ? '' : c; });
             return side[i] ? keys.concat([side[i]]) : keys;
         });
-        lines.push(this.language.words.slice(0, 3));
+        lines.push(this.words.slice(0, 3));
         return lines;
     }
 

@@ -1049,5 +1049,11 @@
   "Today": "Bugun",
   "Videos": "Videolar",
   "Visit channel": "Kanalga o‘tish",
-  "Mix": "Miks"
+  "Mix": "Miks",
+  "Plays at {1} on this video": "Bu video {1} tezlikda ijro qilinadi",
+  "How loud videos play in Bolli's player": "Bolli pleyerida videolar qanchalik baland ijro etiladi",
+  "as loud as the video is": "videoning o‘z balandligi",
+  "this device cannot decode HDR video": "bu qurilma HDR videoni dekodlay olmaydi",
+  "needs Android's video player, which is off": "Android video pleyeri kerak, u esa o‘chirilgan",
+  "not available in this version of the app": "ilovaning bu versiyasida mavjud emas"
 }

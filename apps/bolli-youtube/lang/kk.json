@@ -1049,5 +1049,11 @@
   "Today": "Бүгін",
   "Videos": "Бейнелер",
   "Visit channel": "Арнаға өту",
-  "Mix": "Микс"
+  "Mix": "Микс",
+  "Plays at {1} on this video": "Бұл бейне {1} жылдамдықпен ойнатылады",
+  "How loud videos play in Bolli's player": "Bolli ойнатқышындағы бейнелердің дыбыс деңгейі",
+  "as loud as the video is": "бейненің өз дыбыс деңгейі",
+  "this device cannot decode HDR video": "бұл құрылғы HDR бейнесін декодтай алмайды",
+  "needs Android's video player, which is off": "Android бейне ойнатқышы қажет, ал ол өшірулі",
+  "not available in this version of the app": "қолданбаның бұл нұсқасында қолжетімсіз"
 }

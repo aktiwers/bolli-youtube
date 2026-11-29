@@ -1049,5 +1049,11 @@
   "Today": "Сёння",
   "Videos": "Відэа",
   "Visit channel": "Перайсці на канал",
-  "Mix": "Мікс"
+  "Mix": "Мікс",
+  "Plays at {1} on this video": "Гэта відэа прайграецца з хуткасцю {1}",
+  "How loud videos play in Bolli's player": "Наколькі гучна гучаць відэа ў прайгравальніку Bolli",
+  "as loud as the video is": "з гучнасцю самога відэа",
+  "this device cannot decode HDR video": "гэтая прылада не можа дэкадаваць відэа HDR",
+  "needs Android's video player, which is off": "патрэбны прайгравальнік відэа Android, а ён выключаны",
+  "not available in this version of the app": "недаступна ў гэтай версіі праграмы"
 }

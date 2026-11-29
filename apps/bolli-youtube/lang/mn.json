@@ -1049,5 +1049,11 @@
   "Today": "Өнөөдөр",
   "Videos": "Видео",
   "Visit channel": "Сувагт зочлох",
-  "Mix": "Холимог"
+  "Mix": "Холимог",
+  "Plays at {1} on this video": "Энэ видео {1} хурдаар тоглоно",
+  "How loud videos play in Bolli's player": "Bolli-ийн тоглуулагч дахь видеоны дууны түвшин",
+  "as loud as the video is": "видеоны өөрийн дууны түвшин",
+  "this device cannot decode HDR video": "энэ төхөөрөмж HDR видеог задалж чадахгүй",
+  "needs Android's video player, which is off": "Android-ийн видео тоглуулагч хэрэгтэй, гэвч унтраалттай байна",
+  "not available in this version of the app": "аппын энэ хувилбарт байхгүй"
 }

@@ -3,6 +3,7 @@ package org.bolli.youtube;
 import android.net.Uri;
 
 import androidx.media3.common.C;
+import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.exoplayer.dash.manifest.AdaptationSet;
@@ -41,6 +42,9 @@ final class Sent {
     volatile String url;
     final String container;
     final String codecs;
+    /** An HDR format's range as the page's mime names it after the codecs (eotf=smpte2084: PQ, HDR10; eotf=arib-std-b67:
+     * HLG; '' SDR): api/streams.ts eotfOf */
+    final String eotf;
     final int width;
     final int height;
     final float fps;
@@ -70,6 +74,8 @@ final class Sent {
         int from = mime.indexOf('"');
         int to = mime.lastIndexOf('"');
         codecs = from >= 0 && to > from ? mime.substring(from + 1, to) : "";
+        int range = mime.indexOf("eotf=", Math.max(to, 0));
+        eotf = range < 0 ? "" : mime.substring(range + 5).trim();
         width = o.optInt("width");
         height = o.optInt("height");
         fps = (float) o.optDouble("fps", 0);
@@ -156,6 +162,10 @@ final class Sent {
             if (fps > 0) {
                 format.setFrameRate(fps);
             }
+            ColorInfo colors = hdrColors(eotf);
+            if (colors != null) {
+                format.setColorInfo(colors);
+            }
         }
         if (live != null) {
             return live.representation(format.build(), this);
@@ -163,6 +173,19 @@ final class Sent {
         RangedUri init = new RangedUri("", initStart, initEnd - initStart + 1);
         return Representation.newInstance(0, format.build(), Collections.singletonList(new BaseUrl(address())),
                 new SegmentBase.SingleSegmentBase(init, 1, 0, indexStart, indexEnd - indexStart + 1));
+    }
+
+    /** An HDR format's colours as YouTube's HDR has them (BT.2020, limited range) in its range: so Media3's check of
+     * the track against the decoders asks for the 10-bit HDR profile (AV1's Main 10 HDR10; a 10-bit AV1 without them
+     * is taken for SDR there), as the page's own check did (the shell's decodesHdr). The stream's own colours, read
+     * from its file, are what the decoder is given (null: SDR, none told) */
+    private static ColorInfo hdrColors(String eotf) {
+        boolean pq = "smpte2084".equals(eotf);
+        if (!pq && !"arib-std-b67".equals(eotf)) {
+            return null;
+        }
+        return new ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT2020).setColorRange(C.COLOR_RANGE_LIMITED)
+                .setColorTransfer(pq ? C.COLOR_TRANSFER_ST2084 : C.COLOR_TRANSFER_HLG).build();
     }
 
     private static AdaptationSet set(long id, int type, List<Sent> formats, Numbered live) {

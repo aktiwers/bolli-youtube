@@ -12,6 +12,8 @@ import { oldEngine } from '../core/platform.js';
 import { unloadVideo } from './video.js';
 import { kindOf } from '../api/streams.js';
 import { note, ranges } from './play-log.js';
+import { pace, ScaledBuffer, timeOf, toContent, toMedia } from './pace.js';
+import { SoundStandIn } from './sound.js';
 
 /** Fallback wait for a kept pipeline's seek to 0 to fire 'seeking' (it normally fires at once) */
 var SEEK_SAID_MS = 500;
@@ -31,6 +33,8 @@ export class Pipeline {
     /** The duration the engine set (s; 0 none): the TV's media pipeline restores a stale duration of its own when the
      * first data goes into a kept pipeline, so it is set again (keepLength) */
     length = 0;
+    /** The pace its media's times are told at (pace.ts; 1: normal) */
+    pace = 1;
 
     constructor(public video: HTMLVideoElement, public source: MediaSource, public kinds: string[], public url: string) {}
 }
@@ -71,9 +75,18 @@ function fits(kinds: string[]): boolean {
     return !!current && kept && usable(current) && kinds.join() === current.kinds.join();
 }
 
+/** The kind a paced pipeline's sound is: it has no audio buffer (pace.ts, sound.ts) */
+var STAND_IN = 'sound stand-in';
+
+/** The kinds of buffers formats of these mimes ([video, audio]) need: while paced, the video's and the sound's
+ * stand-in (a pipeline of a kind of its own: one made at normal speed is never paced, nor the other way) */
+function kindsOf(mimes: string[]): string[] {
+    return pace() !== 1 ? [kindOf(mimes[0]), STAND_IN] : mimes.map(kindOf);
+}
+
 /** Whether formats of these mimes would replace the pipeline there is (another kind: tearing it down blocks ~1 s) */
 export function replacesPipeline(mimes: string[]): boolean {
-    return !!current && usable(current) && mimes.map(kindOf).join() !== current.kinds.join();
+    return !!current && usable(current) && kindsOf(mimes).join() !== current.kinds.join();
 }
 
 /** The video kind the current pipeline takes ('' none: any kind starts equally fast) */
@@ -86,7 +99,7 @@ export function pictureKind(): string {
  * refuses the mimes */
 export function openPipeline(video: HTMLVideoElement, mimes: string[], seeks?: boolean): Promise<Pipeline> {
     var ask = ++asks;
-    if (!fits(mimes.map(kindOf))) {
+    if (!fits(kindsOf(mimes))) {
         return fresh(video, mimes);
     }
     // (the latest request's word: the emptying under way makes no seek of its own for an engine that seeks first)
@@ -97,7 +110,7 @@ export function openPipeline(video: HTMLVideoElement, mimes: string[], seeks?: b
         if (ask !== asks) {
             return Promise.reject('stale');
         }
-        if (current !== pipe || !kept || !usable(pipe)) {
+        if (current !== pipe || !kept || !usable(pipe) || !repaced(pipe)) {
             return fresh(video, mimes);
         }
         // (left where the last video stood for an engine that was to seek first: back to the start for one that is not)
@@ -107,7 +120,7 @@ export function openPipeline(video: HTMLVideoElement, mimes: string[], seeks?: b
             kept = false;
             pipe.uses++;
             pipelineStats.reused++;
-            note('pipeline reused', held(pipe) + ' at ' + video.currentTime.toFixed(2));
+            note('pipeline reused', held(pipe) + ' at ' + timeOf(video).toFixed(2));
             // The events a new pipeline's load fires: the player's loading sign continues from there
             video.dispatchEvent(new Event('loadstart'));
             video.dispatchEvent(new Event('loadedmetadata'));
@@ -127,6 +140,7 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
     // A source replaced before it opened is let go with its address (else the browser keeps it)
     if (current) {
         URL.revokeObjectURL(current.url);
+        gone(current);
     }
     // (a device without a Media Source the player can use: refused as one whose formats it cannot take, so the player
     // gives up with its reason instead of waiting on the network)
@@ -136,7 +150,8 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
     } catch (e) {
         return Promise.reject('media');
     }
-    var pipe = current = new Pipeline(video, source, mimes.map(kindOf), url);
+    var pipe = current = new Pipeline(video, source, kindsOf(mimes), url);
+    pipe.pace = pace();
     kept = false;
     left = null;
     // An emptying under way is moot: its source is replaced now
@@ -151,7 +166,10 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
             source.removeEventListener('sourceopen', opened);
             URL.revokeObjectURL(url);
             try {
-                pipe.buffers = mimes.map(function (m) { return source.addSourceBuffer(m); });
+                // (paced: the video's buffer times converted and its init rescaled, the sound by the stand-in, made
+                // only then; at normal speed the buffers as they are)
+                pipe.buffers = pipe.kinds[1] === STAND_IN ? [new ScaledBuffer(source.addSourceBuffer(mimes[0])) as unknown as SourceBuffer,
+                    new SoundStandIn(video) as unknown as SourceBuffer] : mimes.map(function (m) { return source.addSourceBuffer(m); });
             } catch (e) {
                 reject('media');
                 return;
@@ -176,7 +194,7 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
 /** Sets the video's duration (s) for the engine playing on pipe, and keeps it (throws as MediaSource.duration does) */
 export function setLength(pipe: Pipeline, length: number): void {
     pipe.length = length;
-    pipe.source.duration = length;
+    pipe.source.duration = toMedia(length);
 }
 
 /** Sets the video's duration (s) as setLength does (not below what is buffered), now, or on the next updateend while a
@@ -198,11 +216,11 @@ function keepLength(pipe: Pipeline): void {
         var b = sb.buffered;
         pipe.length = b.length ? Math.max(pipe.length, b.end(b.length - 1)) : pipe.length;
     });
-    if (Math.abs(source.duration - pipe.length) < 0.5) {
+    if (Math.abs(toContent(source.duration) - pipe.length) < 0.5) {
         return;
     }
     try {
-        source.duration = pipe.length;
+        source.duration = toMedia(pipe.length);
     } catch (e) {
         // Retried on the next updateend
     }
@@ -274,7 +292,7 @@ export function keepPipeline(video: HTMLVideoElement, pipe: Pipeline | null): vo
         return;
     }
     if (leave && !video.paused) {
-        note(leave === 'now' ? 'pipeline left' : 'pipeline to go', held(pipe) + ' at ' + video.currentTime.toFixed(2) + ', playing on until it is replaced or let go');
+        note(leave === 'now' ? 'pipeline left' : 'pipeline to go', held(pipe) + ' at ' + timeOf(video).toFixed(2) + ', playing on until it is replaced or let go');
         pipe.onUpdate = null;
         kept = false;
         playAsked = false;
@@ -288,7 +306,7 @@ export function keepPipeline(video: HTMLVideoElement, pipe: Pipeline | null): vo
         return;
     }
     video.pause();
-    note('pipeline kept', held(pipe) + ' at ' + video.currentTime.toFixed(2));
+    note('pipeline kept', held(pipe) + ' at ' + timeOf(video).toFixed(2));
     pipe.onUpdate = null;
     pipe.length = 0;
     kept = true;
@@ -308,6 +326,7 @@ export function keepPipeline(video: HTMLVideoElement, pipe: Pipeline | null): vo
         return toStart(video);
     }, function () {
         if (current === pipe) {
+            gone(pipe);
             current = null;
         }
     }).then(function () {
@@ -430,6 +449,7 @@ export function spoilingFail(onFail: (why: string) => void): (why: string) => vo
         if (why === 'media' && current) {
             pipelineStats.spoilt.push(current.uses + ' videos, error ' + (current.video.error ? current.video.error.code : '-'));
             current.onUpdate = null;
+            gone(current);
             current = null;
         }
         onFail(why);
@@ -446,9 +466,39 @@ export function releasePipeline(video: HTMLVideoElement, playing?: boolean): voi
     if (current) {
         current.onUpdate = null;
         URL.revokeObjectURL(current.url);
+        gone(current);
         current = null;
     } else if (!video.getAttribute('src')) {
         return;
     }
     unloadVideo(video, playing);
+}
+
+/** A pipeline let go: a paced one's sound stand-in stops and lets go of the video */
+function gone(pipe: Pipeline): void {
+    var sound = pipe.buffers[1] as unknown;
+    if (sound instanceof SoundStandIn) {
+        sound.close();
+    }
+}
+
+/** A kept paced pipeline taken at another pace (another speed chosen: it is emptied, its buffers' times are converted
+ * at the pace in force) has its length told anew in media seconds at that pace: the one it had is the last video's at
+ * the old one, and a seek past it is cut to it (at 4x then 0.5x, the start's seek fell 8 times short of its time).
+ * False: not told (the source not open), the pipeline not to be taken */
+function repaced(pipe: Pipeline): boolean {
+    var now = pace();
+    if (pipe.pace === now) {
+        return true;
+    }
+    var source = pipe.source;
+    try {
+        if (source.duration > 0 && isFinite(source.duration)) {
+            source.duration = source.duration * pipe.pace / now;
+        }
+    } catch (e) {
+        return false;
+    }
+    pipe.pace = now;
+    return true;
 }

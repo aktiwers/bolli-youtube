@@ -1049,5 +1049,11 @@
   "Today": "Sot",
   "Videos": "Videot",
   "Visit channel": "Vizito kanalin",
-  "Mix": "Miks"
+  "Mix": "Miks",
+  "Plays at {1} on this video": "Kjo video luhet me {1}",
+  "How loud videos play in Bolli's player": "Sa fort luhen videot në luajtësin e Bolli",
+  "as loud as the video is": "aq fort sa vetë videoja",
+  "this device cannot decode HDR video": "kjo pajisje nuk mund të dekodojë video HDR",
+  "needs Android's video player, which is off": "kërkon luajtësin e videove të Android, i cili është i fikur",
+  "not available in this version of the app": "nuk ofrohet në këtë version të aplikacionit"
 }

@@ -4,6 +4,9 @@
 // codec: the video codec a start prefers (api/streams.ts preferred): 'auto', 'vp9', 'av1' or 'h264'.
 // sound: the audio codec videos play with where they have it (api/streams.ts audioOf): 'auto' or one of its SOUNDS.
 // voiceBoost: YouTube's Voice boost copy of a video's sound where it has one (signed-in streams), before stable volume.
+// volume: the level videos play at in the app's player (one of VOLUMES, %; 100: the video's own), below the TV's own
+// volume: for a sound system the TV's volume does not reach (an amplifier on the optical output). The phone and the
+// watch page's button change the player's level for as long as the app runs (own-player.ts takeVolume).
 // preload: prepare the focused tile's video (player/preload.ts).
 // history: report watched videos to YouTube (api/stats.ts).
 // captions: subtitle language turned on by default ('' none).
@@ -92,6 +95,8 @@ export interface Prefs {
     autoplayWait: number;
     stableVolume: boolean;
     voiceBoost: boolean;
+    /** The level videos play at in the app's player, % (one of VOLUMES; Settings › Playback › Volume) */
+    volume: number;
     /** Preview of the focused tile: 'off', 'muted' or 'sound' */
     previews: string;
     /** The top of a channel's page, behind its name: 'video' (its cover picture, and its video there while the focus
@@ -406,6 +411,10 @@ SHORTCUTS.push({ key: BUTTON.RED, where: 'everywhere', action: 'screenOff' },
     { key: BUTTON.CH_UP, where: 'player', action: 'next' }, { key: BUTTON.CH_DOWN, where: 'player', action: 'previous' },
     { key: BUTTON.LIST, where: 'player', action: 'playlist' }, { key: BUTTON.GUIDE, where: 'player', action: 'like' },
     { key: BUTTON.SCREEN_REMOTE, where: 'everywhere', action: 'subscribe' });
+/** The levels Settings › Playback › Volume offers (%: the player's curve cubes them, own-player.ts setVolume: 90 is
+ * ~3 dB down, 70 ~9, 50 ~18) */
+export var VOLUMES = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10];
+
 /** The subtitle sizes offered (Settings › Subtitle size, the player's Subtitles › Size): percentages of the stylesheet's
  * size, 20 to 150 in steps of 5, then 175 and 200 (as small as 20 %, no larger than 200) */
 export var CAPTION_SIZES = (function (): number[] {
@@ -419,7 +428,7 @@ export var CAPTION_SIZES = (function (): number[] {
 /** What the top of a channel's page may show (Settings › Screens › Channel banner) */
 var BANNERS = ['video', 'cover', 'black'];
 
-var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], captions: '', audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
+var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], captions: '', audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
     listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', videoClock: 'off', chaptersPause: false, jumpOn: 'press', quickJumps: true, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
     progressBar: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', homeBig: false, subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '',
@@ -505,9 +514,12 @@ export function prefs(): Prefs {
     }
     delete stored.channelVideo;
     delete stored.channelCover;
-    // (a subtitle size not offered: the stylesheet's own)
+    // (a subtitle size not offered: the stylesheet's own; a volume not offered: the video's own)
     if (CAPTION_SIZES.indexOf(stored.captionSize as number) < 0) {
         delete stored.captionSize;
+    }
+    if (VOLUMES.indexOf(stored.volume as number) < 0) {
+        delete stored.volume;
     }
     // Text size was Standard or Large: Large is the sizes it drew (the tiles' titles 29 px, the lines under them 19 px:
     // their chips, a Short's title, a channel's and a playlist page's lines in step), where none are set since

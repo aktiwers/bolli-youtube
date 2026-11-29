@@ -12,7 +12,7 @@
 
 import { afterFrame, fadeInImages, h, isStandingBy, LAYOUT_HEIGHT, LAYOUT_WIDTH, standsBy, toggleClass } from './core/dom.js';
 import { lunaAsk } from './core/luna.js';
-import { takeScreenHdr } from './api/streams.js';
+import { screenAgain, takeScreenHdr } from './api/streams.js';
 import { language, setLanguage, tr } from './core/i18n.js';
 import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, ownPress, setActive, setHoldOk } from './core/keys.js';
 import { initPerf, mark, noteKey } from './core/perf.js';
@@ -2358,6 +2358,8 @@ document.addEventListener('visibilitychange', function () {
         }
         return;
     }
+    // (Android: the HDR its screen shows asked again, where it was asked: another TV, or its HDR switched meanwhile)
+    screenAgain();
     // Back in front after a while (e.g. TV off overnight): old rows are asked for now, and drawn as they come unless
     // the viewer has pressed a key by then (nothing was asked for while the app was out of sight)
     var front = screen();

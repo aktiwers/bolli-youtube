@@ -32,8 +32,12 @@ export interface SabrClient {
 }
 
 export interface SabrAsk {
-    /** Playhead position (or seek target) */
+    /** Playhead position (or seek target), in the video's own time */
     playerMs: number;
+    /** The rate it plays at (player/pace.ts; none, or 1: normal, not written, the request as YouTube's TV app and
+     * Android's own player's write it): ClientAbrState's playback_rate, so the server paces what it sends as the
+     * playhead moves */
+    rate?: number;
     /** Which tracks the reply carries: 0 both, 1 audio only, 2 video only */
     tracks: number;
     video: FormatId;
@@ -124,6 +128,17 @@ export class Writer {
 
     message(field: number, m: Writer): Writer {
         return this.data(field, m.bytes);
+    }
+
+    /** A float field (wire type 5: four bytes, little-endian) */
+    float(field: number, n: number): Writer {
+        this.number(field * 8 + 5);
+        var four = new DataView(new ArrayBuffer(4));
+        four.setFloat32(0, n, true);
+        for (var i = 0; i < 4; i++) {
+            this.bytes.push(four.getUint8(i));
+        }
+        return this;
     }
 
     /** A varint (integers up to 2^53: an lmt is ~2^51, beyond bitwise ops) */
@@ -248,8 +263,12 @@ export function sabrRequest(ask: SabrAsk): Uint8Array {
         .varint(21, ask.height)
         .varint(28, Math.max(0, Math.round(ask.playerMs)))
         .varint(29, 0)
-        .varint(34, 2)
-        .varint(36, 0)
+        .varint(34, 2);
+    // (playback_rate, a float: LuanRT/googlevideo's client_abr_state.proto)
+    if (ask.rate && ask.rate !== 1) {
+        abr.float(35, ask.rate);
+    }
+    abr.varint(36, 0)
         .varint(39, 0)
         .varint(40, ask.tracks)
         .varint(46, ask.drc ? 1 : 0)

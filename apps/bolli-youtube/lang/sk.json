@@ -1049,5 +1049,11 @@
   "Today": "Dnes",
   "Videos": "Videá",
   "Visit channel": "Navštíviť kanál",
-  "Mix": "Mix"
+  "Mix": "Mix",
+  "Plays at {1} on this video": "Toto video sa prehráva rýchlosťou {1}",
+  "How loud videos play in Bolli's player": "Ako hlasno sa videá prehrávajú v prehrávači Bolli",
+  "as loud as the video is": "hlasitosť samotného videa",
+  "this device cannot decode HDR video": "toto zariadenie nedokáže dekódovať video HDR",
+  "needs Android's video player, which is off": "vyžaduje prehrávač videa Androidu, ktorý je vypnutý",
+  "not available in this version of the app": "v tejto verzii aplikácie nie je k dispozícii"
 }

@@ -1049,5 +1049,11 @@
   "each press jumps 10 s, as in YouTube's TV app": "elke druk springt 10 s, zoals in de tv-app van YouTube",
   "Jump on OK": "Springen bij OK",
   "they move the marker and show the picture there; OK jumps, Back stays": "ze verplaatsen de markering en tonen het beeld daar; OK springt, Terug blijft",
-  "Left / Right choose a place (twice: chapter), OK jumps there": "Links / Rechts kies een plek (twee keer: hoofdstuk), OK springt erheen"
+  "Left / Right choose a place (twice: chapter), OK jumps there": "Links / Rechts kies een plek (twee keer: hoofdstuk), OK springt erheen",
+  "Plays at {1} on this video": "Deze video speelt op {1}",
+  "How loud videos play in Bolli's player": "Hoe hard video's spelen in de Bolli-speler",
+  "as loud as the video is": "zo hard als de video zelf",
+  "this device cannot decode HDR video": "dit apparaat kan geen HDR-video decoderen",
+  "needs Android's video player, which is off": "vereist de videospeler van Android, die uit staat",
+  "not available in this version of the app": "niet beschikbaar in deze versie van de app"
 }

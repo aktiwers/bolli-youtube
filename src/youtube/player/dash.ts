@@ -19,7 +19,8 @@
 import { fakedRequest } from '../core/fake-net.js';
 import { Format } from '../api/streams.js';
 import { framesFrom, parseCues, parseSidx, Segment, trackScale } from './containers.js';
-import { BEHIND_MB, BEHIND_S, bufferedEnd, decodeLoad, Engine, hopHole, jumpTarget, KEYFRAME_IN, SWAP_S, SWITCH_MIN_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, RETRIES, roomAhead, seekTold, Skip, skipLanding, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, WINDOW_S, windowFrom } from './engine.js';
+import { aheadPace, BEHIND_MB, BEHIND_S, bufferedEnd, decodeLoad, Engine, hopHole, jumpTarget, KEYFRAME_IN, SWAP_S, SWITCH_MIN_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, RETRIES, roomAhead, seekTold, Skip, skipLanding, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, WINDOW_S, windowFrom } from './engine.js';
+import { bufferedOf, durationOf, pace, rateOf, timeOf, toContent } from './pace.js';
 import { onLost, onNetwork } from './networks.js';
 import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, spoilingFail } from './pipeline.js';
 import { note, ranges } from './play-log.js';
@@ -725,8 +726,8 @@ export class DashEngine implements Engine {
         }
         var s = track.segments;
         var from = Math.min(segmentAt(s, t), s.length - 1);
-        var to = Math.min(segmentAt(s, w + WINDOW_S), s.length - 1);
-        return speed < QUICK_SPEED * (s[to].to - s[from].from + 1) * 8 / (s[to].end - s[from].start);
+        var to = Math.min(segmentAt(s, w + toContent(WINDOW_S)), s.length - 1);
+        return speed < QUICK_SPEED * pace() * (s[to].to - s[from].from + 1) * 8 / (s[to].end - s[from].start);
     }
 
     /** Jumps from from towards to (s): to the nearest keyframe (a video segment's start) on that side of from; past (a
@@ -761,7 +762,7 @@ export class DashEngine implements Engine {
      * still has a lifted one's */
     realLength(): number {
         // (a lifted window's end stays the element's length until its buffers are idle: pipeline.ts setLengthSoon)
-        return this.window || this.length > 0 && this.video.duration < this.length - 0.5 ? this.length : 0;
+        return this.window || this.length > 0 && durationOf(this.video) < this.length - 0.5 ? this.length : 0;
     }
 
     /** Plays the formats from startAt (s); preview: prefetched heads are only read, left for the player's start */
@@ -973,7 +974,7 @@ export class DashEngine implements Engine {
             this.placeSwitch(track, 0, f, parts, ahead, asked);
             return;
         }
-        var least = this.video.currentTime + SWITCH_MIN_S + waitS * (this.video.playbackRate || 1);
+        var least = timeOf(this.video) + toContent(SWITCH_MIN_S) + waitS * rateOf(this.video);
         var i = 0;
         while (i < segments.length && segments[i].start < least) {
             i++;
@@ -1021,8 +1022,8 @@ export class DashEngine implements Engine {
             return;
         }
         var from = parts.segments[i].start;
-        var now = this.video.currentTime;
-        if (from < now + SWITCH_MIN_S) {
+        var now = timeOf(this.video);
+        if (from < now + toContent(SWITCH_MIN_S)) {
             this.switchSoon(track, f, parts, ahead, asked, tries + 1, wait);
             return;
         }
@@ -1085,7 +1086,7 @@ export class DashEngine implements Engine {
      * the distance asked, also the least for video; none: SWITCH_S) */
     private placeSwitch(track: Track, index: number, f: Format, parts: { segments: Segment[]; init: ArrayBuffer }, ahead: number | undefined, asked: number): void {
         var aheadS = ahead || SWITCH_S;
-        var least = Math.max(SWITCH_MIN_S, ahead || 0);
+        var least = Math.max(toContent(SWITCH_MIN_S), ahead || 0);
         var self = this;
         var segments = parts.segments;
         if (this.stopped || this.tracks[index] !== track || track.switchAsked !== asked) {
@@ -1101,7 +1102,7 @@ export class DashEngine implements Engine {
             setTimeout(function () { self.placeSwitch(track, index, f, parts, ahead, asked); }, SOON_CHECK_MS);
             return;
         }
-        var now = this.video.currentTime;
+        var now = timeOf(this.video);
         var end = bufferedEnd(track.sb.buffered, now);
         var i = -1;
         var from = 0;
@@ -1244,7 +1245,7 @@ export class DashEngine implements Engine {
             if (self.window && self.landed < 0 && !self.narrowing && !self.played) {
                 self.played = true;
                 self.playedAt = Date.now();
-                self.playedFrom = self.video.currentTime;
+                self.playedFrom = timeOf(self.video);
             }
             self.arm();
         });
@@ -1434,7 +1435,7 @@ export class DashEngine implements Engine {
         }
         var from = seek ? this.landed : this.playedFrom;
         var since = seek ? this.seekedAt : this.playedAt;
-        if (v.currentTime > from + LIFT_S && (!seek || since > 0) && Date.now() - since >= LIFT_MS || v.currentTime > this.window - LIFT_END_S) {
+        if (timeOf(v) > from + LIFT_S && (!seek || since > 0) && Date.now() - since >= LIFT_MS || timeOf(v) > this.window - LIFT_END_S) {
             this.widen();
         }
     }
@@ -1556,7 +1557,7 @@ export class DashEngine implements Engine {
             return;
         }
         // The playhead, or the target of the start's seek (a start from a resume point, not from 0)
-        var now = this.pending >= 0 && !waited ? this.pending : this.video.currentTime;
+        var now = this.pending >= 0 && !waited ? this.pending : timeOf(this.video);
         var segments = track.segments;
         var skips = this.skipsAhead();
         // Between segments, on past media the player will skip (its jump lands in loaded media) and past segments the
@@ -1582,7 +1583,7 @@ export class DashEngine implements Engine {
             return;
         }
         // (how far ahead its loading is: a hole at the playhead does not lift the byte limit)
-        if (!roomAhead(aheadOf(b, now, skips), this.bytesAhead(track, now, skips), this.most || AHEAD, track.timeNear(track.pos) - now)) {
+        if (!roomAhead(aheadOf(b, now, skips), this.bytesAhead(track, now, skips), this.most || AHEAD * aheadPace(), track.timeNear(track.pos) - now)) {
             return;
         }
         var segment = segments[track.next];
@@ -1668,7 +1669,7 @@ export class DashEngine implements Engine {
                 return;
             }
             // While the buffer still plays, a short network drop is waited out
-            var ahead = bufferedEnd(self.video.buffered, self.video.currentTime) - self.video.currentTime;
+            var ahead = bufferedEnd(bufferedOf(self.video), timeOf(self.video)) - timeOf(self.video);
             if (++track.failures > RETRIES && ahead < STILL_AHEAD) {
                 self.onFail('network');
                 return;
@@ -1731,7 +1732,7 @@ export class DashEngine implements Engine {
         if (!b.length || v.seeking || this.pending >= 0 || !track.full && track.next < segments.length && track.pos !== segments[track.next].from) {
             return false;
         }
-        var now = v.currentTime;
+        var now = timeOf(v);
         var playing = track.byteAt(now);
         if (now - b.start(0) <= BEHIND_S && playing - track.byteAt(b.start(0)) <= BEHIND_MB * MB) {
             return false;
@@ -1833,7 +1834,7 @@ export class DashEngine implements Engine {
     }
 
     private seeked(): void {
-        var t = this.video.currentTime;
+        var t = timeOf(this.video);
         // (a seek's window up: the landing is where this seek goes, also a hop's or a nudge's)
         if (this.landed >= 0) {
             this.landed = t;

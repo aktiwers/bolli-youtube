@@ -1049,5 +1049,11 @@
   "Today": "Í dag",
   "Videos": "Vídeó",
   "Visit channel": "Fara á rás",
-  "Mix": "Blanda"
+  "Mix": "Blanda",
+  "Plays at {1} on this video": "Þetta myndskeið spilast á {1}",
+  "How loud videos play in Bolli's player": "Hve hátt myndskeið spilast í spilara Bolli",
+  "as loud as the video is": "eins hátt og myndskeiðið sjálft",
+  "this device cannot decode HDR video": "þetta tæki getur ekki afkóðað HDR-myndskeið",
+  "needs Android's video player, which is off": "þarf vídeóspilara Android, sem er slökkt á",
+  "not available in this version of the app": "ekki í boði í þessari útgáfu forritsins"
 }

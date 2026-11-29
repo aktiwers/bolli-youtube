@@ -1049,5 +1049,11 @@
   "Today": "Danes",
   "Videos": "Videoposnetki",
   "Visit channel": "Obišči kanal",
-  "Mix": "Miks"
+  "Mix": "Miks",
+  "Plays at {1} on this video": "Ta videoposnetek se predvaja pri {1}",
+  "How loud videos play in Bolli's player": "Kako glasno se videoposnetki predvajajo v Bollijevem predvajalniku",
+  "as loud as the video is": "glasno kot sam videoposnetek",
+  "this device cannot decode HDR video": "ta naprava ne more dekodirati videoposnetkov HDR",
+  "needs Android's video player, which is off": "potrebuje Androidov predvajalnik videoposnetkov, ki je izklopljen",
+  "not available in this version of the app": "ni na voljo v tej različici aplikacije"
 }

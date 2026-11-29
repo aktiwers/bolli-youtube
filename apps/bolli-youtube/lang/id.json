@@ -1049,5 +1049,11 @@
   "Today": "Hari ini",
   "Videos": "Video",
   "Visit channel": "Kunjungi channel",
-  "Mix": "Mix"
+  "Mix": "Mix",
+  "Plays at {1} on this video": "Video ini diputar pada {1}",
+  "How loud videos play in Bolli's player": "Seberapa keras video diputar di pemutar Bolli",
+  "as loud as the video is": "sekeras video aslinya",
+  "this device cannot decode HDR video": "perangkat ini tidak dapat mendekode video HDR",
+  "needs Android's video player, which is off": "memerlukan pemutar video Android, yang sedang nonaktif",
+  "not available in this version of the app": "tidak tersedia di versi aplikasi ini"
 }

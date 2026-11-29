@@ -16,6 +16,7 @@ import { h, LAYOUT_HEIGHT, LAYOUT_WIDTH, setClass, toggleClass, translate } from
 import { localClock } from '../core/time.js';
 import { ChatMessage, liveChat } from '../api/live-chat.js';
 import { ChatBox, prefs } from '../api/prefs.js';
+import { Rect } from './video.js';
 
 /** Messages kept (a band along the bottom shows BAND of them) */
 var KEPT = 30;
@@ -90,12 +91,14 @@ export class ChatView {
      * needed) */
     private fill = false;
     private matte: HTMLElement | null = null;
-    /** The pictures are placed beside it (makeRoom); else they are left as they are (a preview's box is the player's) */
+    /** The pictures are placed beside it (makeRoom); else they are left as they are (a preview's box is the player's);
+     * the room it left them as last placed (layout units) */
     private placed = false;
+    private space: Rect = { left: 0, top: 0, width: LAYOUT_WIDTH, height: LAYOUT_HEIGHT };
 
-    /** Whether it has the pictures placed beside it now (their boxes are its own then) */
-    get placing(): boolean {
-        return this.placed;
+    /** The room it has given the pictures beside it now (null: none, the player's whole box) */
+    room(): Rect | null {
+        return this.placed ? this.space : null;
     }
     private mode = 'list';
     private most = KEPT;
@@ -114,8 +117,10 @@ export class ChatView {
 
     /** In the player's element, shown while it is marked by-player--chat; the subtitles keep out of its way, beside the
      * picture the pictures (the player's video, the cover over it) narrow beside it, and while controls() says where the
-     * player's controls start (0: hidden) it keeps above them */
-    constructor(private player: HTMLElement, private subtitles?: HTMLElement, private pictures?: HTMLElement[], private controls?: () => number) {
+     * player's controls start (0: hidden) it keeps above them; onPlaced: told when it has placed the pictures or let
+     * them go (the player fits the video's box in the room: room) */
+    constructor(private player: HTMLElement, private subtitles?: HTMLElement, private pictures?: HTMLElement[], private controls?: () => number,
+        private onPlaced?: () => void) {
         this.el = player.appendChild(h('div', 'by-chat')) as HTMLElement;
         this.list = this.el.appendChild(h('div', 'by-chat-list')) as HTMLElement;
         this.ticker = new ChatTicker(this.el);
@@ -486,17 +491,32 @@ export class ChatView {
         }
         var narrow = showing && this.kind === 'beside';
         var fill = strip && this.fill;
-        // (put back as the theme has them only once after being placed: a preview's box is left alone)
         var place = narrow || strip;
-        (place || this.placed ? this.pictures || [] : []).forEach(function (picture) {
+        var space = this.space;
+        space.left = narrow ? (atRight ? BESIDE_BORDER : x + w + BESIDE_GAP) : strip && !fill ? x : 0;
+        space.width = narrow ? (atRight ? x - BESIDE_GAP - BESIDE_BORDER : LAYOUT_WIDTH - BESIDE_BORDER - (x + w + BESIDE_GAP)) : strip && !fill ? w : LAYOUT_WIDTH;
+        // (zoomed: the whole screen's size, its middle in the middle of the room)
+        space.top = fill ? Math.round((from + to - LAYOUT_HEIGHT) / 2) : strip ? from : 0;
+        space.height = strip && !fill ? to - from : LAYOUT_HEIGHT;
+        // (put back as the theme has them only once after being placed: a preview's box is left alone; zoomed, the theme's
+        // size moved up or down)
+        var moved = place || this.placed;
+        var sized = narrow || strip && !fill;
+        var left = sized ? space.left + 'px' : '';
+        var width = sized ? space.width + 'px' : '';
+        var top = strip ? space.top + 'px' : '';
+        var height = strip && !fill ? space.height + 'px' : '';
+        (moved ? this.pictures || [] : []).forEach(function (picture) {
             var p = picture.style;
-            p.left = narrow ? (atRight ? BESIDE_BORDER : x + w + BESIDE_GAP) + 'px' : strip && !fill ? x + 'px' : '';
-            p.width = narrow ? (atRight ? x - BESIDE_GAP - BESIDE_BORDER : LAYOUT_WIDTH - BESIDE_BORDER - (x + w + BESIDE_GAP)) + 'px' : strip && !fill ? w + 'px' : '';
-            // (zoomed: the whole screen's size, its middle in the middle of the room)
-            p.top = fill ? Math.round((from + to - LAYOUT_HEIGHT) / 2) + 'px' : strip ? from + 'px' : '';
-            p.height = strip && !fill ? to - from + 'px' : '';
+            p.left = left;
+            p.width = width;
+            p.top = top;
+            p.height = height;
         });
         this.placed = place;
+        if (moved && this.onPlaced) {
+            this.onPlaced();
+        }
         if (fill && !this.matte) {
             this.matte = this.player.insertBefore(h('div', 'by-chat-matte'), this.el) as HTMLElement;
         }

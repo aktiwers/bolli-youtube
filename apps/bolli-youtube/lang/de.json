@@ -1049,5 +1049,11 @@
   "each press jumps 10 s, as in YouTube's TV app": "jeder Druck springt 10 s, wie in YouTubes TV-App",
   "Jump on OK": "Springen mit OK",
   "they move the marker and show the picture there; OK jumps, Back stays": "sie bewegen die Markierung und zeigen das Bild dort; OK springt, Zurück bleibt",
-  "Left / Right choose a place (twice: chapter), OK jumps there": "Links / Rechts: Stelle wählen (zweimal: Kapitel), OK springt dorthin"
+  "Left / Right choose a place (twice: chapter), OK jumps there": "Links / Rechts: Stelle wählen (zweimal: Kapitel), OK springt dorthin",
+  "Plays at {1} on this video": "Läuft bei diesem Video mit {1}",
+  "How loud videos play in Bolli's player": "Wie laut Videos im Bolli-Player laufen",
+  "as loud as the video is": "so laut wie das Video selbst",
+  "this device cannot decode HDR video": "dieses Gerät kann kein HDR-Video dekodieren",
+  "needs Android's video player, which is off": "braucht Androids Videoplayer, der ausgeschaltet ist",
+  "not available in this version of the app": "in dieser Version der App nicht verfügbar"
 }

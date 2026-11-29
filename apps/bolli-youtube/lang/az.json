@@ -1049,5 +1049,11 @@
   "Today": "Bu gün",
   "Videos": "Videolar",
   "Visit channel": "Kanala keçin",
-  "Mix": "Miks"
+  "Mix": "Miks",
+  "Plays at {1} on this video": "Bu videoda {1} sürətlə oxudulur",
+  "How loud videos play in Bolli's player": "Bolli pleyerində videoların səs səviyyəsi",
+  "as loud as the video is": "videonun öz səs səviyyəsi",
+  "this device cannot decode HDR video": "bu cihaz HDR videonu deşifrə edə bilmir",
+  "needs Android's video player, which is off": "Android video pleyeri lazımdır, o isə söndürülüb",
+  "not available in this version of the app": "tətbiqin bu versiyasında mövcud deyil"
 }

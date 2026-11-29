@@ -5,8 +5,9 @@
 
 import { h } from '../core/dom.js';
 import { Bridge, lunaCall } from '../core/luna.js';
-import { Format, hdrOf } from '../api/streams.js';
+import { Format, hdrOf, screenRangesName } from '../api/streams.js';
 import { bufferedEnd } from './engine.js';
+import { bufferedOf, timeOf } from './pace.js';
 import { android } from '../core/platform.js';
 
 /** A video element with the TV browser's frame counts */
@@ -57,9 +58,10 @@ export function rangeName(f: Format | null): string {
 var TV_SETTINGS = 'luna://com.webos.settingsservice/getSystemSettings';
 
 /** The range line: the playing format's range and, where the TV tells it (tv: its range and picture mode, '' not
- * told), what the TV's picture is in: "Range: HDR10 (PQ) / TV: HDR (hdrStandard)" */
-function rangeLine(f: Format | null, tv: string): string {
-    return 'Range: ' + rangeName(f) + (tv ? ' / TV: ' + tv : '');
+ * told), what the TV's picture is in: "Range: HDR10 (PQ) / TV: HDR (hdrStandard)"; on Android the HDR ranges the
+ * screen shows where they were asked (screen): "Range: HDR10 (PQ) / Screen: HDR10, HLG" */
+function rangeLine(f: Format | null, tv: string, screen: string): string {
+    return 'Range: ' + rangeName(f) + (tv ? ' / TV: ' + tv : '') + (screen ? ' / Screen: ' + screen : '');
 }
 
 /** The Android line that names the player: Android's own with its video decoder as the device names it ('' none made
@@ -198,9 +200,9 @@ export class StatsBox {
             'App UI / Frames: ' + window.innerWidth + 'x' + window.innerHeight + ' / ' + (n[0] - this.dropped) + ' dropped of ' + (n[1] - this.decoded),
             'Current / Optimal Res: ' + v.videoWidth + 'x' + v.videoHeight + ' (' + res(s.video) + ') / ' + res(s.best),
             'Codecs: ' + codec(s.video) + ' / ' + codec(s.audio),
-            rangeLine(s.video, this.tv),
+            rangeLine(s.video, this.tv, screenRangesName()),
             'Bitrate: ' + kbps(s.video) + ' kbps / ' + kbps(s.audio) + ' kbps',
-            'Buffer Health: ' + (bufferedEnd(v.buffered, v.currentTime) - v.currentTime).toFixed(2) + ' s',
+            'Buffer Health: ' + (bufferedEnd(bufferedOf(v), timeOf(v)) - timeOf(v)).toFixed(2) + ' s',
             'Audio: ' + (s.sound ? s.sound + ', ' : '') + s.audioName + (s.stable ? ', stable volume' : '') + (s.boost ? ', voice boost' : '')
         ];
         if (shell) {

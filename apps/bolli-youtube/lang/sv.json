@@ -1049,5 +1049,11 @@
   "Today": "I dag",
   "Videos": "Videor",
   "Visit channel": "Besök kanalen",
-  "Mix": "Mix"
+  "Mix": "Mix",
+  "Plays at {1} on this video": "Den här videon spelas upp i {1}",
+  "How loud videos play in Bolli's player": "Hur högt videor spelas i Bollis spelare",
+  "as loud as the video is": "lika högt som videon själv",
+  "this device cannot decode HDR video": "den här enheten kan inte avkoda HDR-video",
+  "needs Android's video player, which is off": "kräver Androids videospelare, som är avstängd",
+  "not available in this version of the app": "inte tillgängligt i den här versionen av appen"
 }

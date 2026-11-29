@@ -1049,5 +1049,11 @@
   "Today": "Σήμερα",
   "Videos": "Βίντεο",
   "Visit channel": "Επίσκεψη καναλιού",
-  "Mix": "Mix"
+  "Mix": "Mix",
+  "Plays at {1} on this video": "Αυτό το βίντεο παίζει σε {1}",
+  "How loud videos play in Bolli's player": "Πόσο δυνατά παίζουν τα βίντεο στο πρόγραμμα αναπαραγωγής του Bolli",
+  "as loud as the video is": "όσο δυνατά είναι το ίδιο το βίντεο",
+  "this device cannot decode HDR video": "αυτή η συσκευή δεν μπορεί να αποκωδικοποιήσει βίντεο HDR",
+  "needs Android's video player, which is off": "χρειάζεται το πρόγραμμα αναπαραγωγής βίντεο του Android, που είναι απενεργοποιημένο",
+  "not available in this version of the app": "δεν είναι διαθέσιμο σε αυτή την έκδοση της εφαρμογής"
 }

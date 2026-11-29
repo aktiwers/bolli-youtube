@@ -4,12 +4,14 @@
 // Watch later, open Save to (playlists, over the menu), or send feedback
 // (Not interested, Don't recommend channel, Remove from watch history),
 // then shows YouTube's message (or a short fallback). A removed video's
-// tile disappears at once.
+// tile disappears at once. What YouTube asks about first (Don't recommend
+// channel: "We won't recommend videos from this channel to you again") is
+// asked over the menu, its Confirm running it and its Go back returning.
 
 import { PROBLEM, toast } from './toast.js';
 import { tr } from '../core/i18n.js';
 import { dearrowTitle } from '../api/dearrow.js';
-import { commandsOf, MenuItem, Page, pageOf, toastOf, Video } from '../api/feed.js';
+import { Ask, ASKED_FIRST, askIn, commandsOf, MenuItem, Page, pageOf, toastOf, Video } from '../api/feed.js';
 import { tileMenu } from '../api/menu.js';
 import { run } from '../api/watch.js';
 import { openSaveTo } from './account.js';
@@ -34,7 +36,9 @@ export function openTileMenu(panel: SidePanel, video: Video, actions: TileMenuAc
     var channel = actions.hideChannel;
     panel.openAsked(dearrowTitle(video.id, video.title) || tr('Video'), tileMenu(video), function (items) {
         var lines: PanelLine[] = items.map(function (item) {
-            return { label: item.title, stay: saves(item), action: function () { act(panel, video, item, actions); } };
+            // (what YouTube asks about first, Don't recommend channel: its question, read once)
+            var ask = askIn(item.command, ASKED_FIRST);
+            return { label: item.title, stay: saves(item) || !!ask, action: function () { act(panel, video, item, actions, ask); } };
         });
         if (hide) {
             lines.push({ label: tr('Hide rows named "{1}"', hide.name), action: hide.hide });
@@ -59,8 +63,17 @@ function saves(item: MenuItem): boolean {
     return commandsOf(item.command).some(function (c) { return !!savesFor(c); });
 }
 
-/** Runs an item's commands in order */
-function act(panel: SidePanel, video: Video, item: MenuItem, actions: TileMenuActions): void {
+/** Runs an item's commands in order; one that asks first (ask: api/feed.ts askIn; its own command is only the
+ * question, so Don't recommend channel did nothing, the tile staying): its question over the menu (the panel stays),
+ * run by its yes */
+function act(panel: SidePanel, video: Video, item: MenuItem, actions: TileMenuActions, ask?: Ask | null): void {
+    if (ask) {
+        var yes = { title: ask.yes, command: ask.command };
+        var lines: PanelLine[] = [{ label: ask.yes, action: function () { act(panel, video, yes, actions); } },
+            { label: ask.no, back: true, action: function () { return undefined; } }];
+        panel.push(ask.title, ask.subtitle ? [{ label: ask.subtitle, plain: true, heading: true } as PanelLine].concat(lines) : lines, ask.subtitle ? 1 : 0);
+        return;
+    }
     var said = toastOf(item.command);
     commandsOf(item.command).forEach(function (c) {
         var saveId = savesFor(c);

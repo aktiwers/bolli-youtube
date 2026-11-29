@@ -4,13 +4,25 @@
 // again come back to the same tab; Down below the last line is the page's way into what is under the tabs, as OK on a
 // tab is: the tabs a place of their own, and what they choose another under them.
 // Speed: the tabs' places are read once, in the frame after the page opens (laid out then anyway), never at a key; a
-// key before that frame reads them then, once.
+// key before that frame reads them then, once; a font that comes in later (the one chosen in Settings, loaded as it is
+// first used) wraps them anew: an open page's places are read again in the frame after its arrival, a closed one's at
+// its next opening.
 
-import { afterFrame } from '../core/dom.js';
+import { afterFrame, onFontsLoaded } from '../core/dom.js';
 import { KEY } from '../core/keys.js';
 
-/** move's answer for Down below the last line: into what is under the tabs */
+/** move's answer for OK on a tab and Down below the last line: into what is under the tabs */
 export var BELOW = -1;
+/** The pages' word for a key that is not for the tabs (the focus under them) */
+export var NOT_TABS = -2;
+
+/** Each TabLines made (a page's own, for as long as the app runs): told when a font comes in */
+var made: TabLines[] = [];
+onFontsLoaded(function () {
+    for (var i = 0; i < made.length; i++) {
+        made[i].fontCame();
+    }
+});
 
 export class TabLines {
     private els: HTMLElement[] = [];
@@ -20,22 +32,40 @@ export class TabLines {
     /** Where across a run of Up and Down began (-1: none) */
     private across = -1;
 
+    constructor() {
+        made.push(this);
+    }
+
     /** The page opened with these tabs (made anew): their places read in the frame after */
     open(els: HTMLElement[]): void {
-        var self = this;
         this.els = els;
         this.lines = null;
         this.across = -1;
-        afterFrame(function () {
-            if (self.els === els && !self.lines) {
-                self.measure();
-            }
-        });
+        this.readSoon();
     }
 
-    /** Where an arrow (code) goes from tab at: a tab (at itself where none is that way: Left on the first, Right on the
-     * last, Up on the first line), or BELOW (Down on the last line) */
+    /** A font came in: the tabs may wrap anew. A shown page's places read again in the frame after (not at a key), a
+     * hidden one's at its next opening */
+    fontCame(): void {
+        this.lines = null;
+        if (this.els.length && this.els[0].offsetParent) {
+            this.readSoon();
+        }
+    }
+
+    /** A tab chosen otherwise than by move (a click), or the focus gone from the tabs: Up and Down measured from the
+     * tab they start on again */
+    reset(): void {
+        this.across = -1;
+    }
+
+    /** Where a key (code) goes from tab at: a tab (at itself where none is that way: Left on the first, Right on the
+     * last, Up on the first line; another key), or BELOW (OK, or Down on the last line) */
     move(at: number, code: number): number {
+        if (code === KEY.OK) {
+            this.across = -1;
+            return BELOW;
+        }
         if (code === KEY.LEFT || code === KEY.RIGHT) {
             this.across = -1;
             return Math.max(0, Math.min(this.els.length - 1, at + (code === KEY.RIGHT ? 1 : -1)));
@@ -61,6 +91,17 @@ export class TabLines {
         }
         this.across = -1;
         return way > 0 ? BELOW : at;
+    }
+
+    /** The places read in the frame after this one, unless a key has read them by then */
+    private readSoon(): void {
+        var self = this;
+        var els = this.els;
+        afterFrame(function () {
+            if (self.els === els && !self.lines) {
+                self.measure();
+            }
+        });
     }
 
     /** Each tab's line and middle across, as laid out (a page's own text: no text size changes them while it is open) */

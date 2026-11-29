@@ -22,6 +22,16 @@ export function boxRect(el: HTMLElement): Rect {
     return { left: left, top: top, width: el.offsetWidth, height: el.offsetHeight };
 }
 
+/** The largest box of a picture w by h inside room, in its middle (layout units; room's own shape where w or h is 0).
+ * Every box the video is given has its picture's shape: not every TV's video layer fits a picture into the element's
+ * box as the browser does, some stretch it over the whole box */
+export function fitIn(room: Rect, w: number, h: number): Rect {
+    var shape = w && h ? w / h : room.width / room.height;
+    var width = Math.min(room.width, Math.round(room.height * shape));
+    var height = Math.min(room.height, Math.round(room.width / shape));
+    return { left: room.left + Math.round((room.width - width) / 2), top: room.top + Math.round((room.height - height) / 2), width: width, height: height };
+}
+
 /** Shows the video full screen (null) or at rect */
 export function placeVideo(video: HTMLVideoElement, rect: Rect | null): void {
     var s = video.style;

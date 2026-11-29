@@ -1049,5 +1049,11 @@
   "Today": "Tänään",
   "Videos": "Videot",
   "Visit channel": "Siirry kanavalle",
-  "Mix": "Mix"
+  "Mix": "Mix",
+  "Plays at {1} on this video": "Tämä video toistetaan nopeudella {1}",
+  "How loud videos play in Bolli's player": "Kuinka kovaa videot soivat Bollin soittimessa",
+  "as loud as the video is": "yhtä kovaa kuin video itse",
+  "this device cannot decode HDR video": "tämä laite ei pysty purkamaan HDR-videota",
+  "needs Android's video player, which is off": "vaatii Androidin videosoittimen, joka on pois päältä",
+  "not available in this version of the app": "ei käytettävissä tässä sovelluksen versiossa"
 }

@@ -6,12 +6,14 @@ import { Page, Video } from './api/feed.js';
 import { offThreadStats } from './api/off-thread.js';
 import { tryLook } from './ui/theme.js';
 import { prefs, reloadPrefs, setPref } from './api/prefs.js';
-import { forgetStreams, onRawFormats, sabrStreams, streams, Streams, takeLiveAsOver, takeSized } from './api/streams.js';
+import { forgetStreams, onRawFormats, sabrStreams, streams, Streams, takeLiveAsOver, takeRangesAs, takeSized } from './api/streams.js';
 import { identities, innertube, innertubeAs } from './api/youtube.js';
 import { Cast } from './cast.js';
 import { fakeNet } from './core/fake-net.js';
 import { OwnPlayer, startFormats } from './player/own-player.js';
 import { pipelineStats } from './player/pipeline.js';
+import { pace } from './player/pace.js';
+import { soundNow, soundOffset, soundStats } from './player/sound.js';
 import { TvApp } from './player/tv-app.js';
 import { toast } from './ui/toast.js';
 
@@ -43,6 +45,10 @@ export function debugHooks(app: DebugApp): void {
     debug.liveAsOver = takeLiveAsOver;
     // asTv(on): in LG's simulator, this browser's Media Source taken at its word as a TV's (AV1 where it says yes)
     debug.asTv = takeSized;
+    // hdrAs(types, decodes?): on Android, for a check in the emulator (its screen shows no HDR), the screen taken to
+    // show these HDR ranges ('hdr10,hlg'; '' none) and, given, the decoders to say decodes (true, false) of every HDR
+    // format; hdrAs(null): the shell's word again. The formats are asked about anew (api/streams.ts takeRangesAs)
+    debug.hdrAs = takeRangesAs;
     // fakeNet(mode): the player's requests from now on answered as a failing line or YouTube would (core/fake-net.ts):
     // 'offline' (no answer for media, streams and the line's probe), 'youtube' (media and streams HTTP 503, the probe
     // asked for real), '403' (the same with HTTP 403), 'refuse' (the streams refused as for a video only YouTube's
@@ -53,6 +59,13 @@ export function debugHooks(app: DebugApp): void {
     debug.tv = app.tv;
     debug.pipes = pipelineStats;
     debug.offThread = offThreadStats;
+    // sound: the paced sound's decodes, stretch and nodes (player/sound.ts); pace(): the factor in force (player/pace.ts)
+    debug.sound = soundStats;
+    debug.pace = pace;
+    // soundOffset(ms): the paced sound's output against the picture, set live (player/sound.ts; + later)
+    debug.soundOffset = soundOffset;
+    // soundNow(): the paced sound's clocks and its place against the video's (player/sound.ts), read only
+    debug.soundNow = soundNow;
     debug.cast = app.cast;
     // streams(id): the formats the app's player gets for a video (no URLs)
     debug.streams = function (id: string): void {

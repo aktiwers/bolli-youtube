@@ -15,7 +15,7 @@
 // comes in hidden also into an order stored before it), and may open something of its own instead of a section (the
 // Shorts screen): Right or OK opens it, a rest on it shows nothing.
 
-import { h, setClass, setShown, setSrc, setText } from '../core/dom.js';
+import { h, onFontsLoaded, setClass, setShown, setSrc, setText } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY, KeyHandler, KEYS_GAP } from '../core/keys.js';
 import { takesPointer } from '../core/pointer.js';
@@ -169,10 +169,7 @@ export class Rail implements KeyHandler {
                 self.fitSoon();
             }
         });
-        var fonts = (document as unknown as { fonts?: { addEventListener?: (type: string, fn: () => void) => void } }).fonts;
-        if (fonts && fonts.addEventListener) {
-            fonts.addEventListener('loadingdone', function () { self.fitSoon(); });
-        }
+        onFontsLoaded(function () { self.fitSoon(); });
     }
 
     /** The entries in the viewer's order (ids, 'divider' the line; empty: the app's; one no longer known left out, one

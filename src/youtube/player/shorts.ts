@@ -37,6 +37,7 @@ import { drawQr } from '../ui/qr.js';
 import { PanelLine, paragraphs, SidePanel } from '../ui/side-panel.js';
 import { PROBLEM, toast } from '../ui/toast.js';
 import { CommentsView } from './comments-view.js';
+import { fitIn, Rect } from './video.js';
 
 /** Where the upright video lies (layout px): a 9:16 box, top to bottom with small margins, its middle left of the
  * screen's, as YouTube's TV app has it */
@@ -67,12 +68,8 @@ var COLUMN_CLASSES: { [motion: string]: string } = { '': 'by-shorts-column', 'ou
 var BUTTONS = ['like', 'comments', 'remix', 'more'];
 
 /** The box for a Short's video w by h: the largest of its shape inside SHORTS_BOX, in its middle */
-export function shortsBox(w: number, h: number): { left: number; top: number; width: number; height: number } {
-    var b = SHORTS_BOX;
-    var shape = w && h ? w / h : b.width / b.height;
-    var width = Math.min(b.width, Math.round(b.height * shape));
-    var height = Math.min(b.height, Math.round(b.width / shape));
-    return { left: b.left + Math.round((b.width - width) / 2), top: b.top + Math.round((b.height - height) / 2), width: width, height: height };
+export function shortsBox(w: number, h: number): Rect {
+    return fitIn(SHORTS_BOX, w, h);
 }
 
 /** What the screen asks of the player (own-player.ts) */

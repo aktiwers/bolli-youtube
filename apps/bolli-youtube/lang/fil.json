@@ -1049,5 +1049,11 @@
   "Today": "Ngayong araw",
   "Videos": "Mga Video",
   "Visit channel": "Bisitahin ang channel",
-  "Mix": "Mix"
+  "Mix": "Mix",
+  "Plays at {1} on this video": "Nagpe-play sa {1} ang video na ito",
+  "How loud videos play in Bolli's player": "Gaano kalakas tumutugtog ang mga video sa player ng Bolli",
+  "as loud as the video is": "kasinlakas ng mismong video",
+  "this device cannot decode HDR video": "hindi ma-decode ng device na ito ang HDR na video",
+  "needs Android's video player, which is off": "kailangan ang video player ng Android, na naka-off",
+  "not available in this version of the app": "hindi available sa bersyong ito ng app"
 }

@@ -321,6 +321,44 @@ export function framesFrom(bytes: Uint8Array, t: number, scale: number, across?:
     }
 }
 
+/** A one-fragment MP4 segment's samples (moof, mdat: YouTube's audio) from the one across t0 to the last that begins
+ * before t1 (s; scale: its track's timescale), as a fragment of their own, and their start and end (timescale units):
+ * the paced sound decodes what it needs of a segment (player/sound.ts: a second at a run's start, a few frames before
+ * a piece for its decoder's past) and not all of it. Null where it cannot be cut so (more fragments, a layout not
+ * known here, nothing between) */
+export function framesBetween(bytes: Uint8Array, t0: number, t1: number, scale: number): { bytes: Uint8Array; start: number; end: number } | null {
+    try {
+        var found = fragmentsIn(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+        var f = found && found.fragments.length === 1 ? found.fragments[0] : null;
+        if (!f || bytes[f.tfdt + 8] !== 1 && f.start + f.time > 0xffffffff) {
+            return null;
+        }
+        var time = f.start;
+        var skip = 0;
+        var k = 0;
+        // (the sample across t0 is in: it ends after it)
+        for (; k < f.samples.length && time + f.samples[k][0] <= t0 * scale + 0.5; k++) {
+            time += f.samples[k][0];
+            skip += f.samples[k][1];
+        }
+        var first = k;
+        var start = time;
+        var from = skip;
+        for (; k < f.samples.length && time < t1 * scale - 0.5; k++) {
+            time += f.samples[k][0];
+            skip += f.samples[k][1];
+        }
+        if (k === first) {
+            return null;
+        }
+        f.start = start;
+        f.samples = f.samples.slice(first, k);
+        return { bytes: new Uint8Array(written(bytes, (found as { first: number }).first, f, [[f.data + from, skip - from]])), start: start, end: time };
+    } catch (e) {
+        return null;
+    }
+}
+
 function from(bytes: Uint8Array, t: number, scale: number, across: boolean): Uint8Array {
     var found = fragmentsIn(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
     var f = found && found.fragments.length === 1 ? found.fragments[0] : null;
@@ -528,4 +566,248 @@ function fragmentOf(view: DataView, at: number, size: number): Fragment | null {
 
 function boxType(view: DataView, at: number): string {
     return String.fromCharCode(view.getUint8(at + 4), view.getUint8(at + 5), view.getUint8(at + 6), view.getUint8(at + 7));
+}
+
+/** An init section rescaled for playback at s times the pace (player/pace.ts): an MP4's media timescale (moov > trak >
+ * mdia > mdhd) and movie timescale (mvhd) times s, in place; a WebM's TimecodeScale (Segment > Info) over s, and its
+ * tracks' DefaultDuration (nanoseconds, not the scale's ticks) over s. Every time in it and in the segments after it
+ * (decode times, durations, the edit list, a cluster's timecode, a block's offset and its frame's length) then counts
+ * 1/s as many seconds, and the TV's Media Source, which plays only at 1x, plays the content s times as fast. A frame's
+ * length not scaled with its time leaves the frames apart below 1x (on the TV at 0.5x: VP9 buffered as 16 ms slivers
+ * apart, the picture standing) and overlapping above it. The new scale is a whole number, so the factor it makes is s
+ * only to its rounding: that exact factor is returned (the media timescale's new over its old, a WebM's old scale over
+ * its new) and is the one every time told to or read from the element is converted by; factor 0: not an init (a media
+ * segment, the usual) or nothing found to scale, the bytes untouched. bytes: the init rescaled, the same array changed
+ * unless a WebM's number needed more bytes than it had (then a copy, the sizes of the elements around it grown with
+ * it). The init begins the bytes (an append may carry a segment behind it). */
+export function rescaleInit(bytes: Uint8Array, s: number): { bytes: Uint8Array; factor: number } {
+    var none = { bytes: bytes, factor: 0 };
+    if (bytes.length < 8) {
+        return none;
+    }
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    try {
+        return view.getUint32(0) === 0x1A45DFA3 ? rescaleWebm(bytes, s) : { bytes: bytes, factor: rescaleMp4(view, s) };
+    } catch (e) {
+        // (a box cut short: not one to scale)
+        return none;
+    }
+}
+
+function rescaleMp4(view: DataView, s: number): number {
+    var first = boxType(view, 0);
+    if (first !== 'ftyp' && first !== 'moov') {
+        return 0;
+    }
+    var moov = findBox(view, 0, view.byteLength, 'moov');
+    if (!moov || moov.at + moov.size > view.byteLength) {
+        return 0;
+    }
+    var mdhd = boxPath(view, ['moov', 'trak', 'mdia', 'mdhd']);
+    if (mdhd < 0) {
+        return 0;
+    }
+    var exact = scaleAt(view, mdhd, s);
+    // (the movie's timescale, which the edit list's and the fragments' total durations count in, alike)
+    var mvhd = findBox(view, moov.at + 8, moov.at + moov.size, 'mvhd');
+    if (exact && mvhd) {
+        scaleAt(view, mvhd.at, s);
+    }
+    return exact;
+}
+
+/** A full box's timescale (mdhd, mvhd: after its creation and modification times) times s, rounded; the factor that
+ * made (0: none) */
+function scaleAt(view: DataView, box: number, s: number): number {
+    var at = box + (view.getUint8(box + 8) === 1 ? 28 : 20);
+    var was = view.getUint32(at);
+    var now = Math.round(was * s);
+    if (!was || now < 1 || now > 0xffffffff) {
+        return 0;
+    }
+    view.setUint32(at, now);
+    return now / was;
+}
+
+/** A WebM number to write: where its value lies and in how many bytes, the new value, and where its own size and its
+ * parents' sizes are written ([offset, length, value]; value Infinity: a size not known, as a streamed Segment's) */
+interface EbmlEdit {
+    at: number;
+    length: number;
+    value: number;
+    sizes: number[][];
+}
+
+function rescaleWebm(bytes: Uint8Array, s: number): { bytes: Uint8Array; factor: number } {
+    var SEGMENT = 0x18538067, INFO = 0x1549A966, TRACKS = 0x1654AE6B, ENTRY = 0xAE, SCALE = 0x2AD7B1, FRAME = 0x23E383, CLUSTER = 0x1F43B675;
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var edits: EbmlEdit[] = [];
+    var factor = 0;
+    // (down the elements to the numbers, each with its parents' sizes; a Cluster ends the init)
+    var walk = function (from: number, to: number, sizes: number[][]): boolean {
+        for (var at = from; at < to;) {
+            var id = vint(view, at, true);
+            var size = id ? vint(view, at + id.length, false) : null;
+            if (!id || !size || id.value === CLUSTER) {
+                return false;
+            }
+            var start = at + id.length + size.length;
+            var mine = sizes.concat([[at + id.length, size.length, size.value]]);
+            if (id.value === SEGMENT || id.value === INFO || id.value === TRACKS || id.value === ENTRY) {
+                if (!walk(start, size.value === Infinity ? to : Math.min(to, start + size.value), mine) || size.value === Infinity) {
+                    return false;
+                }
+            } else if (id.value === SCALE || id.value === FRAME) {
+                var was = uint(view, start, size.value);
+                var now = Math.round(was / s);
+                if (was && now >= 1) {
+                    factor = id.value === SCALE ? was / now : factor;
+                    edits.push({ at: start, length: size.value, value: now, sizes: mine });
+                }
+            }
+            if (size.value === Infinity) {
+                return false;
+            }
+            at = start + size.value;
+        }
+        return true;
+    };
+    walk(0, bytes.length, []);
+    if (!factor) {
+        return { bytes: bytes, factor: 0 };
+    }
+    // Last first: a number grown moves what lies after it, not those before nor the sizes around it
+    var out = bytes;
+    for (var k = edits.length - 1; k >= 0; k--) {
+        var edit = edits[k];
+        var need = 1;
+        while (edit.value >= Math.pow(256, need)) {
+            need++;
+        }
+        var more = Math.max(0, need - edit.length);
+        // (each size around it grown by as much, in the bytes it has; one that cannot be leaves the number as it was:
+        // YouTube's 60 fps DefaultDuration, 16683333 in 3 bytes, takes 4 below 1x)
+        var grows = more ? edit.sizes.map(function (z) { return z[2] === Infinity ? Infinity : sizeAt(out, z[0], z[1]) + more; }) : [];
+        if (grows.some(function (n, i) { return n !== Infinity && n >= Math.pow(2, 7 * edit.sizes[i][1]) - 1; })) {
+            continue;
+        }
+        if (more) {
+            var grown = new Uint8Array(out.length + more);
+            grown.set(out.subarray(0, edit.at));
+            grown.set(out.subarray(edit.at + edit.length), edit.at + edit.length + more);
+            out = grown;
+            grows.forEach(function (n, i) {
+                if (n !== Infinity) {
+                    writeSize(out, edit.sizes[i][0], edit.sizes[i][1], n);
+                }
+            });
+        }
+        for (var i = edit.length + more - 1, v = edit.value; i >= 0; i--, v = Math.floor(v / 256)) {
+            out[edit.at + i] = v % 256;
+        }
+    }
+    return { bytes: out, factor: factor };
+}
+
+/** An EBML size of length bytes at at */
+function sizeAt(b: Uint8Array, at: number, length: number): number {
+    var value = b[at] & ((0x80 >> (length - 1)) - 1);
+    for (var i = 1; i < length; i++) {
+        value = value * 256 + b[at + i];
+    }
+    return value;
+}
+
+/** An EBML size written in length bytes (its length's marker in the first) */
+function writeSize(b: Uint8Array, at: number, length: number, value: number): void {
+    for (var i = length - 1, v = value; i >= 0; i--, v = Math.floor(v / 256)) {
+        b[at + i] = v % 256;
+    }
+    b[at] |= 0x80 >> (length - 1);
+}
+
+/** A sound's MP4 boxes as they come (player/sound.ts): the init (ftyp, moov) and its fragments (a moof with its
+ * mdat), each whole */
+export interface SoundBox {
+    init: boolean;
+    bytes: Uint8Array;
+}
+
+/** The whole boxes at the start of bytes (an init: ftyp with its moov; a fragment: a moof with its mdat, any styp,
+ * sidx or emsg before it kept with it) and how many bytes they took; a box not whole yet ends the list (its bytes wait
+ * for the rest) */
+export function soundBoxes(bytes: Uint8Array): { boxes: SoundBox[]; used: number } {
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var boxes: SoundBox[] = [];
+    var from = 0;
+    var moof = -1;
+    for (var at = 0; at + 8 <= bytes.length; at += size) {
+        var size = view.getUint32(at);
+        if (size === 1 && at + 16 <= bytes.length) {
+            size = u64(view, at + 8);
+        }
+        if (size < 8 || at + size > bytes.length) {
+            break;
+        }
+        var type = boxType(view, at);
+        if (type === 'moov') {
+            boxes.push({ init: true, bytes: bytes.subarray(from, at + size) });
+            from = at + size;
+        } else if (type === 'moof') {
+            moof = at;
+        } else if (type === 'mdat' && moof >= 0) {
+            boxes.push({ init: false, bytes: bytes.subarray(from, at + size) });
+            from = at + size;
+            moof = -1;
+        }
+    }
+    return { boxes: boxes, used: from };
+}
+
+/** A fragment's (soundBoxes) decode time and duration in its track's timescale: its tfdt, and its trun's durations,
+ * else its count times the tfhd's default, else the init's (trex) */
+export function fragmentTimes(bytes: Uint8Array, trex: number): number[] {
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var moof = findBox(view, 0, bytes.length, 'moof');
+    return moof ? fragmentSpan(view, moof.at, trex) : [0, 0];
+}
+
+/** A moof's decode time and duration (timescale units) */
+function fragmentSpan(view: DataView, moof: number, trex: number): number[] {
+    var traf = findBox(view, moof + 8, moof + view.getUint32(moof), 'traf');
+    if (!traf) {
+        return [0, 0];
+    }
+    var end = traf.at + traf.size;
+    var start = 0;
+    var time = 0;
+    var dflt = trex;
+    for (var p = traf.at + 8; p + 8 <= end && view.getUint32(p) >= 8; p += view.getUint32(p)) {
+        var type = boxType(view, p);
+        var flags = view.getUint32(p + 8) & 0xffffff;
+        if (type === 'tfhd' && flags & 8) {
+            dflt = view.getUint32(p + 16 + (flags & 1 ? 8 : 0) + (flags & 2 ? 4 : 0));
+        } else if (type === 'tfdt') {
+            start = view.getUint8(p + 8) === 1 ? u64(view, p + 12) : view.getUint32(p + 12);
+        } else if (type === 'trun') {
+            var count = view.getUint32(p + 12);
+            if (!(flags & 0x100)) {
+                time += count * dflt;
+                continue;
+            }
+            var entry = 4 * (1 + (flags & 0x200 ? 1 : 0) + (flags & 0x400 ? 1 : 0) + (flags & 0x800 ? 1 : 0));
+            var r = p + 16 + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0);
+            for (var i = 0; i < count; i++, r += entry) {
+                time += view.getUint32(r);
+            }
+        }
+    }
+    return [start, time];
+}
+
+/** An MP4 init's track timescale and default sample duration (moov > mvex > trex; 0: none) */
+export function soundScale(init: Uint8Array): { scale: number; trex: number } {
+    var view = new DataView(init.buffer, init.byteOffset, init.byteLength);
+    var trex = boxPath(view, ['moov', 'mvex', 'trex']);
+    return { scale: trackScale(init), trex: trex < 0 ? 0 : view.getUint32(trex + 20) };
 }

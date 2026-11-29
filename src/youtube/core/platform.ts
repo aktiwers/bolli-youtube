@@ -24,6 +24,13 @@ export interface AndroidShell {
      * this size and frame rate (0: any); AV1 only in hardware. Missing in
      * shells built before it */
     decodes?(codec: string, width: number, height: number, fps: number): boolean;
+    /** The HDR ranges the screen shows in its mode now, commas between: hdr10, hlg, hdr10+, dv ('' none, and before
+     * Android 7.0). Missing in shells built before it */
+    hdrTypes?(): string;
+    /** Whether a hardware decoder here plays this video codec (vp9, av01) in HDR, in range eotf (smpte2084: HDR10,
+     * arib-std-b67: HLG; its 10-bit profile for that range), at this size and frame rate (0: any). Missing in shells
+     * built before it */
+    decodesHdr?(codec: string, eotf: string, width: number, height: number, fps: number): boolean;
     /** The device's maker, model and Android version. Missing in shells
      * built before it */
     device?(): string;
@@ -61,6 +68,13 @@ export function oldEngine(): boolean {
 /** The Android app around the page, or null (webOS, a browser) */
 export function android(): AndroidShell | null {
     return (window as unknown as { BolliAndroid?: AndroidShell }).BolliAndroid || null;
+}
+
+/** The Android app's own video layer as its script named it on the page (BolliNative), or undefined: webOS, an APK
+ * built without it, or before that script ran. The one place that reads it: player/engine.ts nativeHook gives it its
+ * type, api/streams.ts asks only whether it is there */
+export function nativeLayer(): unknown {
+    return (window as unknown as { BolliNative?: unknown }).BolliNative;
 }
 
 /** Phones find the app by casting on the same network: LG's DIAL server answers for it; the Android app has none */

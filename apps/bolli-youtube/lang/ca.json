@@ -1049,5 +1049,11 @@
   "Today": "Avui",
   "Videos": "Vídeos",
   "Visit channel": "Visita el canal",
-  "Mix": "Mix"
+  "Mix": "Mix",
+  "Plays at {1} on this video": "Aquest vídeo es reprodueix a {1}",
+  "How loud videos play in Bolli's player": "Amb quin volum es reprodueixen els vídeos al reproductor de Bolli",
+  "as loud as the video is": "amb el volum del mateix vídeo",
+  "this device cannot decode HDR video": "aquest dispositiu no pot descodificar vídeo HDR",
+  "needs Android's video player, which is off": "necessita el reproductor de vídeo d'Android, que està desactivat",
+  "not available in this version of the app": "no disponible en aquesta versió de l'aplicació"
 }

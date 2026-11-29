@@ -1049,5 +1049,11 @@
   "each press jumps 10 s, as in YouTube's TV app": "каждое нажатие переходит на 10 с, как в приложении YouTube для телевизоров",
   "Jump on OK": "Переход по OK",
   "they move the marker and show the picture there; OK jumps, Back stays": "они двигают отметку и показывают кадр в этом месте; OK — переход, «Назад» — остаться",
-  "Left / Right choose a place (twice: chapter), OK jumps there": "Влево / Вправо — выбрать место (дважды: к главе), OK — перейти туда"
+  "Left / Right choose a place (twice: chapter), OK jumps there": "Влево / Вправо — выбрать место (дважды: к главе), OK — перейти туда",
+  "Plays at {1} on this video": "Это видео воспроизводится со скоростью {1}",
+  "How loud videos play in Bolli's player": "Насколько громко звучат видео в плеере Bolli",
+  "as loud as the video is": "с громкостью самого видео",
+  "this device cannot decode HDR video": "это устройство не может декодировать видео HDR",
+  "needs Android's video player, which is off": "нужен видеоплеер Android, а он выключен",
+  "not available in this version of the app": "недоступно в этой версии приложения"
 }

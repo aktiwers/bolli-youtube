@@ -1049,5 +1049,11 @@
   "Today": "Днес",
   "Videos": "Видеоклипове",
   "Visit channel": "Към канала",
-  "Mix": "Микс"
+  "Mix": "Микс",
+  "Plays at {1} on this video": "Това видео се пуска на {1}",
+  "How loud videos play in Bolli's player": "Колко силно звучат видеоклиповете в плейъра на Bolli",
+  "as loud as the video is": "със силата на звука на самия клип",
+  "this device cannot decode HDR video": "това устройство не може да декодира HDR видео",
+  "needs Android's video player, which is off": "изисква видеоплейъра на Android, който е изключен",
+  "not available in this version of the app": "не е налично в тази версия на приложението"
 }

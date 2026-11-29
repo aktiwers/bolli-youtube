@@ -569,8 +569,8 @@ html, body { background: #0f0f0f; }
 .by-sizes-value { display: inline-block; vertical-align: middle; width: 200px; text-align: center; font-size: 44px; font-weight: 500;
                   line-height: 56px; color: #f1f1f1; }
 .by-sizes-default { margin-top: 8px; font-size: 15px; line-height: 20px; color: #aaa; }
-.by-sizes-buttons { margin-top: 28px; white-space: nowrap; font-size: 0; }
-.by-sizes-buttons .by-colours-code, .by-sizes-foot .by-colours-code { margin-right: 12px; }
+.by-sizes-reset { margin-top: 28px; font-size: 0; }
+.by-sizes-foot .by-colours-code { margin-right: 12px; }
 .by-sizes-row.by-colours--focused .by-sizes-step { background: #f1f1f1; color: #0f0f0f; }
 .by-sizes-foot { position: absolute; left: 40px; bottom: 66px; white-space: nowrap; font-size: 0; }
 .by-sizes-hint { position: absolute; left: 40px; right: 40px; bottom: 22px; font-size: 14px; line-height: 20px; color: #aaa; }

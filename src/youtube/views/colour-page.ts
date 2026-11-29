@@ -29,7 +29,7 @@ import { prefs, setPref } from '../api/prefs.js';
 import { holdRest, holdStep, isColour, mainColours, shade, SHADE_L, SHADE_S, shadeOf, typedColour } from '../ui/colours.js';
 import { APP_COLOR, homeColor, homeLogoPicture, setHomeColor } from '../ui/home-screen.js';
 import { logo } from '../ui/logo.js';
-import { BELOW, TabLines } from '../ui/tab-lines.js';
+import { BELOW, NOT_TABS, TabLines } from '../ui/tab-lines.js';
 import { TextPage } from '../ui/text-page.js';
 import { PROBLEM, toast } from '../ui/toast.js';
 import { ColourModels, ModelKind } from './colour-models.js';
@@ -365,6 +365,7 @@ export class ColourPage {
             var b = holding(self.boxes.map(function (e) { return { el: e }; }), target);
             if (t >= 0) {
                 self.row = TABS;
+                self.tabLines.reset();
                 self.toTab(t);
             } else if (q >= 0) {
                 self.row = QUICK;
@@ -475,9 +476,9 @@ export class ColourPage {
             return true;
         }
         var way = code === KEY.LEFT ? -1 : code === KEY.RIGHT ? 1 : code === KEY.UP ? -2 : code === KEY.DOWN ? 2 : 0;
-        // (on the tabs: the tab an arrow goes to; OK or Down below the last line: down to the colours, as Down from the
-        // tabs went)
-        var tabTo = this.row === TABS && (way || code === KEY.OK) ? (code === KEY.OK ? BELOW : this.tabLines.move(this.part, code)) : -2;
+        // (on the tabs: the tab a key goes to; OK or Down below the last line: down to the colours, by the way Down from
+        // the tabs goes)
+        var tabTo = this.row === TABS && (way || code === KEY.OK) ? this.tabLines.move(this.part, code) : NOT_TABS;
         if (tabTo === BELOW) {
             code = KEY.DOWN;
             way = 2;

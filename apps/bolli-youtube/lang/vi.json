@@ -1049,5 +1049,11 @@
   "Today": "Hôm nay",
   "Videos": "Video",
   "Visit channel": "Truy cập kênh",
-  "Mix": "Danh sách kết hợp"
+  "Mix": "Danh sách kết hợp",
+  "Plays at {1} on this video": "Video này phát ở tốc độ {1}",
+  "How loud videos play in Bolli's player": "Âm lượng video trong trình phát của Bolli",
+  "as loud as the video is": "âm lượng gốc của video",
+  "this device cannot decode HDR video": "thiết bị này không giải mã được video HDR",
+  "needs Android's video player, which is off": "cần trình phát video của Android, hiện đang tắt",
+  "not available in this version of the app": "không có trong phiên bản ứng dụng này"
 }

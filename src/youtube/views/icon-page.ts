@@ -21,7 +21,7 @@ import { KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
 import { holdRest } from '../ui/colours.js';
 import { drawIcon, drawRail, iconNames } from '../ui/icons.js';
-import { BELOW, TabLines } from '../ui/tab-lines.js';
+import { BELOW, NOT_TABS, TabLines } from '../ui/tab-lines.js';
 import { LookPart, lookPart, setLookPart, tryLook } from '../ui/theme.js';
 
 /** A set: its value ('' the first: filled, or the sidebar as the rest), its name, what it is */
@@ -154,9 +154,8 @@ export class IconPage {
             var t = holding(self.tabEls.map(function (e) { return { el: e }; }), target);
             var r = holding(self.rows.map(function (e) { return { el: e }; }), target);
             if (t >= 0) {
+                self.tabLines.reset();
                 self.toTab(t);
-                self.at = -1;
-                self.drawFocus();
                 self.later(0);
                 return { key: 0 };
             }
@@ -185,8 +184,6 @@ export class IconPage {
         this.allSet = null;
         this.view = 0;
         this.toTab(0);
-        this.at = -1;
-        this.drawFocus();
         this.drawAll();
         setShown(this.all, true);
         setShown(this.el, true);
@@ -227,7 +224,7 @@ export class IconPage {
             }
             return true;
         }
-        var to = this.at >= 0 ? -2 : code === KEY.OK ? BELOW : this.tabLines.move(this.tab, code);
+        var to = this.at >= 0 ? NOT_TABS : this.tabLines.move(this.tab, code);
         if (to === BELOW) {
             // (down to the tab's sets, on the one chosen)
             this.at = chosenAt(t);
@@ -243,8 +240,6 @@ export class IconPage {
         if (to >= 0) {
             if (to !== this.tab) {
                 this.toTab(to);
-                this.at = -1;
-                this.drawFocus();
                 this.allSoon();
             }
             return true;
@@ -263,8 +258,8 @@ export class IconPage {
         return true;
     }
 
-    /** Tab i shown: its rows (made the first time), the focus on the set chosen, the other tab's tried set let go;
-     * System's window over the app shown (drawn by the caller) */
+    /** Tab i shown: its rows (made the first time), the focus on its tab, the other tab's tried set let go; System's
+     * window over the app shown (drawn by the caller) */
     private toTab(i: number): void {
         var was = this.tabs[this.tab];
         var old = this.views[this.tab];
@@ -291,7 +286,10 @@ export class IconPage {
             }
         }
         this.rows = view.rows;
+        // (the focus on the tab, its rows scrolled to the set chosen for when it goes down to them)
         this.at = chosenAt(t);
+        this.scroll();
+        this.at = -1;
         this.drawSet();
         this.drawFocus();
         standsBy(this.all, t.part !== 'icons');

@@ -1049,5 +1049,11 @@
   "Today": "Gaur",
   "Videos": "Bideoak",
   "Visit channel": "Bisitatu kanala",
-  "Mix": "Nahasketa"
+  "Mix": "Nahasketa",
+  "Plays at {1} on this video": "Bideo hau {1} abiaduran erreproduzitzen da",
+  "How loud videos play in Bolli's player": "Bideoen bolumena Bolli-ren erreproduzigailuan",
+  "as loud as the video is": "bideoaren berezko bolumena",
+  "this device cannot decode HDR video": "gailu honek ezin du HDR bideorik deskodetu",
+  "needs Android's video player, which is off": "Android-en bideo-erreproduzigailua behar du, eta desaktibatuta dago",
+  "not available in this version of the app": "ez dago erabilgarri aplikazioaren bertsio honetan"
 }

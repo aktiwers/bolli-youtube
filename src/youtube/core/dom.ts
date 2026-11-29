@@ -241,6 +241,18 @@ export function restoreImages(root: HTMLElement): void {
 
 /** Run fn once the window has loaded (at once if it has). Requests made before
  * load delay it, and webOS shows an app only after load. */
+/** fn each time a font's letters have come (the page's FontFaceSet: a font chosen in Settings loads as it is first
+ * used); nothing where the engine has none */
+export function onFontsLoaded(fn: () => void): void {
+    if (typeof document === 'undefined') {
+        return;
+    }
+    var fonts = (document as unknown as { fonts?: { addEventListener?: (type: string, f: () => void) => void } }).fonts;
+    if (fonts && fonts.addEventListener) {
+        fonts.addEventListener('loadingdone', fn);
+    }
+}
+
 export function whenLoaded(fn: () => void): void {
     if (document.readyState === 'complete') {
         fn();

@@ -1,22 +1,22 @@
 // Settings › Theme › Text size: one page at the right over the app, as Colours (views/colour-page.ts) and Icons
 // (views/icon-page.ts), a tab for each kind of text (ui/text-sizes.ts TEXT_KINDS), All first and Subtitles last, the
-// kind's size under them (the keys: below). The page shows the size and the default at once; what
-// is behind it shows it after a key of its own, or once the keys rest after several (ui/colours.ts holdRest): Home for
-// the tiles' titles and details, the rows' names and All; Settings itself for Settings & menus; the sidebar itself, open
-// (its own look and colours: main.ts onRailOpen); for the others a model of the screen in a window over the app, as Icons
-// shows all icons (the player's info bar, a channel's header, the watch page and a comment, a subtitle over a picture),
-// drawn by the kind's own rules (by-sizes-<kind>-..., in tools/text_sizes.mjs's table), so it changes as the app does.
-// The keys: on the tabs the arrows go from kind to kind
-// (ui/tab-lines.ts, as Colours' and Icons' tabs); OK, or Down past the last line, takes the focus to the size, where
-// Left and Right make it a px smaller or larger (12 to 48 px; All: every kind but the subtitles a px; Subtitles: a step
-// of Subtitle size's, in %), OK, Back or Up go back to the tab, Down to Reset under it (the kind to its default, reached
-// without passing another kind). At the foot Save and Reset all to defaults (every kind)
-// beside it; Up from them to Reset, from Reset to the size; Back on a button back to the tab; a reset leaves the focus
-// where it is. Save sets the sizes (each account's own: prefs textSizes, captionSize) and closes the page; Back on the
-// tabs (or Settings closing) closes it without them, for a try that is not wanted: the app as it was.
+// kind's size under them (the keys: below). The page shows the size and the default at once; what is behind it shows it
+// after a key of its own, or once the keys rest after several (ui/colours.ts holdRest): Home for the tiles' titles and
+// details, the rows' names and All; Settings itself for Settings & menus; the sidebar itself, open (its own look and
+// colours: main.ts onRailOpen); for the others a model of the screen in a window over the app, as Icons shows all icons
+// (the player's info bar, a channel's header, the watch page and a comment, a subtitle over a picture), drawn by the
+// kind's own rules (by-sizes-<kind>-..., in tools/text_sizes.mjs's table), so it changes as the app does.
+// The keys: on the tabs the arrows go from kind to kind (ui/tab-lines.ts, as Colours' and Icons' tabs); OK, or Down
+// past the last line, takes the focus to the size, where Left and Right make it a px smaller or larger (12 to 48 px;
+// All: every kind but the subtitles a px; Subtitles: a step of Subtitle size's, in %), OK, Back or Up go back to the
+// tab, Down to Reset under it (the kind to its default, reached without passing another kind). At the foot Save and
+// Reset all to defaults (every kind) beside it; Up from them to Reset, from Reset to the size; Back on a button back to
+// the tab; a reset leaves the focus where it is. Save sets the sizes (each account's own: prefs textSizes, captionSize)
+// and closes the page; Back on the tabs (or Settings closing) closes it without them, for a try that is not wanted: the
+// app as it was.
 // Speed: built once (the tabs' texts once per opening; a model in the frame after the key that first shows it, while
-// the page is open; the tabs' places read once: ui/tab-lines.ts); a key changes the
-// value's line and the default's (two texts), or the focus (two classes) and the hint; the sizes go to the app
+// the page is open; the tabs' places read once: ui/tab-lines.ts); a key changes the value's line and the default's (two
+// texts), or the focus (two classes) and, as the focus goes to another part, the hint; the sizes go to the app
 // (ui/theme.ts tryTextSizes: the kind's rules written anew in its own style element, Home behind spaced anew in place,
 // main.ts) in the frame after the next.
 // Models are put away by standsBy, as the Icons page's window: a layer moved, nothing drawn anew.
@@ -91,6 +91,8 @@ export class TextSizePage {
     /** The focus: where (ON_TABS, ON_SIZE, ON_BUTTONS), the tab (TABS' index: the kind shown wherever the focus is),
      * the button */
     private on = ON_TABS;
+    /** The part the hint was written for (-1: none since the page opened) */
+    private hintOn = -1;
     private tab = 1;
     private button = 0;
     private focused: HTMLElement | null = null;
@@ -117,7 +119,7 @@ export class TextSizePage {
         this.value = this.sizeRow.appendChild(h('div', 'by-sizes-value')) as HTMLElement;
         var more = this.sizeRow.appendChild(h('div', 'by-sizes-step', '+')) as HTMLElement;
         this.fallback = this.el.appendChild(h('div', 'by-sizes-default')) as HTMLElement;
-        var reset = this.el.appendChild(h('div', 'by-sizes-buttons')) as HTMLElement;
+        var reset = this.el.appendChild(h('div', 'by-sizes-reset')) as HTMLElement;
         var foot = this.el.appendChild(h('div', 'by-sizes-foot')) as HTMLElement;
         this.buttons = [reset.appendChild(h('div', 'by-colours-code', tr('Reset'))) as HTMLElement].concat([tr('Save'), tr('Reset all to defaults')].map(function (name) {
             return foot.appendChild(h('div', 'by-colours-code', name)) as HTMLElement;
@@ -131,13 +133,15 @@ export class TextSizePage {
             var by = holding([{ el: less }, { el: more }], target);
             if (t >= 0) {
                 self.on = ON_TABS;
+                self.tabLines.reset();
                 self.toTab(t);
                 return { key: 0 };
             }
             if (by >= 0) {
                 self.on = ON_SIZE;
-                self.change(by ? 1 : -1, 0);
-                self.draw();
+                if (!self.change(by ? 1 : -1, 0)) {
+                    self.draw();
+                }
                 return { key: 0 };
             }
             if (b < 0) {
@@ -164,6 +168,7 @@ export class TextSizePage {
         this.tabEls = this.texts.map(function (text) { return self.tabBox.appendChild(h('div', 'by-colours-tab', text[0])) as HTMLElement; });
         this.focused = null;
         this.on = ON_TABS;
+        this.hintOn = -1;
         this.tabLines.open(this.tabEls);
         this.toTab(1);
         setShown(this.el, true);
@@ -218,9 +223,6 @@ export class TextSizePage {
         }
         if (code === KEY.BACK) {
             this.close();
-        } else if (code === KEY.OK) {
-            this.on = ON_SIZE;
-            this.draw();
         } else {
             var to = this.tabLines.move(this.tab, code);
             if (to === BELOW) {
@@ -306,15 +308,15 @@ export class TextSizePage {
     }
 
     /** The kind shown a step (by: -1 or 1) smaller or larger, on the page at once; on the app after a key of its own,
-     * once the keys rest (rest ms) after several */
-    private change(by: number, rest: number): void {
+     * once the keys rest (rest ms) after several. Whether it moved (and the page was drawn) */
+    private change(by: number, rest: number): boolean {
         var tab = TABS[this.tab];
         if (tab === 'subtitles') {
             var at = CAPTION_SIZES.indexOf(this.caption);
             this.caption = CAPTION_SIZES[Math.max(0, Math.min(CAPTION_SIZES.length - 1, (at < 0 ? CAPTION_SIZES.indexOf(100) : at) + by))];
             this.zoom();
             this.draw();
-            return;
+            return true;
         }
         // (the sizes as kept, made in one pass: one object a press, no copy)
         var sizes: TextSizes = {};
@@ -329,11 +331,12 @@ export class TextSizePage {
             }
         }
         if (!moved) {
-            return;
+            return false;
         }
         this.sizes = sizes;
         this.draw();
         this.later(rest);
+        return true;
     }
 
     /** The sizes as the page has them shown on the app (those set: none tried), after rest ms */
@@ -376,7 +379,13 @@ export class TextSizePage {
         }
         setText(this.value, value);
         setText(this.fallback, tr('Default: {1}', fallback));
-        setText(this.hint, this.on === ON_SIZE ? tr('Left / Right: size · OK or Back: done') : tr('Arrows: kind of text · OK: size · Back: leave without saving'));
+        // (written only as the focus goes to another part, not at each step of the size; on the buttons none: each says
+        // what it does)
+        if (this.on !== this.hintOn) {
+            this.hintOn = this.on;
+            setText(this.hint, this.on === ON_SIZE ? tr('Left / Right: size · OK or Back: done') : this.on === ON_BUTTONS ? '' :
+                tr('Arrows: kind of text · OK: size · Back: leave without saving'));
+        }
         var to = this.on === ON_BUTTONS ? this.buttons[this.button] : this.on === ON_SIZE ? this.sizeRow : this.tabEls[this.tab];
         if (to !== this.focused) {
             if (this.focused) {
