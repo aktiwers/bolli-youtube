@@ -5,7 +5,7 @@
 // a seek that sticks is nudged on.
 
 import { nativeLayer } from '../core/platform.js';
-import { Format, Streams } from '../api/streams.js';
+import { Format, Sabr, Streams } from '../api/streams.js';
 import { note, ranges } from './play-log.js';
 import { OFF_START_S, Pipeline, setLengthSoon } from './pipeline.js';
 import { bufferedOf, durationOf, pace, seekVideo, timeOf, toContent } from './pace.js';
@@ -32,8 +32,9 @@ export interface Engine {
      * go where the player said so before (leaveFor, leaveSoon) */
     stop(): void;
     /** Takes new URLs for the playing formats (the old ones expired) and continues in place, keeping the buffer;
-     * false if the formats differ (or the engine does not support it) */
-    renew?(video: Format, audio: Format): boolean;
+     * false if the formats differ (or the engine does not support it). sabr: the account's streams' new address, for
+     * a live stream played by them (live-engine.ts) */
+    renew?(video: Format, audio: Format, sabr?: Sabr | null): boolean;
     /** Switches a format in place, about ahead s ahead of the playhead (an engine without: the player restarts);
      * soon: the video as near as the TV allows, the new format's first part fetched before the old one goes; after:
      * the video where what is loaded ends, nothing more of the old format fetched than the segment it is in */

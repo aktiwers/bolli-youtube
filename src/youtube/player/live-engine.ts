@@ -22,13 +22,19 @@
 // A stream may end while it plays: the segment to come then never comes. One asked for that has not come after
 // several segments' time is told as the failure 'stands' (again each such while); the player asks YouTube whether
 // the stream has ended and, if so, calls finish: the stream is over from then on, plays out what it has and ends.
+//
+// The account's streams (api/streams.ts Streams.sabr: the signed-in TV client's, whose formats have no address of
+// their own) play here too: each segment is then asked of SABR's server (live-sabr.ts SabrLive, the same asks: a
+// segment by its number, the latest for the head), everything else as above; a start fetched ahead too, whose session
+// with the server the start then goes on in.
 
 import { fakedRequest } from '../core/fake-net.js';
 import { clock, progress } from '../core/time.js';
 import { tr } from '../core/i18n.js';
-import { Format, Live } from '../api/streams.js';
+import { Format, Live, Sabr } from '../api/streams.js';
 import { oneFragment, segmentStart } from './containers.js';
 import { BEHIND_S, bufferedEnd, Engine, KEYFRAME_IN, RETRIES, STILL_AHEAD, TICK_MS, WINDOW_S } from './engine.js';
+import { Asked, Got, sabrFailure, SabrLive } from './live-sabr.js';
 import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, spoilingFail } from './pipeline.js';
 import { onLost, onNetwork } from './networks.js';
 import { note } from './play-log.js';
@@ -52,26 +58,52 @@ var EARLY_MS = 10000;
 var STANDS_SEGMENTS = 3;
 var STANDS_MIN_S = 12;
 
-type Got = { data: ArrayBuffer; head: number };
+/** The start fetched ahead (null: none): the audio format it is for (nameOf) and the account's streams it was asked
+ * of (null: the formats' own addresses), when, the head's probe, the first segments by format and number, and by
+ * SABR the session it was asked in (the start goes on in it: its cookie, the head and the stream's time it knows) */
+var early: { audio: string; sabr: Sabr | null; at: number; probe: Promise<Got>; segments: { [key: string]: Promise<Got> }; source: SabrLive | null } | null = null;
 
-/** The start fetched ahead (null: none): the audio format's URL it is for, when, the head's probe, and the first
- * segments by URL and number */
-var early: { audio: string; at: number; probe: Promise<Got>; segments: { [key: string]: Promise<Got> } } | null = null;
+/** What a format's segments are kept under: its address, or by SABR (no address) its itag */
+function nameOf(f: Format): string {
+    return f.url || 'sabr ' + f.itag;
+}
 
-/** Fetches a live start ahead: the head's number, then both tracks' first segments (as a start would ask for them) */
-export function prefetchLive(video: Format, audio: Format): void {
+/** Segment sq (-1: the latest) of f, one of the two formats playing (video, audio): of SABR's server (source), or from
+ * its own address (live-sabr.ts SabrLive.segment, fetchSegment: the same answers and failures) */
+function segmentOf(source: SabrLive | null, video: Format, audio: Format, f: Format, sq: number, started?: (asked: Asked) => void, made?: boolean): Promise<Got> {
+    return source ? source.segment(video, audio, f === audio, sq, started, made) : fetchSegment(f.url, sq, started, made);
+}
+
+/** What a failed request is to the player (onFail's why): the URLs expired, Media Source or the decoder, one of
+ * SABR's own, else the network */
+function failureOf(e: unknown): string {
+    return e === 403 ? 'expired' : e === 'media' ? e : sabrFailure(e) || 'network';
+}
+
+/** The account's streams' segments for a live stream (null: none, each format has its own address) */
+function sourceOf(live: Live, sabr: Sabr | null): SabrLive | null {
+    return sabr ? new SabrLive(sabr, live.segment * 1000) : null;
+}
+
+/** Fetches a live start ahead: the head's number, then both tracks' first segments (as a start would ask for them).
+ * sabr: the account's streams (asked of SABR's server: the two segments in one request) */
+export function prefetchLive(video: Format, audio: Format, live: Live, sabr?: Sabr | null): void {
     var segments: { [key: string]: Promise<Got> } = {};
-    // (the latest segment and those behind it are made: watched for no data)
-    var probe = fetchSegment(audio.url, -1, undefined, true);
+    var source = sourceOf(live, sabr || null);
+    var ask = function (f: Format, sq: number): Promise<Got> {
+        // (the latest segment and those behind it are made: watched for no data)
+        return segmentOf(source, video, audio, f, sq, undefined, true);
+    };
+    var probe = ask(audio, -1);
     probe.then(function (r) {
         var start = Math.max(0, r.head - START_BEHIND);
         [video, audio].forEach(function (f) {
-            var got = segments[f.url + '#' + start] = fetchSegment(f.url, start, undefined, true);
-            got.then(null, function () { delete segments[f.url + '#' + start]; });
+            var got = segments[nameOf(f) + '#' + start] = ask(f, start);
+            got.then(null, function () { delete segments[nameOf(f) + '#' + start]; });
         });
     }, function () { return undefined; });
     var at = Date.now();
-    early = { audio: audio.url, at: at, probe: probe, segments: segments };
+    early = { audio: nameOf(audio), sabr: sabr || null, at: at, probe: probe, segments: segments, source: source };
     // Not taken in time (or a video started instead): its data goes (the timer keeps only the time, not the data)
     setTimeout(function () {
         if (early && early.at === at) {
@@ -108,7 +140,7 @@ class LiveTrack {
     /** The next segment to fetch, whether one is being fetched, and its request (null: fetched ahead) */
     sq = -1;
     busy = false;
-    xhr: XMLHttpRequest | null = null;
+    xhr: Asked | null = null;
     /** Counts jumps and format switches: a reply to a request made before one is dropped */
     gen = 0;
     /** Fetched segments waiting for the buffer */
@@ -146,12 +178,21 @@ export class LiveEngine implements Engine {
     private early: typeof early = null;
     /** Since when a segment to come is waited for with none come meanwhile (ms; 0: none is) */
     private waitingSince = 0;
+    /** The account's streams' segments (SABR; null: each format's own address; made at load, or the one a start
+     * was fetched ahead in), and those streams */
+    private source: SabrLive | null = null;
+    private sabr: Sabr | null;
+    /** It plays the account's streams (Engine.bySabr) */
+    bySabr: boolean;
     private onFail: (why: string) => void;
 
     /** onFail: 'expired' (the URLs expired), 'media' (Media Source or the decoder), 'network', 'stands' (the segment
-     * to come does not come: no failure yet, the stream may have ended) */
-    constructor(private video: HTMLVideoElement, private live: Live, onFail: (why: string) => void) {
+     * to come does not come: no failure yet, the stream may have ended), and SABR's own (live-sabr.ts sabrFailure);
+     * sabr: the account's streams (none: the formats have their own addresses) */
+    constructor(private video: HTMLVideoElement, private live: Live, onFail: (why: string) => void, sabr?: Sabr | null) {
         this.onFail = spoilingFail(onFail);
+        this.sabr = sabr || null;
+        this.bySabr = !!sabr;
         // Past the stream's window, so its oldest segment still lies after 0
         this.base = Math.max(live.dvr, 3600) + 60;
     }
@@ -162,16 +203,12 @@ export class LiveEngine implements Engine {
         this.tracks = [new LiveTrack(video), new LiveTrack(audio)];
         // The head's number from the audio track's latest segment (small), while Media Source opens; fetched ahead if
         // its tile rested in focus
-        this.early = early && early.audio === audio.url && Date.now() - early.at < EARLY_MS ? early : null;
+        this.early = early && early.audio === nameOf(audio) && early.sabr === this.sabr && Date.now() - early.at < EARLY_MS ? early : null;
         early = null;
-        // Once more on a passing error (also one fetched ahead), as segments are; not for expired URLs nor once stopped
-        var again = function (e: unknown): Promise<Got> {
-            if (e === 403 || self.stopped) {
-                throw e;
-            }
-            return fetchSegment(audio.url, -1, undefined, true);
-        };
-        var probe = (this.early ? this.early.probe : fetchSegment(audio.url, -1, undefined, true)).then(null, again).then(function (got) {
+        // (by SABR: on in the session the start was fetched ahead in)
+        this.source = this.early && this.early.source || sourceOf(this.live, this.sabr);
+        // (once more on a passing error, also one fetched ahead: headAgain)
+        var probe = (this.early ? this.early.probe : this.ask(audio, -1, undefined, true)).then(null, this.headAgain(audio)).then(function (got) {
             // (a stream that has ended plays up to its head: without the head's number there is no telling where)
             if (self.live.over && got.head < 0) {
                 throw 'network';
@@ -192,9 +229,28 @@ export class LiveEngine implements Engine {
             }
         }, function (e) {
             if (!self.stopped && e !== 'stale') {
-                self.onFail(e === 403 ? 'expired' : e === 'media' ? e : 'network');
+                self.onFail(failureOf(e));
             }
         });
+    }
+
+    /** Segment sq (-1: the latest) of f, one of the two formats playing (segmentOf) */
+    private ask(f: Format, sq: number, started?: (asked: Asked) => void, made?: boolean): Promise<Got> {
+        var tracks = this.tracks;
+        return segmentOf(this.source, tracks[0].format, tracks[1].format, f, sq, started, made);
+    }
+
+    /** For the head asked of sound in vain: asked once more, at once, on a passing error, as segments are (a network
+     * left hanging by a drop is passed over for another of the stream's); not for expired URLs, a failure of SABR's
+     * own, nor once stopped */
+    private headAgain(sound: Format): (e: unknown) => Promise<Got> {
+        var self = this;
+        return function (e: unknown): Promise<Got> {
+            if (e === 403 || sabrFailure(e) || self.stopped) {
+                throw e;
+            }
+            return self.ask(sound, -1, undefined, true);
+        };
     }
 
     /** The line back after a drop that stood the picture (own-player.ts lineBack): what was asked before or during it is
@@ -214,15 +270,9 @@ export class LiveEngine implements Engine {
         this.waitingSince = 0;
         // (no catch-up meanwhile: it would judge by the head from before the drop, and its jump empties the buffers)
         this.following = false;
-        var url = this.tracks[1].format.url;
-        // (once more at once on a passing error, as a start's head is asked: a network left hanging by the drop is
-        // passed over for another of the stream's)
-        fetchSegment(url, -1, undefined, true).then(null, function (e: unknown): Promise<Got> {
-            if (e === 403 || self.stopped) {
-                throw e;
-            }
-            return fetchSegment(url, -1, undefined, true);
-        }).then(function (got) {
+        var sound = this.tracks[1].format;
+        // (once more on a passing error, as a start's head is asked: headAgain)
+        this.ask(sound, -1, undefined, true).then(null, this.headAgain(sound)).then(function (got) {
             if (self.stopped) {
                 return;
             }
@@ -240,7 +290,8 @@ export class LiveEngine implements Engine {
             }
         }, function (e) {
             if (!self.stopped) {
-                self.onFail(e === 403 ? 'expired' : 'network');
+                // (no 'media' comes here: its requests fail by the URLs, the network or SABR's own)
+                self.onFail(failureOf(e));
             }
         });
         return true;
@@ -258,11 +309,14 @@ export class LiveEngine implements Engine {
         }
     }
 
-    /** Takes new URLs for the same formats and goes on where it was */
-    renew(video: Format, audio: Format): boolean {
+    /** Takes new URLs for the same formats (the account's streams: sabr, their new address) and goes on where it was */
+    renew(video: Format, audio: Format, sabr?: Sabr | null): boolean {
         var tracks = this.tracks;
-        if (this.stopped || !tracks[0] || tracks[0].format.itag !== video.itag || tracks[1].format.itag !== audio.itag) {
+        if (this.stopped || !tracks[0] || tracks[0].format.itag !== video.itag || tracks[1].format.itag !== audio.itag || this.bySabr !== !!sabr) {
             return false;
+        }
+        if (this.source && sabr) {
+            this.source.renew(sabr);
         }
         tracks[0].format = video;
         tracks[1].format = audio;
@@ -455,12 +509,12 @@ export class LiveEngine implements Engine {
         var self = this;
         var sq = t.sq;
         var gen = t.gen;
-        var key = t.format.url + '#' + sq;
+        var key = nameOf(t.format) + '#' + sq;
         var kept = this.early ? this.early.segments : {};
         var ahead = kept[key];
         // Taken: not kept for the rest of the stream
         delete kept[key];
-        var got = ahead || fetchSegment(t.format.url, sq, function (xhr) { t.xhr = xhr; }, sq <= this.head);
+        var got = ahead || this.ask(t.format, sq, function (asked) { t.xhr = asked; }, sq <= this.head);
         t.busy = true;
         if (sq > this.head && !this.waitingSince) {
             this.waitingSince = Date.now();
@@ -503,6 +557,8 @@ export class LiveEngine implements Engine {
             } else if (e === 'moved') {
                 // At once from the stream's next network
                 self.pump();
+            } else if (sabrFailure(e)) {
+                self.onFail(sabrFailure(e));
             } else if (++t.failures > RETRIES && self.ahead(t) < STILL_AHEAD) {
                 self.onFail('network');
             }

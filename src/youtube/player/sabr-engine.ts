@@ -33,7 +33,7 @@
 // the cut on only (resume).
 
 import { fakedRequest } from '../core/fake-net.js';
-import { base64Bytes, BufferedRange, FormatId, SabrAnswer, SabrReader, sabrRequest, SabrSegment } from '../api/sabr.js';
+import { base64Bytes, BufferedRange, FormatId, SabrAnswer, SabrKept, SabrReader, sabrRequest, SabrSegment } from '../api/sabr.js';
 import { streamRequest } from '../api/sabr-stream.js';
 import { Format, Sabr } from '../api/streams.js';
 import { youtubePage } from '../api/youtube.js';
@@ -362,10 +362,8 @@ export class SabrEngine implements Engine {
     private most = 0;
     private url: string;
     private config: Uint8Array;
-    private cookie: Uint8Array | null = null;
-    /** Contexts the server gave (by type), and those it wants sent */
-    private contexts: { [type: number]: Uint8Array } = {};
-    private active: { [type: number]: boolean } = {};
+    /** The last answer's cookie, and the contexts the server gave and wants sent */
+    private kept = new SabrKept();
     private rn = 0;
     /** A seek waiting for the metadata, idle buffers and both tracks covering it (-1: none); snap: a resume start or a
      * jump to where no segment is known, moved to the video keyframe there once its first segment header arrives (the
@@ -873,15 +871,7 @@ export class SabrEngine implements Engine {
         }
         var self = this;
         var gen = track.gen;
-        var contexts: { type: number; value: Uint8Array }[] = [];
-        var unsent: number[] = [];
-        for (var type in this.contexts) {
-            if (this.active[type as unknown as number]) {
-                contexts.push({ type: +type, value: this.contexts[type as unknown as number] });
-            } else {
-                unsent.push(+type);
-            }
-        }
+        var sent = this.kept.sent();
         var video = this.tracks[0];
         var audio = this.tracks[1];
         var body = sabrRequest({
@@ -897,9 +887,9 @@ export class SabrEngine implements Engine {
             buffered: video.buffered().concat(audio.buffered()),
             config: this.config,
             client: this.sabr.client,
-            cookie: this.cookie,
-            contexts: contexts,
-            unsent: unsent
+            cookie: this.kept.cookie,
+            contexts: sent.contexts,
+            unsent: sent.unsent
         });
         var url = onNetwork(this.url) + '&rn=' + (++this.rn);
         // The video track's first answer after a start or seek is read as it arrives, until its first new segment is complete
@@ -1156,7 +1146,6 @@ export class SabrEngine implements Engine {
 
     /** Handles a parsed answer (taken: its segments new to the track) */
     private answered(track: Track, a: SabrAnswer, taken: number): void {
-        var self = this;
         if (a.error) {
             this.onFail('sabr ' + a.error);
             return;
@@ -1182,18 +1171,7 @@ export class SabrEngine implements Engine {
         if (taken) {
             track.redirects = 0;
         }
-        if (a.cookie) {
-            this.cookie = a.cookie;
-        }
-        a.contexts.forEach(function (c) {
-            self.contexts[c.type] = c.value;
-            if (c.byDefault) {
-                self.active[c.type] = true;
-            }
-        });
-        a.start.forEach(function (type) { self.active[type] = true; });
-        a.stop.forEach(function (type) { delete self.active[type]; });
-        a.discard.forEach(function (type) { delete self.contexts[type]; });
+        this.kept.take(a);
         this.tracks.forEach(function (t) {
             var end = a.ends[t.format.itag];
             if (end && end.segment) {

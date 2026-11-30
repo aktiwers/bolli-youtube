@@ -41,7 +41,7 @@ import { holdScript } from '../api/player-script.js';
 import { Replays, replays } from '../api/replays.js';
 import { Segment, segmentAt, segments, skippedText } from '../api/sponsorblock.js';
 import { WatchReport } from '../api/stats.js';
-import { aboutTheVideo, onlyYouTubePlays, askAnew, setLineDown, Asking, audioOf, AudioTrack, boostFor, signedInFirst, soundFailed, SOUNDS, soundSignedIn, soundName, soundOf, stableFor, linesFor, musicArtists, musicTrack, base, Caption, captionIn, captionList, codecName, hdrOf, learnMethod, forgetOtherStreams, forgetStreams, Format, kindOf, noneCanPlay, NoStreams, patient, pickFormat, playableStreams, preferred, hdrFailed, keeps, reread, reasonInLanguage, sabrStreams, shortOf, streamsNow, startTrack, Storyboard, storyboardFrame, streams, Streams, streamsFailure, stuckFor, unanswered } from '../api/streams.js';
+import { aboutTheVideo, onlyYouTubePlays, askAnew, setLineDown, Asking, audioOf, AudioTrack, boostFor, signedInFirst, soundFailed, SOUNDS, soundSignedIn, soundName, soundOf, stableFor, linesFor, musicArtists, musicTrack, base, Caption, captionIn, captionList, codecName, hdrOf, learnMethod, forgetOtherStreams, forgetStreams, Format, kindOf, noneCanPlay, NoStreams, patient, pickFormat, playableStreams, preferred, hdrFailed, keeps, reread, reasonInLanguage, Sabr, sabrStreams, shortOf, streamsNow, startTrack, Storyboard, storyboardFrame, streamsBy, Streams, streamsFailure, stuckFor, unanswered } from '../api/streams.js';
 import { watchLaterAdd } from '../api/menu.js';
 import { channelPicture, run, watchInfo, WatchInfo } from '../api/watch.js';
 import { FillLoader, GLIDE_EASE } from '../ui/fill-loader.js';
@@ -3542,7 +3542,7 @@ export class OwnPlayer {
             renewing: tries.renewing,
             renewDue: due.due,
             lostDue: due.forLoss,
-            inPlace: due.inPlace && !!s && !s.sabr && !!this.engine && !!this.engine.renew,
+            inPlace: due.inPlace && !!s && (!s.sabr || !!s.live) && !!this.engine && !!this.engine.renew,
             codec: !!other,
             switchable: !tries.switched && !!s && !s.only,
             playing: !!want && !!s,
@@ -3903,7 +3903,10 @@ export class OwnPlayer {
             }
         };
         forgetStreams(want.id);
-        streams(want.id, true).then(function (s) {
+        // (by the method that plays: where the account's streams play because YouTube refuses a guest's request, a
+        // guest's ask is refused too and says nothing of the stream, which was then never found to have ended)
+        var had = this.streams && this.streams.sabr;
+        streamsBy(want.id, !!had, had && had.reloadToken || '', true).then(function (s) {
             told(!s.live || !!s.live.over);
         }, function (e: NoStreams) {
             told(!unanswered(e) && (!!e.ended || noneCanPlay(e)));
@@ -3942,7 +3945,11 @@ export class OwnPlayer {
             }
         };
         forgetStreams(want.id);
-        patient(function (anew) { return streams(want.id, anew); }, function () {
+        // (by the method that plays: a live stream's by the account's streams too, with the token of a reload its
+        // server asked for)
+        var had = this.streams && this.streams.sabr;
+        var token = had && had.reloadToken || '';
+        patient(function (anew) { return streamsBy(want.id, !!had, token, anew); }, function () {
             // (only for this renewal: not once another video, engine or start took over)
             if (self.want !== want || self.engine !== engine) {
                 return false;
@@ -3960,7 +3967,7 @@ export class OwnPlayer {
             var video = sameIn(fresh.videos, itag, lmt);
             var dub = fresh.audios.filter(function (t) { return t.id === trackId; })[0];
             var audio = dub ? audioOf(dub) : null;
-            if (!video || !audio || !heard || audio.itag !== heard.itag || !(engine.renew as (v: Format, a: Format) => boolean)(video, audio)) {
+            if (!video || !audio || !heard || audio.itag !== heard.itag || !(engine.renew as (v: Format, a: Format, sabr: Sabr | null) => boolean)(video, audio, fresh.sabr)) {
                 restart();
                 return;
             }
@@ -5463,7 +5470,7 @@ interface Source {
 function by(id: string, sabr: boolean, token: string): Source {
     return { sabr: sabr, ask: function (asking) {
         return patient(function (fresh) {
-            return sabr ? sabrStreams(id, token, fresh) : streams(id, fresh);
+            return streamsBy(id, sabr, token, fresh);
         }, function () { return asking(sabr, true); }, stuckFor(sabr));
     } };
 }
@@ -5477,10 +5484,10 @@ function seconds(buffered: TimeRanges): number {
     return all;
 }
 
-/** The engine for a video's streams: a live stream's segments, SABR (the account's streams), else each format's own
- * URL */
+/** The engine for a video's streams: a live stream's segments (by their own URLs, or the account's streams'), SABR
+ * (the account's streams), else each format's own URL */
 function engineFor(video: HTMLVideoElement, s: Streams | null, failed: (why: string) => void): Engine {
-    var engine: Engine = nativeEngine(video, s, failed) || (s && s.live ? new LiveEngine(video, s.live, failed) : s && s.sabr ? new SabrEngine(video, s.sabr, failed) : new DashEngine(video, failed));
+    var engine: Engine = nativeEngine(video, s, failed) || (s && s.live ? new LiveEngine(video, s.live, failed, s.sabr) : s && s.sabr ? new SabrEngine(video, s.sabr, failed) : new DashEngine(video, failed));
     engine.quick = quickJumps();
     return engine;
 }

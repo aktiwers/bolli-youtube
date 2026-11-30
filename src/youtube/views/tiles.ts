@@ -12,7 +12,7 @@ import { rowHeight, TileItem, TileLayout, TileRow, TileShape } from '../ui/tile-
 import { dearrowFetch, dearrowListen, dearrowOn, dearrowPicture, dearrowSettings, dearrowTitle, dearrowWait } from '../api/dearrow.js';
 import { filterShelves, FilterScreen, filterVideos } from '../api/filters.js';
 import { allVideos, listNext, more, pagePicture, Rows, Shelf, thumbnail, thumbnailFallback, Video } from '../api/feed.js';
-import { NoStreams, streams } from '../api/streams.js';
+import { botOn, NoStreams, streams } from '../api/streams.js';
 import { metrics, RowSpacing, themed, word } from '../ui/theme.js';
 
 /** More is fetched once focus is this near the end (a row's tiles; rows; grid lines of three tiles, passed
@@ -288,23 +288,44 @@ var lengths: { [id: string]: Promise<string> } = {};
 var looking = 0;
 var waiting: (() => void)[] = [];
 
+/** The next length lookup standing in line, if any */
+function nextLookup(): void {
+    var next = waiting.shift();
+    if (next) {
+        next();
+    }
+}
+
 function lengthOf(id: string): Promise<string> {
+    // (not asked while YouTube's bot check is known to refuse the guest's request: a request for a refusal, for
+    // every tile that lacks its length; asked once it is gone)
+    if (!lengths[id] && botOn()) {
+        return Promise.resolve('');
+    }
     if (!lengths[id]) {
         lengths[id] = new Promise<string>(function (resolve) {
             var ask = function (): void {
+                // (the bot check met again while this one stood in line: a request for a refusal, for each of them)
+                if (botOn()) {
+                    delete lengths[id];
+                    resolve('');
+                    nextLookup();
+                    return;
+                }
                 looking++;
                 streams(id).then(function (s) {
                     var longest = 0;
                     s.videos.forEach(function (f) { longest = Math.max(longest, f.duration); });
                     resolve(s.live ? 'LIVE' : longest ? clock(longest) : '');
                 }, function (e: NoStreams) {
+                    // (refused by the bot check, known to be on from this refusal: no length of the video's to keep)
+                    if (botOn()) {
+                        delete lengths[id];
+                    }
                     resolve(e.length ? clock(e.length) : '');
                 }).then(function () {
                     looking--;
-                    var next = waiting.shift();
-                    if (next) {
-                        next();
-                    }
+                    nextLookup();
                 });
             };
             if (looking < LOOKUPS) {

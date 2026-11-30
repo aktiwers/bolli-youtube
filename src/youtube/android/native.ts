@@ -17,7 +17,7 @@
 // tests/youtube-android-native.test.mjs lists the modules it may take from.
 
 import { LAYOUT_HEIGHT, LAYOUT_WIDTH, toggleClass } from '../core/dom.js';
-import { Format, kindOf, Live, Streams } from '../api/streams.js';
+import { Format, kindOf, Live, Sabr, Streams } from '../api/streams.js';
 import { jumpTarget, LivePlays, NativeHook } from '../player/engine.js';
 import { note } from '../player/play-log.js';
 
@@ -44,6 +44,9 @@ export interface VideoShell {
     pick(kind: string, i: number, ahead: number, url: string, key: string): void;
     /** New addresses for the playing formats (video v, audio a): on from where it stopped for the old ones */
     renew(v: number, video: string, a: number, audio: string, key: string): void;
+    /** New streams for the live stream playing by the account's (sabr: their address, config and client, as load
+     * takes them): on from where it stopped for the old ones */
+    renewed(sabr: string, key: string): void;
     /** The picture's box (the page's 1280 by 720 units; it may reach past the screen), and whether it shows (else
      * dark) */
     box(left: number, top: number, width: number, height: number, shown: boolean): void;
@@ -155,17 +158,41 @@ var CATCH_UP_S = 15;
  * stand as they are meant to), and after MISSES of them in a row the web view's plays the videos */
 var MISS_MS = 8000;
 var MISSES = 2;
+/** The shell's player given up is tried again: the web view's plays for this long (ms) after the first time, twice
+ * as long after each time more, and after TRIES times for the rest of the run of the app. The best player first
+ * again where what failed it has passed (it had stayed given up until the app was started anew, which on a TV can be
+ * days); a device where it cannot play pays one start more at 10, 30 and 70 minutes, then none. Tried again, one
+ * start without a picture gives it up (not MISSES in a row: it has failed before) */
+var BACK_MS = 10 * 60 * 1000;
+var TRIES = 3;
 
 /** The engine playing here (the element answers for it, the shell's reports are its), and the count of loads */
 var active: NativeEngine | null = null;
 var loads = 0;
 /** The shell's player failed a video by itself, or showed no picture MISSES starts in a row (missed: how many so
- * far): the videos after it play in the web view's as before */
-var broken = false;
+ * far): the videos after it play in the web view's until then (ms; 0: not given up; Infinity: for the rest of the run) */
+var brokenUntil = 0;
 var missed = 0;
 /** The shell's player could not play the account's streams as it reads them (by SABR: an init segment that is not
- * the file's head): the web view's plays those from here on, a guest's still play here */
-var plain = false;
+ * the file's head): the web view's plays those until then, a guest's still play here */
+var plainUntil = 0;
+/** How often the shell's player was given up in this run of the app: for every video, and for the account's streams
+ * alone (each its own count: the account's streams failing it says nothing of a guest's) */
+var gaveUp = 0;
+var gaveUpPlain = 0;
+
+/** The shell's player is given up (sabr: for the account's streams alone): until when the web view's plays, as a line
+ * for the play log */
+function giveUp(sabr: boolean): string {
+    var times = sabr ? ++gaveUpPlain : ++gaveUp;
+    var until = times > TRIES ? Infinity : Date.now() + BACK_MS * Math.pow(2, times - 1);
+    if (sabr) {
+        plainUntil = until;
+    } else {
+        brokenUntil = until;
+    }
+    return times > TRIES ? 'the web view\'s player from here on' : 'the web view\'s player for ' + Math.round((until - Date.now()) / 60000) + ' minutes';
+}
 /** The shell's stop on its way (0: none): a load that comes first takes the shell's player as it is, its decoder
  * and its layer kept for the next video */
 var leaving = 0;
@@ -393,8 +420,9 @@ export class NativeEngine implements LivePlays {
             end: function () { return self.to; }
         };
         this.live = !!s.live;
-        this.bySabr = !!s.sabr && !s.live;
-        this.readahead = this.bySabr ? READAHEAD_S : undefined;
+        this.bySabr = !!s.sabr;
+        // (a live stream is loaded as far ahead as its head lets it, by SABR too)
+        this.readahead = this.bySabr && !this.live ? READAHEAD_S : undefined;
         this.over = !!(s.live && s.live.over);
     }
 
@@ -517,9 +545,9 @@ export class NativeEngine implements LivePlays {
         }
         if (this.moved) {
             missed = 0;
-        } else if ((this.late || this.overdue()) && ++missed >= MISSES) {
-            note('native off', missed + ' starts in a row showed no picture: the web view\'s player from here on');
-            broken = true;
+        } else if ((this.late || this.overdue()) && ++missed >= (gaveUp ? 1 : MISSES)) {
+            note('native off', missed + (missed > 1 ? ' starts in a row' : ' start') + ' showed no picture: ' + giveUp(false));
+            missed = 0;
         }
         var shell = this.shell;
         leaving = setTimeout(function () {
@@ -530,16 +558,24 @@ export class NativeEngine implements LivePlays {
         this.unshadow();
     }
 
-    renew(video: Format, audio: Format): boolean {
+    renew(video: Format, audio: Format, sabr?: Sabr | null): boolean {
         // (a live stream's formats are known by their itag alone, as the page's own live engine knows them)
         var live = this.live;
         var alike = function (a: Format, b: Format): boolean { return live ? a.itag === b.itag : same(a, b); };
-        if (active !== this || this.s.sabr || !alike(this.videos[this.v], video) || !alike(this.audios[this.a], audio)) {
+        // (the account's streams: a live stream's alone, by new ones of the same kind, as the page's own engine)
+        var had = this.s.sabr;
+        if (active !== this || !!had !== !!sabr || had && !live || !alike(this.videos[this.v], video) || !alike(this.audios[this.a], audio)) {
             return false;
         }
         this.videos[this.v] = video;
         this.audios[this.a] = audio;
-        this.shell.renew(this.v, video.url, this.a, audio.url, key);
+        if (had && sabr) {
+            // (the session's own from now on: what the shell tells of it, an address it moved to, is kept there)
+            this.s.sabr = sabr;
+            this.shell.renewed(JSON.stringify({ url: sabr.url, config: sabr.config, client: sabr.client }), key);
+        } else {
+            this.shell.renew(this.v, video.url, this.a, audio.url, key);
+        }
         return true;
     }
 
@@ -605,16 +641,17 @@ export class NativeEngine implements LivePlays {
                 this.loaded(r.dl[i][0], r.dl[i][1]);
             }
         }
-        if (r.stale) {
-            this.onFail('expired');
-        }
-        // (SABR's server: for the video's next start, as the page's own engine keeps them)
+        // (SABR's server: for the video's next start, as the page's own engine keeps them; before the address is
+        // told as refused: the renewal that follows at once asks with the token the server gave for it)
         var sabr = this.s.sabr;
         if (sabr && r.url) {
             sabr.url = r.url;
         }
         if (sabr && r.token) {
             sabr.reloadToken = r.token;
+        }
+        if (r.stale) {
+            this.onFail('expired');
         }
         if (r.say) {
             note('native', r.say);
@@ -712,11 +749,7 @@ export class NativeEngine implements LivePlays {
         // its own engines'): the web view's plays the videos from here on, this one started anew where it stood
         // (the account's streams alone where it was those it could not read)
         if (why === 'player') {
-            if (this.s.sabr) {
-                plain = true;
-            } else {
-                broken = true;
-            }
+            note('native off', (this.s.sabr ? 'the account\'s streams: ' : '') + giveUp(!!this.s.sabr));
             why = 'stalled';
         }
         this.onFail(why);
@@ -953,7 +986,8 @@ export function install(): void {
         // (a video's own formats, a guest's or the account's, and a live stream's, whatever they are played for; not
         // a video whose formats tell no length: the shell's player would end it at once)
         plays: function (s) {
-            return hook.on && !!key && !broken && !(s.sabr && plain) && (!!s.live || toldLength(s) > 0);
+            var now = Date.now();
+            return hook.on && !!key && now >= brokenUntil && !(s.sabr && now < plainUntil) && (!!s.live || toldLength(s) > 0);
         },
         take: function (r) {
             // (the engine playing is the last one loaded: a report of a load before it is dropped)
@@ -974,8 +1008,8 @@ export function reset(): void {
         active.stop();
     }
     clearTimeout(leaving);
-    leaving = missed = 0;
-    broken = holding = plain = false;
+    leaving = missed = gaveUp = gaveUpPlain = brokenUntil = plainUntil = 0;
+    holding = false;
     key = '';
     cutNow = '';
     sheet = null;

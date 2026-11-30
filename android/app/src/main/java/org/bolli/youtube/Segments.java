@@ -7,6 +7,7 @@ import androidx.media3.datasource.BaseDataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.HttpDataSource;
 
+import java.io.ByteArrayInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,11 +19,16 @@ import java.util.Collections;
  * the segment asked whole by its number in the stream (sq). Every answer names the stream's head. The first request
  * of a load asks for the head first: the latest segment of the audio format, asked without a number (small; as the
  * page's engine does). A request for the segment to come waits at YouTube until it is made. An answer without
- * data is no segment (the page's rule), and a segment that came says the head is at least there. */
+ * data is no segment (the page's rule), and a segment that came says the head is at least there.
+ * The account's streams have no addresses: their segments and the head are asked of SABR's server (SabrLive: the
+ * same asks, a segment by its number in the stream), the segment given whole from memory. */
 final class Segments extends BaseDataSource {
     private final String agent;
     private final Numbered index;
     private final Ranged.Table table;
+    /** The account's streams' segments (null: each format's own address), and this source's ask there on its way */
+    private final SabrLive sabr;
+    private volatile SabrLive.Asked sabrAsked;
     private Uri address;
     private boolean video;
     private long m;
@@ -39,17 +45,22 @@ final class Segments extends BaseDataSource {
     private final Runnable cut = () -> {
         wasCut = true;
         Net.cut(http, false);
+        SabrLive.Asked asked = sabrAsked;
+        if (asked != null) {
+            asked.cut();
+        }
     };
     /** The address the request on its way went to, and whether what it asks was made already when it was asked
      * (else it waits at YouTube until it is: its silence no network's failing) */
     private String asked;
     private boolean exists;
 
-    Segments(String agent, Numbered index, Ranged.Table table) {
+    Segments(String agent, Numbered index, Ranged.Table table, SabrLive sabr) {
         super(true);
         this.agent = agent;
         this.index = index;
         this.table = table;
+        this.sabr = sabr;
     }
 
     @Override
@@ -66,7 +77,14 @@ final class Segments extends BaseDataSource {
         transferInitializing(spec);
         // The head, once a load: where its start plays
         synchronized (index.probing) {
-            if (!index.probed()) {
+            if (!index.probed() && sabr != null) {
+                SabrLive.Asked probe = sabrAsked = new SabrLive.Asked(spec);
+                try {
+                    index.heard(sabr.head(probe));
+                } finally {
+                    sabrAsked = null;
+                }
+            } else if (!index.probed()) {
                 Sent audio = table.of(Uri.parse(Sent.address(false, 0)));
                 exists = true;
                 Net.Http probe = ask((audio != null ? audio : format).url, spec);
@@ -107,6 +125,9 @@ final class Segments extends BaseDataSource {
                 throw new InterruptedIOException("live: let go");
             }
             exists = index.made(sq);
+            if (sabr != null) {
+                return opened(spec, format);
+            }
             Net.Http made = ask(format.url + "&sq=" + sq, spec);
             index.heard(made.headerInt("X-Head-Seqnum", -1));
             in = made.body();
@@ -132,6 +153,34 @@ final class Segments extends BaseDataSource {
         transferStarted(spec);
         long length = http.length();
         return length >= 0 ? length - spec.position : C.LENGTH_UNSET;
+    }
+
+    /** The segment by SABR: asked whole (with the other kind's of the same number: SabrLive), given from memory; a
+     * load taken up again after a failure from where it was read to */
+    private long opened(DataSpec spec, Sent format) throws IOException {
+        sabr.plays(format);
+        SabrLive.Asked mine = sabrAsked = new SabrLive.Asked(spec);
+        byte[] whole;
+        try {
+            // (let go, or the stream said over, since it was looked at: a cut made meanwhile found no ask)
+            if (wasCut || index.gone() || index.past(sq)) {
+                throw new InterruptedIOException("live: let go");
+            }
+            whole = sabr.segment(video, sq, exists, mine);
+        } finally {
+            sabrAsked = null;
+        }
+        if (whole.length == 0) {
+            throw new IOException("live: an answer without data");
+        }
+        if (spec.position > whole.length) {
+            throw new EOFException("live: segment shorter than what was read of it");
+        }
+        given();
+        in = new ByteArrayInputStream(whole, (int) spec.position, whole.length - (int) spec.position);
+        started = true;
+        transferStarted(spec);
+        return whole.length - spec.position;
     }
 
     private static IOException gone(DataSpec spec) {

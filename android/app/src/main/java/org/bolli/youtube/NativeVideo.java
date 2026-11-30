@@ -105,6 +105,8 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private volatile List<Sent> audios = Collections.emptyList();
     /** Its SABR session where its streams come that way (the account's; null: a guest's, by their addresses) */
     private Sabr session;
+    /** A live stream's segments by SABR (null: a video, or a live stream by its formats' addresses) */
+    private SabrLive liveSession;
     /** A live stream's index (null: a video), and whether the player was stood at the end of one that has ended */
     private Numbered live;
     private boolean playedOut;
@@ -194,6 +196,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             live.end(false);
             live = null;
         }
+        liveSession = null;
     }
 
     /** The video and the decoders let go: the app is off the screen, or the web view's own player or YouTube's own
@@ -544,6 +547,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         if (session != null) {
             session.report(s);
         }
+        if (liveSession != null) {
+            liveSession.report(s);
+        }
         if (steps != null && steps.indexOf("picture") >= 0) {
             s.append(",steps:").append(JSONObject.quote(steps.toString()));
             steps = null;
@@ -624,7 +630,10 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
                 Numbered numbered = new Numbered(stream.getDouble("segment"), stream.optDouble("dvr", 0), stream.optBoolean("over"));
                 live = numbered;
                 loading.mostUs = Numbered.AHEAD_US;
-                from = () -> new Segments(agent, numbered, this);
+                // (the account's streams: their segments asked of SABR's server, SabrLive, everything else the same)
+                SabrLive by = sabr != null ? new SabrLive(agent, sabr, v.get(o.getInt("v")), a.get(o.getInt("a")), stream.getDouble("segment")) : null;
+                liveSession = by;
+                from = () -> new Segments(agent, numbered, this, by);
                 readers = new Rebased(numbered);
                 startUs = numbered.startUs();
             } else {
@@ -867,6 +876,27 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
                 }
                 videos.get(v).url = video;
                 audios.get(a).url = audio;
+                staleTold = false;
+                revive();
+                tell();
+            });
+        }
+
+        /** New streams for the live stream playing by the account's (SABR: their address, config and client, as load
+         * takes them): on from where it stopped for the old ones */
+        @JavascriptInterface
+        public void renewed(String sabr, String k) {
+            whileLoaded(() -> {
+                SabrLive by = liveSession;
+                if (!key.equals(k) || by == null) {
+                    return;
+                }
+                try {
+                    by.renew(new JSONObject(sabr));
+                } catch (JSONException | RuntimeException e) {
+                    // (what the page sent cannot be read: the session as it was, the address still refused)
+                    return;
+                }
                 staleTold = false;
                 revive();
                 tell();

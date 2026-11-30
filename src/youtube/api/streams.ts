@@ -18,7 +18,7 @@ import { fakedStreams } from '../core/fake-net.js';
 import { ABORTED, abortSent, getText, HttpError } from '../core/http.js';
 import { language, tr } from '../core/i18n.js';
 import { android, AndroidShell, nativeLayer } from '../core/platform.js';
-import { load, save } from '../core/store.js';
+import { forget, load, save } from '../core/store.js';
 import { Ended, paramBytes, text } from './feed.js';
 import { languageOrder, subtitleLanguages, trackName } from './languages.js';
 import { prefs } from './prefs.js';
@@ -291,7 +291,9 @@ var kept: { id: string; sabr: boolean; at: number; streams: Promise<Streams>; go
 
 /** A video's streams as a guest (cached for KEEP_MS; fresh: asked anew, past the cache); rejects with NoStreams */
 export function streams(id: string, fresh?: boolean): Promise<Streams> {
-    return keep(id, false, function () { return ask(id, false); }, fresh);
+    // (while the bot check is known, the ask that finds out whether it still holds is one request, with a new
+    // visitor id at once: not the refusal first and then that)
+    return keep(id, false, function () { return ask(id, !!botKnown()); }, fresh);
 }
 
 /** A video's streams as the account (askSigned; cached like streams; reloadToken: a reload's); rejects with NoStreams */
@@ -299,16 +301,114 @@ export function sabrStreams(id: string, reloadToken?: string, fresh?: boolean): 
     return keep(id, true, function () { return askSigned(id, reloadToken || ''); }, fresh);
 }
 
-/** The method that worked lately where the other failed for reasons not the video's own (SABR or as a guest): it goes
- * first until its time is up (the guest path LEARNED_MS, SABR BOT_MS), then the Settings choice again */
-var learned: { sabr: boolean; until: number } | null = null;
+/** A video's streams by one method: the account's (sabr; token: a reload's, if any), else a guest's */
+export function streamsBy(id: string, sabr: boolean, token: string, fresh?: boolean): Promise<Streams> {
+    return sabr ? sabrStreams(id, token, fresh) : streams(id, fresh);
+}
+
+/** The guest path worked lately where SABR failed for reasons not the video's own: it goes first until this time,
+ * then the Settings choice again (0: nothing learned). A refusal by the bot check ends it (botRefusedNow) */
+var learnedUntil = 0;
 var LEARNED_MS = 30 * 60 * 1000;
 /** SABR first for every video after YouTube's bot check refused the guest path (which it does for every video alike
  * while it lasts: a start would pay two refused requests first), until the guest path is asked again this much later.
  * With Settings › Streams by SABR off, SABR is for what the guest path cannot play, its starts being the slower: a start
- * that finds the check still on pays the two refusals once (~0.3 s), one that finds it gone plays as a guest at most
- * this long after */
+ * that finds the check still on pays the refusal once (~0.3 s; one request while the check is known: streams), one that
+ * finds it gone plays as a guest at most this long after (at once after the TV's address changed: addressSeen). That
+ * long after a first refusal; twice as long after each refusal that follows one with no guest's
+ * streams between them, BOT_MOST_MS at most: the check lasts days once it is on (a home's address, from 2026-11-27
+ * on: every 10 minutes and at each start of the app it was asked and refused again, two requests each time that
+ * tell YouTube of a client that does not take its no) */
 var BOT_MS = 10 * 60 * 1000;
+var BOT_MOST_MS = 60 * 60 * 1000;
+/** The bot check as the guest path last met it: when it refused, for how long SABR goes first after that (0: the
+ * guest path is asked at the next start), and the addresses it refused at (from: each as a number made of it, the
+ * last FROM of them; none in a state kept before 2026-11-30). null: not known to be on; undefined: not read yet. Kept,
+ * as the TV's own (the check is its address's, whoever watches): a start of the app under it goes by SABR at once, and
+ * its wait goes on growing */
+var BOT_KEY = 'youtube.botCheck';
+var FROM = 4;
+interface BotCheck {
+    at: number;
+    wait: number;
+    from?: number[];
+}
+var bot: BotCheck | null | undefined;
+/** The address YouTube sees this TV at, as the last signed-in reply's stream URL named it (addressOf; 0: none yet) */
+var address = 0;
+
+function botKnown(): BotCheck | null {
+    if (bot === undefined) {
+        var kept = load<BotCheck>(BOT_KEY);
+        bot = kept && kept.at > 0 && kept.wait >= 0 ? kept : null;
+    }
+    return bot;
+}
+
+/** The address a stream URL was made for (its ip parameter: the one YouTube saw the request come from), as a number
+ * made of it (the address itself is not kept); an IPv6 one by its network alone (its first four groups: the rest
+ * changes by itself, day by day); 0: the URL names none */
+export function addressOf(url: string): number {
+    var ip = decodeURIComponent((/[?&]ip=([^&]*)/.exec(url) || [])[1] || '');
+    if (ip.indexOf(':') >= 0) {
+        ip = ip.split(':').slice(0, 4).join(':');
+    }
+    var n = 0;
+    for (var i = 0; i < ip.length; i++) {
+        n = (n * 31 + ip.charCodeAt(i)) % 2147483647;
+    }
+    return ip ? n + 1 : 0;
+}
+
+/** A signed-in reply's stream URL came: the address it names is this TV's now. Under a bot check known from other
+ * addresses alone (the router started anew, another network), the check may not hold here: its wait is over, so the
+ * next start asks the guest path (one request), and is back on it at once where it answers. An address the check
+ * already refused at brings nothing (a line with two addresses, IPv4 and IPv6, goes between them) */
+export function addressSeen(url: string): void {
+    var now = addressOf(url);
+    var b = botKnown();
+    if (!now || now === address) {
+        return;
+    }
+    address = now;
+    if (b && b.wait && b.from && b.from.length && b.from.indexOf(now) < 0) {
+        bot = { at: b.at, wait: 0, from: b.from };
+        save(BOT_KEY, bot);
+    }
+}
+
+/** Whether the bot check is known to refuse the guest path now: it refused, and its wait is not over (a clock set
+ * back since: not known). While it is, nothing asks the guest path: a start, a tile's rest (firstStreams), a tile's
+ * length (views/tiles.ts) */
+export function botOn(): boolean {
+    var b = botKnown();
+    var since = b ? Date.now() - b.at : -1;
+    return !!b && since >= 0 && since < b.wait;
+}
+
+/** The bot check refused the guest path: SABR first from now, for BOT_MS, or twice the wait before where it was
+ * known (at another address than before it begins anew: wait 0, addressSeen). Within a wait it changes nothing (one
+ * refusal is told twice: by the request that met it, and by the start SABR then played) */
+function botRefusedNow(): void {
+    // (newer than the guest path having worked where SABR failed: that went first for a while, each start and each
+    // tile's rest then paying this refusal before SABR's streams)
+    learnedUntil = 0;
+    var before = botKnown();
+    if (botOn()) {
+        return;
+    }
+    var from = (before && before.from || []).filter(function (a) { return a !== address; });
+    bot = { at: Date.now(), wait: before && before.wait ? Math.min(BOT_MOST_MS, before.wait * 2) : BOT_MS, from: (address ? from.concat([address]) : from).slice(-FROM) };
+    save(BOT_KEY, bot);
+}
+
+/** The guest path's streams came, or SABR going first for the check failed: it is no reason for SABR first any more */
+export function botGone(): void {
+    if (botKnown()) {
+        bot = null;
+        forget(BOT_KEY);
+    }
+}
 
 /** Videos the guest path refused for a reason of their own (an age check, members only) and SABR played, and when:
  * SABR goes first for them for LEARNED_MS (each of their starts and preloads paid the refusal first) */
@@ -320,7 +420,16 @@ export function sabrFirstNow(sabrFirst: boolean, id?: string): boolean {
     if (id && signedInOnlyNow(id)) {
         return true;
     }
-    return learned && Date.now() < learned.until ? learned.sabr : sabrFirst;
+    return Date.now() < learnedUntil ? false : botOn() || sabrFirst;
+}
+
+/** Whether a live stream that SABR's streams came for first (s, by sabr) is asked of the guest path too, its streams
+ * the ones to play where they come: the guest's own addresses are what a start is fetched ahead of (nothing is fetched
+ * ahead of the account's: player/live-sabr.ts) and what has played live streams all along, and SABR going first is
+ * Settings' or a sound's choice, made for videos. Not while the bot check is known to refuse the guest path (learned
+ * by it: every start would pay the refusals) */
+export function guestLiveToo(s: Streams, sabr: boolean): boolean {
+    return sabr && !!s.live && !botOn();
 }
 
 /** Whether only SABR played video id lately (the guest path refused it for a reason of its own) */
@@ -331,15 +440,17 @@ function signedInOnlyNow(id: string): boolean {
 
 /** The method (sabr or as a guest) played where the other failed (why: the other's reason, if known; none: the
  * player's ladder switched methods for a start that did not move). SABR goes first for every video only after the bot
- * check (botRefused), and for one video (id) only after a refusal about that video (an age check, members only: it is
- * then played by SABR alone); any other failure of the guest path, or a ladder's switch to SABR, teaches nothing: the
+ * check (botRefused: for BOT_MS, longer after each refusal in a row, kept over a start of the app), and for one video
+ * (id) only after a refusal about that video (an age check, members only: it is then played by SABR alone); any other failure of the guest path, or a ladder's switch to SABR, teaches nothing: the
  * next start asks as a guest again. The guest path goes first for a while after SABR failed for a reason not the
  * video's own */
 export function learnMethod(sabr: boolean, why?: NoStreams, id?: string): void {
     var now = Date.now();
     var video = !!why && aboutTheVideo(why);
-    if (sabr ? !!why && botRefused(why) : !video) {
-        learned = { sabr: sabr, until: now + (sabr ? BOT_MS : LEARNED_MS) };
+    if (sabr && !!why && botRefused(why)) {
+        botRefusedNow();
+    } else if (!sabr && !video) {
+        learnedUntil = now + LEARNED_MS;
     } else if (sabr && id && video) {
         for (var other in signedInOnly) {
             if (now - signedInOnly[other] >= LEARNED_MS) {
@@ -351,7 +462,7 @@ export function learnMethod(sabr: boolean, why?: NoStreams, id?: string): void {
 }
 
 /** A failure that is about the video, not the method: an age check, members only, private, paid, region, no SABR
- * stream (a live stream), removed (not the player script failing for SABR: SABR_SCRIPT) */
+ * stream (the reply names none), removed (not the player script failing for SABR: SABR_SCRIPT) */
 export function aboutTheVideo(e: NoStreams): boolean {
     return e.status === 'NO_SABR' || noneCanPlay(e) || /\b(age|members?|private|premium|purchase|rent(al|ed)?|country)\b/i.test(e.reason || '');
 }
@@ -390,7 +501,13 @@ export function reasonInLanguage(id: string, e: NoStreams): Promise<string> {
  * SABR played lately (sabrFirstNow) */
 export function firstStreams(id: string): Promise<Streams> {
     // (a guest's list short of what the video has: the other method's asked now, ahead of the start, not at OK)
-    return sabrFirstNow(signedInFirst(), id) ? playableStreams(id, true) : streams(id).then(function (s) { return shortOf(s) ? playableStreams(id, false) : s; });
+    return sabrFirstNow(signedInFirst(), id) ? playableStreams(id, true) : streams(id).then(function (s) { return shortOf(s) ? playableStreams(id, false) : s; }, function (e: NoStreams) {
+        // (refused by the bot check, known: the streams a start would ask for now, SABR's)
+        if (botRefused(e) && botOn()) {
+            return playableStreams(id, true);
+        }
+        throw e;
+    });
 }
 
 /** A video's streams for the own player: as a guest, else via SABR (age check, members only); sabrFirst reverses
@@ -403,16 +520,26 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking)
     // (a video only SABR plays is marked so as when the guest path refused it: the player does not switch to that path)
     var signedIn = sabr && signedInOnlyNow(id);
     var by = function (viaSabr: boolean): Promise<Streams> {
-        var ask = function (fresh: boolean): Promise<Streams> { return viaSabr ? sabrStreams(id, '', fresh) : streams(id, fresh); };
+        var ask = function (fresh: boolean): Promise<Streams> { return streamsBy(id, viaSabr, '', fresh); };
         return asking ? patient(ask, function () { return asking(viaSabr, true); }, stuckFor(viaSabr)) : ask(false);
     };
     return by(sabr).then(function (s) {
         if (signedIn) {
             return onlyBy(s);
         }
+        // A live stream by SABR first: the guest's where YouTube gives it (guestLiveToo: as before SABR played one,
+        // when it answered "no SABR stream" and the guest path was asked), the account's kept for where it is
+        // refused, which is learned as any refusal of the guest path; not once the viewer has gone
+        if (guestLiveToo(s, sabr) && !(asking && !asking(false, false))) {
+            return by(false).then(null, function (e: NoStreams) {
+                learnMethod(true, e, id);
+                return onlyBy(s);
+            });
+        }
         // Short of what the video has for this device (Streams.short): the other method's list, taken where it has
         // a higher format the device plays (one request more, for such a video alone; not once the viewer has gone)
-        if (!shortOf(s) || asking && !asking(!sabr, false)) {
+        // (nor a guest's list while the bot check is known to refuse it: a request for a refusal)
+        if (!shortOf(s) || asking && !asking(!sabr, false) || sabr && botOn()) {
             return s;
         }
         return orFuller(s, function () { return sabr ? streams(id) : sabrStreams(id); });
@@ -421,6 +548,11 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking)
         // the viewer has gone, or for a request let go (askAnew)
         if (noneCanPlay(e) || noAnswer(e) || letGo(e) || asking && !asking(!sabr, false)) {
             throw e;
+        }
+        // (SABR, first for the bot check, failed for a reason not the video's: nobody signed in any more, its script:
+        // the starts after this one go by Settings again, not each by a SABR request that fails)
+        if (sabr && !aboutTheVideo(e)) {
+            botGone();
         }
         return by(!sabr).then(function (s) {
             learnMethod(!sabr, e, id);
@@ -924,9 +1056,12 @@ function askSigned(id: string, reloadToken: string, restarted?: boolean): Promis
                     .concat(tracked.filter(function (one) { return one.id !== id; })).slice(0, TRACKING_MAX);
             }
             var url = reply.streamingData && reply.streamingData.serverAbrStreamingUrl;
+            if (url) {
+                addressSeen(url);
+            }
             var config = reply.playerConfig && reply.playerConfig.mediaCommonConfig && reply.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig &&
                 reply.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig.videoPlaybackUstreamerConfig;
-            if (!url || !config || reply.videoDetails && reply.videoDetails.isLive) {
+            if (!url || !config) {
                 throw { status: 'NO_SABR', reason: 'no SABR stream' } as NoStreams;
             }
             var n = (/[?&]n=([^&]*)/.exec(url) || [])[1];
@@ -935,6 +1070,10 @@ function askSigned(id: string, reloadToken: string, restarted?: boolean): Promis
                     url = url.replace(/([?&]n=)[^&]*/, '$1' + encodeURIComponent(changed));
                 }
                 var s = streamsOf(reply, true);
+                // (a live stream this device plays nothing of as one, no picture or no sound: the guest's way is asked)
+                if (reply.videoDetails && reply.videoDetails.isLive && (!s.live || !s.videos.length || !s.audios.length)) {
+                    throw { status: 'NO_SABR', reason: 'no SABR stream' } as NoStreams;
+                }
                 s.sabr = {
                     url: url,
                     config: config,
@@ -1001,11 +1140,18 @@ function ask(id: string, again: boolean): Promise<Streams> {
     }).then(function (reply) {
         var playable = reply && reply.playabilityStatus || {};
         if (playable.status === 'OK') {
+            botGone();
             return streamsOf(reply);
         }
         // A bot check (not an age check, private video etc.): retry with a new visitor id
         if (!again && botRefused(playable)) {
             return ask(id, true);
+        }
+        // (a check that is known, found still on once its wait was over: its next wait begins here, whoever asked, a
+        // tile's rest or a tile's length too: what is asked after it goes by SABR, not each to this refusal until a
+        // start comes. A first refusal is learned only where SABR then plays: learnMethod)
+        if (botRefused(playable) && botKnown()) {
+            botRefusedNow();
         }
         var details = reply && reply.videoDetails || {};
         throw { status: playable.status || 'NO_REPLY', reason: playable.reason || '', length: +details.lengthSeconds || undefined,
@@ -1038,9 +1184,11 @@ export function streamsOf(reply: any, sabr?: boolean): Streams {
     }
     // A live stream's formats are numbered segments (no index). So are those of a stream that has just ended, until
     // YouTube has made a video of it: no format of it has an index yet (over). Only of a stream: an upload whose
-    // formats come without an index is no stream that ended, and the live engine has no head to find in it
-    var numbered = sabr ? [] : formats.filter(function (f) { return f.targetDurationSec; });
-    var over = !details.isLive && !!details.isLiveContent && !formats.some(function (f) { return f.indexRange; });
+    // formats come without an index is no stream that ended, and the live engine has no head to find in it. By SABR
+    // a stream that is live plays so too (player/live-sabr.ts); one that has ended is the guest's alone (not seen by
+    // SABR yet)
+    var numbered = sabr && !details.isLive ? [] : formats.filter(function (f) { return f.targetDurationSec; });
+    var over = !sabr && !details.isLive && !!details.isLiveContent && !formats.some(function (f) { return f.indexRange; });
     var live = details.isLive || over ? numbered[0] || null : null;
     var playable = formats.filter(function (f) {
         // (a WebM video needs its length: its last segment ends there; a live stream's segments are numbered, SABR's

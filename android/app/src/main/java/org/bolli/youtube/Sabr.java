@@ -185,8 +185,7 @@ final class Sabr {
         this.agent = agent;
         this.table = table;
         url = sabr.getString("url");
-        // (base64 or its URL form, padded or not, as the page takes it)
-        config = Base64.decode(sabr.getString("config").replace('-', '+').replace('_', '/'), Base64.DEFAULT);
+        config = config(sabr);
         client = sabr.getJSONObject("client");
         this.video = new Lane(true, video);
         this.audio = new Lane(false, audio);
@@ -328,8 +327,25 @@ final class Sabr {
         return kept != null && kept.length == size ? kept : null;
     }
 
-    private static Wire.Id id(Sent f) {
+    /** A format as a request names it (also SabrLive's) */
+    static Wire.Id id(Sent f) {
         return new Wire.Id(f.itag, f.lmt, f.xtags);
+    }
+
+    /** The streams' config as the page sent it: base64 or its URL form, padded or not, as the page takes it (also
+     * SabrLive's). IllegalArgumentException: not base64 */
+    static byte[] config(JSONObject sabr) throws JSONException {
+        return Base64.decode(sabr.getString("config").replace('-', '+').replace('_', '/'), Base64.DEFAULT);
+    }
+
+    /** The client the streams were asked as (the page's), named in each request (also SabrLive's) */
+    static void client(Wire.Ask ask, JSONObject client) {
+        ask.hl = client.optString("hl");
+        ask.make = client.optString("make");
+        ask.model = client.optString("model");
+        ask.version = client.optString("version");
+        ask.osName = client.optString("osName");
+        ask.osVersion = client.optString("osVersion");
     }
 
     /** One kind's requests and what the player holds of it */
@@ -965,12 +981,7 @@ final class Sabr {
                     }
                 }
                 ask.config = config;
-                ask.hl = client.optString("hl");
-                ask.make = client.optString("make");
-                ask.model = client.optString("model");
-                ask.version = client.optString("version");
-                ask.osName = client.optString("osName");
-                ask.osVersion = client.optString("osVersion");
+                client(ask, client);
                 ask.cookie = cookie;
                 for (Map.Entry<Integer, byte[]> context : contexts.entrySet()) {
                     if (active.contains(context.getKey())) {

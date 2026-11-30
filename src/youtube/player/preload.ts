@@ -53,7 +53,7 @@ export function preloadVideo(id: string, t: number, channel: string, kept?: bool
         }
         if (s.live) {
             if (!s.live.over) {
-                prefetchLive(f.video, f.audio);
+                prefetchLive(f.video, f.audio, s.live, s.sabr);
             }
         } else if (!s.sabr) {
             prefetchHeads(f.video, f.audio, start.t);

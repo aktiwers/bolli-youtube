@@ -12,6 +12,7 @@ import { Cast } from './cast.js';
 import { fakeNet } from './core/fake-net.js';
 import { OwnPlayer, startFormats } from './player/own-player.js';
 import { pipelineStats } from './player/pipeline.js';
+import { preloadVideo } from './player/preload.js';
 import { pace } from './player/pace.js';
 import { soundNow, soundOffset, soundStats } from './player/sound.js';
 import { TvApp } from './player/tv-app.js';
@@ -55,6 +56,10 @@ export function debugHooks(app: DebugApp): void {
     // player plays); '' (or anything else): all real again. Returns the mode set
     debug.fakeNet = fakeNet;
     // own: the app's player; tv: YouTube's TV app hidden in this one (player/tv-app.ts)
+    // ahead(id): what a tile of video id resting in focus asks for ahead of its start (player/preload.ts)
+    debug.ahead = function (id: string): void {
+        preloadVideo(id, 0, '');
+    };
     debug.own = app.own;
     debug.tv = app.tv;
     debug.pipes = pipelineStats;

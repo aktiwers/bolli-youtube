@@ -17,6 +17,7 @@ final class Wire {
     static final int MEDIA_HEADER = 20;
     static final int MEDIA = 21;
     static final int MEDIA_END = 22;
+    static final int LIVE_METADATA = 31;
     static final int NEXT_REQUEST_POLICY = 35;
     static final int FORMAT_INITIALIZATION_METADATA = 42;
     static final int SABR_REDIRECT = 43;
@@ -25,6 +26,9 @@ final class Wire {
     static final int SABR_CONTEXT_UPDATE = 57;
     static final int STREAM_PROTECTION_STATUS = 58;
     static final int SABR_CONTEXT_SENDING_POLICY = 59;
+    static final int CUEPOINT_LIST = 69;
+    /** A cue point's event that ends its break (Cuepoint.CuepointEvent STOP) */
+    static final int CUE_STOP = 3;
 
     private Wire() {
     }
@@ -59,10 +63,26 @@ final class Wire {
         }
     }
 
+    /** An ad break in a live stream (the page's SabrAd): its id, start and length in the stream's time (ms) */
+    static final class Ad {
+        final String id;
+        final long startMs;
+        final long durationMs;
+
+        Ad(String id, long startMs, long durationMs) {
+            this.id = id;
+            this.startMs = startMs;
+            this.durationMs = durationMs;
+        }
+    }
+
+    /** A live stream's head as a request's place (the page's SABR_HEAD) */
+    static final long HEAD = 9007199254740991L;
+
     /** What a request says (the page's SabrAsk) */
     static final class Ask {
         long playerMs;
-        /** 1 audio only, 2 video only */
+        /** 0 both, 1 audio only, 2 video only */
         int tracks;
         Id video;
         Id audio;
@@ -84,6 +104,8 @@ final class Wire {
         final List<Integer> contextTypes = new ArrayList<>();
         final List<byte[]> contextValues = new ArrayList<>();
         final List<Integer> unsent = new ArrayList<>();
+        /** A live stream's ad breaks no ad is played for */
+        final List<Ad> ads = new ArrayList<>();
     }
 
     /** Protocol buffers written */
@@ -156,13 +178,19 @@ final class Wire {
             req.message(3, new Writer().message(1, formatId(b.format)).varint(2, b.startMs).varint(3, b.durationMs).varint(4, b.first)
                     .varint(5, b.last).message(6, new Writer().varint(1, b.startMs).varint(2, b.durationMs).varint(3, 1000)));
         }
-        return req.data(5, ask.config).message(16, formatId(ask.audio)).message(17, formatId(ask.video)).message(19, streamer).bytes();
+        req.data(5, ask.config).message(16, formatId(ask.audio)).message(17, formatId(ask.video)).message(19, streamer);
+        // (ssap_playback_infos: each break's state 11, RATECONTROL_CLIENT: the client asks for no ad)
+        for (Ad ad : ask.ads) {
+            req.message(24, new Writer().string(7, ad.id).varint(8, 11).varint(10, Math.max(0, ad.startMs)).varint(11, Math.max(0, ad.durationMs)));
+        }
+        return req.bytes();
     }
 
     /** A message's fields read: each value a number, or bytes at their place in the message */
     static final class Fields {
         private final byte[] p;
-        /** Each value: its field, 0 for a number (then the number) or 1 for bytes (then where they begin and end) */
+        /** Each value: its field, 0 for a number (then the number), 1 for bytes (then where they begin and end) or 2
+         * for a 64-bit float (then its bits) */
         private final List<long[]> values = new ArrayList<>();
 
         Fields(byte[] message) {
@@ -179,6 +207,11 @@ final class Wire {
                     values.add(new long[] { field, 1, at[0], at[0] + length });
                     at[0] += length;
                 } else if (type == 1) {
+                    long bits = 0;
+                    for (int i = 7; i >= 0 && at[0] + 8 <= p.length; i--) {
+                        bits = bits << 8 | (p[at[0] + i] & 0xff);
+                    }
+                    values.add(new long[] { field, 2, bits, 0 });
                     at[0] += 8;
                 } else if (type == 5) {
                     at[0] += 4;
@@ -218,14 +251,32 @@ final class Wire {
             return v != null && v[1] == 0 ? v[2] : 0;
         }
 
+        /** The field's first value where it is a 64-bit float (0: none) */
+        double real(int field) {
+            long[] v = first(field);
+            return v != null && v[1] == 2 ? Double.longBitsToDouble(v[2]) : 0;
+        }
+
+        private byte[] cut(long[] v) {
+            byte[] out = new byte[(int) (v[3] - v[2])];
+            System.arraycopy(p, (int) v[2], out, 0, out.length);
+            return out;
+        }
+
         /** The field's first value where it is bytes (null: none) */
         byte[] bytes(int field) {
             long[] v = first(field);
-            if (v == null || v[1] == 0) {
-                return null;
+            return v == null || v[1] != 1 ? null : cut(v);
+        }
+
+        /** Every value of a repeated field that is bytes */
+        List<byte[]> all(int field) {
+            List<byte[]> out = new ArrayList<>();
+            for (long[] v : values) {
+                if (v[0] == field && v[1] == 1) {
+                    out.add(cut(v));
+                }
             }
-            byte[] out = new byte[(int) (v[3] - v[2])];
-            System.arraycopy(p, (int) v[2], out, 0, out.length);
             return out;
         }
 
@@ -238,7 +289,7 @@ final class Wire {
         List<Integer> ints(int field) {
             List<Integer> out = new ArrayList<>();
             for (long[] v : values) {
-                if (v[0] != field) {
+                if (v[0] != field || v[1] == 2) {
                     continue;
                 }
                 if (v[1] == 0) {
@@ -316,6 +367,45 @@ final class Wire {
             start = f.ints(1);
             stop = f.ints(2);
             discard = f.ints(3);
+        }
+    }
+
+    /** A live stream's head as an answer names it: its latest segment's number and start (ms, the stream's own time) */
+    static final class Live {
+        final int head;
+        final long headMs;
+
+        Live(byte[] part) {
+            Fields f = new Fields(part);
+            head = (int) f.num(3);
+            headMs = f.num(4);
+        }
+    }
+
+    /** A live stream's ad breaks as an answer names them (the page's reader, api/sabr.ts): each track's cue point of a
+     * break (CuepointInfo: the Cuepoint, and the time range it starts at): the break began its playhead_time_sec before
+     * that and lasts total_duration_sec; over: the ids of those it says have ended */
+    static void cues(byte[] part, List<Ad> breaks, List<String> over) {
+        for (byte[] info : new Fields(part).all(1)) {
+            Fields i = new Fields(info);
+            Fields cue = new Fields(i.bytes(1));
+            String id = cue.text(6);
+            if (id.isEmpty()) {
+                continue;
+            }
+            if (cue.num(2) == CUE_STOP) {
+                over.add(id);
+                continue;
+            }
+            boolean known = false;
+            for (Ad ad : breaks) {
+                known = known || ad.id.equals(id);
+            }
+            if (!known) {
+                Fields range = new Fields(i.bytes(4));
+                long scale = range.num(3) != 0 ? range.num(3) : 1000;
+                breaks.add(new Ad(id, (long) Math.floor(range.num(1) * 1000.0 / scale - cue.real(4) * 1000), Math.round(cue.real(3) * 1000)));
+            }
         }
     }
 

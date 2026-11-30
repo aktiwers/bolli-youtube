@@ -1727,6 +1727,22 @@ function preloadFocused(): void {
     }, PRELOAD_REST_MS) as unknown as number;
 }
 
+/** The tile the app opened on, once its first screen rests: its video's streams, the heads of its start and its
+ * channel's picture asked as for a tile a key came to rest on (preloadVideo), so an OK there, the first of the run,
+ * does not begin by asking them. Until now nothing was asked before the first key: on the TV, 2026-11-30, the app
+ * opened and left alone for 10 s, OK on the first tile took 3.6 s to the picture by the account's streams, 2.7 s of
+ * it their first request of a run (YouTube's page, its player script and the request itself). One YouTube request
+ * and two small ones to the video's server a start of the app, with Settings › Videos start sooner. Nothing is put
+ * into a pipeline (a Media Source that stands has the TV collect twice every few seconds: idleSoon) and no preview
+ * shows: nothing plays by itself as the app opens */
+function firstAhead(): void {
+    var tile = focusedTile();
+    if (!tile || tile.page || tile.movie || !prefs().preload || own.busy || tv.busy || tv.warming || document.hidden) {
+        return;
+    }
+    preloadVideo(tile.id, aheadAt(tile), tile.channel);
+}
+
 /** A press of its own onto a tile: what OK there needs asked for now (kept: a later rest, the build and the start find
  * it there or on its way); nothing drawn or built. A video's streams, a page's rows (a channel's page as the channel's
  * own keeper keeps it); not a film (YouTube's player), a live stream (its preload fetches its newest segments), nor
@@ -2865,6 +2881,8 @@ whenScreenRests(function () {
     cast.start();
     // The player's parts built on first use (the watch page), ahead of the first video
     own.prepare();
+    // (and what an OK on the tile the app opened on would ask for first)
+    firstAhead();
     openPages();
     prepareSections(['subscriptions', 'library']);
     prepareNames();

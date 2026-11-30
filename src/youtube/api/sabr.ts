@@ -4,6 +4,12 @@
 // requested formats' segments (header, media pieces, end), the next request's policy (backoff, playback cookie),
 // the stream protection status, a redirect or an error. Field numbers follow LuanRT's googlevideo library
 // (protos/video_streaming). No PO token is sent; the signed-in TV client plays without one.
+// A live stream comes the same way (player/live-sabr.ts): a request names a place in the stream's own time (SABR_HEAD:
+// its head) and the answer brings the one segment of each track there that the request does not name as buffered, each
+// with its own init, and the head's number (LIVE_METADATA); a segment not made yet is waited for by the server. Where
+// YouTube has an ad break in the stream, the answer brings only its cue point until a request names it as one the
+// client plays no ad for (SabrAd), as YouTube's own player does when its ad request was throttled: then the stream's
+// own segments come.
 
 /** A format id as SABR uses it: itag, last modified time (lmt) and xtags (dub language, stable volume) */
 export interface FormatId {
@@ -31,8 +37,18 @@ export interface SabrClient {
     hl: string;
 }
 
+/** An ad break in a live stream (a cue point of the server's): its id, start and length in the stream's time (ms) */
+export interface SabrAd {
+    id: string;
+    startMs: number;
+    durationMs: number;
+}
+
+/** A live stream's head as a request's place: the server then says where that is (LIVE_METADATA) */
+export var SABR_HEAD = 9007199254740991;
+
 export interface SabrAsk {
-    /** Playhead position (or seek target), in the video's own time */
+    /** Playhead position (or seek target), in the video's own time; SABR_HEAD: a live stream's head */
     playerMs: number;
     /** The rate it plays at (player/pace.ts; none, or 1: normal, not written, the request as YouTube's TV app and
      * Android's own player's write it): ClientAbrState's playback_rate, so the server paces what it sends as the
@@ -58,6 +74,8 @@ export interface SabrAsk {
     /** Contexts the server asked to be sent back (type, value), and known context types not sent */
     contexts: { type: number; value: Uint8Array }[];
     unsent: number[];
+    /** A live stream's ad breaks no ad is played for (none: a video) */
+    ads?: SabrAd[];
 }
 
 /** A segment of a format: the init segment, or media segment num from startMs */
@@ -96,6 +114,49 @@ export interface SabrAnswer {
     start: number[];
     stop: number[];
     discard: number[];
+    /** A live stream's head: its latest segment's number and start (ms, the stream's own time); null: none told */
+    live: { head: number; headMs: number } | null;
+    /** A live stream's ad breaks the answer names, and the ids of those it says are over */
+    ads: SabrAd[];
+    adsOver: string[];
+}
+
+/** What a SABR server has a client keep between a video's requests: the last answer's cookie, and the contexts it
+ * asked to be sent back, or only named (take: an answer's; sent: those a request sends, and the types it knows of
+ * and does not send) */
+export class SabrKept {
+    cookie: Uint8Array | null = null;
+    private contexts: { [type: number]: Uint8Array } = {};
+    private active: { [type: number]: boolean } = {};
+
+    take(a: SabrAnswer): void {
+        var self = this;
+        if (a.cookie) {
+            this.cookie = a.cookie;
+        }
+        a.contexts.forEach(function (c) {
+            self.contexts[c.type] = c.value;
+            if (c.byDefault) {
+                self.active[c.type] = true;
+            }
+        });
+        a.start.forEach(function (type) { self.active[type] = true; });
+        a.stop.forEach(function (type) { delete self.active[type]; });
+        a.discard.forEach(function (type) { delete self.contexts[type]; });
+    }
+
+    sent(): { contexts: { type: number; value: Uint8Array }[]; unsent: number[] } {
+        var contexts: { type: number; value: Uint8Array }[] = [];
+        var unsent: number[] = [];
+        for (var type in this.contexts) {
+            if (this.active[type as unknown as number]) {
+                contexts.push({ type: +type, value: this.contexts[type as unknown as number] });
+            } else {
+                unsent.push(+type);
+            }
+        }
+        return { contexts: contexts, unsent: unsent };
+    }
 }
 
 /** Protocol buffers writer: appends fields to a byte list */
@@ -191,6 +252,30 @@ function varint(p: Uint8Array, at: { i: number }): number {
         scale *= 128;
     } while (c & 128 && at.i < p.length);
     return n;
+}
+
+/** A message's 64-bit float in field (0: none): fields() passes those over */
+function double(p: Uint8Array, field: number): number {
+    var at = { i: 0 };
+    while (at.i < p.length) {
+        var key = varint(p, at);
+        var type = key % 8;
+        if (type === 0) {
+            varint(p, at);
+        } else if (type === 2) {
+            at.i += varint(p, at);
+        } else if (type === 1) {
+            if (Math.floor(key / 8) === field && at.i + 8 <= p.length) {
+                return new DataView(p.buffer, p.byteOffset + at.i, 8).getFloat64(0, true);
+            }
+            at.i += 8;
+        } else if (type === 5) {
+            at.i += 4;
+        } else {
+            break;
+        }
+    }
+    return 0;
 }
 
 /** A message's first number in field (0: none) */
@@ -300,6 +385,10 @@ export function sabrRequest(ask: SabrAsk): Uint8Array {
             .message(6, new Writer().varint(1, b.startMs).varint(2, b.durationMs).varint(3, 1000)));
     });
     req.data(5, ask.config).message(16, formatId(ask.audio)).message(17, formatId(ask.video)).message(19, streamer);
+    // (ssap_playback_infos: each break's state 11, RATECONTROL_CLIENT: the client asks for no ad)
+    (ask.ads || []).forEach(function (ad) {
+        req.message(24, new Writer().string(7, ad.id).varint(8, 11).varint(10, Math.max(0, Math.round(ad.startMs))).varint(11, Math.max(0, Math.round(ad.durationMs))));
+    });
     return new Uint8Array(req.bytes);
 }
 
@@ -336,6 +425,7 @@ export function umpParts(b: Uint8Array): { type: number; data: Uint8Array }[] {
 var MEDIA_HEADER = 20;
 var MEDIA = 21;
 var MEDIA_END = 22;
+var LIVE_METADATA = 31;
 var NEXT_REQUEST_POLICY = 35;
 var FORMAT_INITIALIZATION_METADATA = 42;
 var SABR_REDIRECT = 43;
@@ -344,13 +434,16 @@ var RELOAD_PLAYER_RESPONSE = 46;
 var SABR_CONTEXT_UPDATE = 57;
 var STREAM_PROTECTION_STATUS = 58;
 var SABR_CONTEXT_SENDING_POLICY = 59;
+var CUEPOINT_LIST = 69;
+/** A cue point's event that ends its break (Cuepoint.CuepointEvent STOP) */
+var CUE_STOP = 3;
 
 /** Reads a reply as it streams in (pieces pushed in order): reports each segment's header on arrival (onHeader, no
  * data yet) and the segment once complete (onSegment); everything else is collected in answer */
 export class SabrReader {
     answer: SabrAnswer = {
         segments: [], ends: {}, backoffMs: 0, cookie: null, protection: 0, retries: 0, redirect: '', error: '', reload: false, reloadToken: '',
-        contexts: [], start: [], stop: [], discard: []
+        contexts: [], start: [], stop: [], discard: [], live: null, ads: [], adsOver: []
     };
     /** Bytes received but not yet read (an incomplete part), and their count; all received */
     private chunks: Uint8Array[] = [];
@@ -548,6 +641,29 @@ export class SabrReader {
                 a.start = ints(f, 1);
                 a.stop = ints(f, 2);
                 a.discard = ints(f, 3);
+                break;
+            case LIVE_METADATA:
+                f = fields(data);
+                a.live = { head: num(f, 3), headMs: num(f, 4) };
+                break;
+            case CUEPOINT_LIST:
+                // Each track's cue point of a break (CuepointInfo: the Cuepoint, and the time range it starts at): the
+                // break began its playhead_time_sec before that, and lasts total_duration_sec
+                (fields(data)[1] || []).forEach(function (info) {
+                    var i = fields(info as Uint8Array);
+                    var cue = bytes(i, 1) || new Uint8Array(0);
+                    var c = fields(cue);
+                    var id = text(bytes(c, 6));
+                    var range = fields(bytes(i, 4) || new Uint8Array(0));
+                    if (!id) {
+                        return;
+                    }
+                    if (num(c, 2) === CUE_STOP) {
+                        a.adsOver.push(id);
+                    } else if (!a.ads.some(function (ad) { return ad.id === id; })) {
+                        a.ads.push({ id: id, startMs: Math.floor(num(range, 1) * 1000 / (num(range, 3) || 1000) - double(cue, 4) * 1000), durationMs: Math.round(double(cue, 3) * 1000) });
+                    }
+                });
                 break;
         }
     }
