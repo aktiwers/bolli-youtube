@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Video pleyer AndroidX Media3 və OkHttp ilə (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans və VT323 şriftləri (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "YouTube və ya Google tərəfindən hazırlanmayıb",
-  "Last problems:": "Son problemlər:",
   "Link TV & phone": "TV və telefonu əlaqələndirin",
   "Account & phone": "Hesab və telefon",
   "Subtitles: more languages": "Subtitrlər: daha çox dil",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "videonun öz səs səviyyəsi",
   "this device cannot decode HDR video": "bu cihaz HDR videonu deşifrə edə bilmir",
   "needs Android's video player, which is off": "Android video pleyeri lazımdır, o isə söndürülüb",
-  "not available in this version of the app": "tətbiqin bu versiyasında mövcud deyil"
+  "not available in this version of the app": "tətbiqin bu versiyasında mövcud deyil",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Son vaxtlar nə səhv getdi. Problemi bildirmək üçün bu səhifənin şəklini çəkin: orada hesab məlumatları görünmür.",
+  "Nothing has gone wrong since the app started.": "Tətbiq başlayandan bəri heç bir problem olmayıb.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube burada videoları oynatmazdan əvvəl daxil olunmuş hesab istəyir (bot yoxlaması).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google kodu qəbul etmədi ({1}). Budur, yenisi.",
+  "YouTube refused the search ({1}).": "YouTube axtarışı rədd etdi ({1}).",
+  "Error log": "Xəta jurnalı",
+  "More detail": "Daha ətraflı",
+  "This video plays only at normal speed": "Bu video yalnız normal sürətlə oxudulur"
 }

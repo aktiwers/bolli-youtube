@@ -5,7 +5,11 @@
 // channel picture the loading sign shows. Cost per focused tile: one
 // YouTube request (two for an unknown channel) and two small video-server
 // requests. With SABR on, it prepares the SABR streams and the player
-// script instead; SABR replies carry the heads. OK going down on a tile asks
+// script instead; SABR replies carry the heads. A video the account gets in
+// copy-protected formats alone has its first pieces and its keys fetched
+// ahead once its reply is past the media server's hold (drm-engine.ts
+// prefetchDrm: four media requests and two licence requests, which make its
+// start at OK about a second and a half sooner). OK going down on a tile asks
 // its streams and skip segments as well (startSoon), for the start at the
 // release.
 
@@ -17,6 +21,7 @@ import { firstStreams } from '../api/streams.js';
 export { firstStreams };
 import { channelPicture } from '../api/watch.js';
 import { prefetchHeads } from './dash.js';
+import { prefetchDrm } from './drm-engine.js';
 import { prefetchLive } from './live-engine.js';
 import { nativePlays, startOf } from './own-player.js';
 
@@ -55,6 +60,8 @@ export function preloadVideo(id: string, t: number, channel: string, kept?: bool
             if (!s.live.over) {
                 prefetchLive(f.video, f.audio, s.live, s.sabr);
             }
+        } else if (s.drm) {
+            prefetchDrm(f.video, f.audio, s, function () { return kept || asked === latest; });
         } else if (!s.sabr) {
             prefetchHeads(f.video, f.audio, start.t);
         }

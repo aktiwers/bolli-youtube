@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Видео плејер са AndroidX Media3 и OkHttp-ом (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Фонтови Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans и VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Није направио YouTube ни Google",
-  "Last problems:": "Последњи проблеми:",
   "Link TV & phone": "Повежи ТВ и телефон",
   "Account & phone": "Налог и телефон",
   "Subtitles: more languages": "Титлови: још језика",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "гласно колико и сам видео",
   "this device cannot decode HDR video": "овај уређај не може да декодира HDR видео",
   "needs Android's video player, which is off": "потребан је Android видео плејер, који је искључен",
-  "not available in this version of the app": "није доступно у овој верзији апликације"
+  "not available in this version of the app": "није доступно у овој верзији апликације",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Шта је недавно пошло наопако. Да бисте пријавили проблем, фотографишите ову страницу: на њој нема података о налогу.",
+  "Nothing has gone wrong since the app started.": "Ништа није пошло наопако откако је апликација покренута.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube тражи пријављени налог пре него што овде пусти видео снимке (провера ботова).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google није прихватио кôд ({1}). Ево новог.",
+  "YouTube refused the search ({1}).": "YouTube је одбио претрагу ({1}).",
+  "Error log": "Дневник грешака",
+  "More detail": "Више детаља",
+  "This video plays only at normal speed": "Овај видео снимак се пушта само нормалном брзином"
 }

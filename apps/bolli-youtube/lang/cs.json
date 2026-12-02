@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Přehrávač videa s AndroidX Media3 a OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Písma Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans a VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Nevytváří ji YouTube ani Google",
-  "Last problems:": "Poslední problémy:",
   "Link TV & phone": "Propojit TV a telefon",
   "Account & phone": "Účet a telefon",
   "Subtitles: more languages": "Titulky: další jazyky",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "hlasitost samotného videa",
   "this device cannot decode HDR video": "toto zařízení nedokáže dekódovat video HDR",
   "needs Android's video player, which is off": "vyžaduje přehrávač videa Androidu, který je vypnutý",
-  "not available in this version of the app": "v této verzi aplikace není k dispozici"
+  "not available in this version of the app": "v této verzi aplikace není k dispozici",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Co se v poslední době pokazilo. Chcete-li nahlásit problém, vyfoťte tuto stránku: nejsou na ní žádné údaje o účtu.",
+  "Nothing has gone wrong since the app started.": "Od spuštění aplikace se nic nepokazilo.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube zde před přehráním videí vyžaduje přihlášený účet (kontrola botů).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google kód nepřijal ({1}). Tady je nový.",
+  "YouTube refused the search ({1}).": "YouTube vyhledávání odmítl ({1}).",
+  "Error log": "Protokol chyb",
+  "More detail": "Více podrobností",
+  "This video plays only at normal speed": "Toto video se přehrává jen normální rychlostí"
 }

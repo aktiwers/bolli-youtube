@@ -1,7 +1,8 @@
 // The own player (Settings: Player): plays a video full screen in the app's
 // own <video> through Media Source (dash.ts), from guest streams
 // (api/streams.ts) or, when YouTube requires the account, via SABR
-// (sabr-engine.ts). It starts far sooner than YouTube's TV app and answers
+// (sabr-engine.ts); a video YouTube sends the account copy-protected alone
+// through the TV's own key system (drm-engine.ts, keys.ts). It starts far sooner than YouTube's TV app and answers
 // keys at once. Playback is reported to History (api/stats.ts). Down opens
 // the watch page (watch-page.ts): quality, subtitles, audio track, repeat,
 // autoplay, stats, speed (webOS: the media's timeline rescaled, pace.ts;
@@ -41,7 +42,7 @@ import { holdScript } from '../api/player-script.js';
 import { Replays, replays } from '../api/replays.js';
 import { Segment, segmentAt, segments, skippedText } from '../api/sponsorblock.js';
 import { WatchReport } from '../api/stats.js';
-import { aboutTheVideo, onlyYouTubePlays, askAnew, setLineDown, Asking, audioOf, AudioTrack, boostFor, signedInFirst, soundFailed, SOUNDS, soundSignedIn, soundName, soundOf, stableFor, linesFor, musicArtists, musicTrack, base, Caption, captionIn, captionList, codecName, hdrOf, learnMethod, forgetOtherStreams, forgetStreams, Format, kindOf, noneCanPlay, NoStreams, patient, pickFormat, playableStreams, preferred, hdrFailed, keeps, reread, reasonInLanguage, Sabr, sabrStreams, shortOf, streamsNow, startTrack, Storyboard, storyboardFrame, streamsBy, Streams, streamsFailure, stuckFor, unanswered } from '../api/streams.js';
+import { aboutTheVideo, botRefused, refusal, onlyYouTubePlays, protectedOnly, askAnew, Drm, setLineDown, Asking, audioOf, AudioTrack, boostFor, signedInFirst, soundFailed, SOUNDS, soundSignedIn, soundName, soundOf, stableFor, linesFor, musicArtists, musicTrack, base, Caption, captionIn, captionList, codecName, hdrOf, learnMethod, forgetOtherStreams, forgetStreams, Format, kindOf, noneCanPlay, NoStreams, patient, pickFormat, playableStreams, preferred, hdrFailed, keeps, reread, reasonInLanguage, Sabr, sabrStreams, shortOf, streamsNow, startTrack, Storyboard, storyboardFrame, streamsBy, Streams, streamsFailure, stuckFor, unanswered } from '../api/streams.js';
 import { watchLaterAdd } from '../api/menu.js';
 import { channelPicture, run, watchInfo, WatchInfo } from '../api/watch.js';
 import { FillLoader, GLIDE_EASE } from '../ui/fill-loader.js';
@@ -53,10 +54,13 @@ import { lookPart } from '../ui/theme.js';
 import { copied, startPicture } from '../views/tiles.js';
 import { CAPTION_STYLES, Captions, loadCaptions, translationsRefused } from './captions.js';
 import { DashEngine, dropAhead, prefetchHeads, SKIP_CHAIN_S } from './dash.js';
+import { DrmEngine, prefetchDrm } from './drm-engine.js';
 import { bufferedEnd, Engine, lengthOf, LivePlays, nativeHook, SWITCH_MIN_S } from './engine.js';
+import { licence } from './keys.js';
 import { LiveEngine, liveShare, LiveSpan, liveTime } from './live-engine.js';
 import { leaveFor, leavesNow, leaveSoon, letGoLeft, OFF_START_S, pauseVideo, pictureKind, playVideo, releasePipeline, replacesPipeline, unleave } from './pipeline.js';
-import { note, noteProblem, ranges } from './play-log.js';
+import { note, ranges } from './play-log.js';
+import { problem, rawOf } from '../core/problems.js';
 import { BarMarks, chapterJump } from './bar-marks.js';
 import { ChatSettings } from './chat-settings.js';
 import { ChatView } from './chat-view.js';
@@ -72,10 +76,11 @@ import { ReplayGraph } from './replay-graph.js';
 import { frameLight } from '../ui/picture-light.js';
 import { paintFrame, SeekPreview } from './seek-preview.js';
 import { SabrEngine } from './sabr-engine.js';
+import { base64, base64Bytes } from '../api/sabr.js';
 import { bufferedOf, durationOf, fittingPace, pace, pacedVideos, paceFits, rateOf, rescales, seekVideo, setPace, strained, timeOf, toContent } from './pace.js';
 import { ShortsView, shortsBox } from './shorts.js';
 import { shownTime } from './sound.js';
-import { CountedVideo, StatsBox } from './stats-box.js';
+import { CountedVideo, noteFlat, StatsBox } from './stats-box.js';
 import { UpNext } from './up-next.js';
 import { fitIn, Rect } from './video.js';
 import { paidChip, setPaid, SoundNow, WatchPage } from './watch-page.js';
@@ -160,6 +165,10 @@ var LEFT_MS = 60000;
 var AUDIO_SWITCH_S = 2;
 /** A skip segment ending this close to the video's end (s) counts as reaching the end */
 var END_SKIP_S = 1;
+/** A start plays from the keyframe before its place, up to a video segment's length before it (5.12 s seen), unless its
+ * engine lands it past a part itself (Engine.past): a part to skip that ends less than this before the place has
+ * its tail in that lead-in (s; leadIn) */
+var LEAD_S = 6;
 /** A part is skipped by its timer from this little before its start on (s: a timer is not exact to the ms, nor the
  * element's time between the TV's own reports) */
 var SKIP_NEAR_S = 0.05;
@@ -220,7 +229,7 @@ var BEFORE_DETAILS = 3;
 var GLIDE_FILL = 0.985;
 var GLIDE_SPAN = 1.7;
 var GLIDE_MIN_MS = 300;
-var START_MS: { [kind: string]: number } = { guest: 1300, sabr: 5000, live: 2500, ahead: 600 };
+var START_MS: { [kind: string]: number } = { guest: 1300, sabr: 5000, live: 2500, ahead: 600, drm: 3000 };
 var START_MOST_MS = 15000;
 /** The kind the last start was (a start's is known once its streams are) */
 var startKind = 'guest';
@@ -280,6 +289,16 @@ interface Taken {
     engine: Engine;
 }
 
+/** A video loaded paused in the <video>: Up next's (next), the one the viewer closed (left) or a rested tile's (ahead);
+ * where it was asked to start or was left (at, s: a start elsewhere does not take it, primedFor), and where its engine
+ * was loaded from (from: past a part to skip at its start, startOf; -1: it stands where it was left, its picture shown
+ * there before) */
+interface Primed extends Taken {
+    kind: 'next' | 'left' | 'ahead';
+    at: number;
+    from: number;
+}
+
 interface Want {
     id: string;
     title: string;
@@ -292,10 +311,16 @@ interface Want {
     standIn?: boolean;
     /** Watch page details once fetched (not fetched again when returning to the video) */
     info?: WatchInfo | null;
-    /** Choices to restore (e.g. back from the background): format, audio track, subtitles (by name), repeat */
+    /** Choices to restore (e.g. back from the background): format, audio track, subtitles (by name: set as its start
+     * chose them or the viewer did since, setCaption; '' Off; none: as Settings say, its start had not chosen yet),
+     * repeat */
     itag?: number;
     audioId?: string;
     caption?: string;
+    /** A subtitles' language a phone chose while the streams were away (a start's still to come, a halt's, a give-up's):
+     * taken as they come, over the subtitles chosen before and Settings' (captionFor); a choice made since (setCaption)
+     * ends it */
+    captionLanguage?: string;
     loop?: boolean;
     /** The format (its itag) the viewer chose in the player's settings: while that one plays, Auto leaves it be
      * (autoStep; a format the player took by itself since, another codec's after a failure, is Auto's again) */
@@ -332,6 +357,15 @@ function sameIn(videos: Format[], itag: number, lmt: string): Format | null {
 
 // The streams' timed asks again hold while the line is down (api/streams.ts patient)
 setLineDown(lineDown);
+
+/** The ladder's steps (player/ladder.ts nextStep) in words, for the Error log: what the player does about a failure */
+var STEPS: { [step: string]: string } = {
+    renewInPlace: 'new addresses taken into the player as it runs',
+    codec: 'another codec of the same streams',
+    renew: 'its streams asked anew, on from where it was',
+    'switch': 'the other way to its streams',
+    retry: 'started anew after a wait'
+};
 
 export class OwnPlayer {
     shown = false;
@@ -391,9 +425,13 @@ export class OwnPlayer {
     private shapeFor = '';
     /** A start past a skipped part (an intro) plays from the keyframe before its end as every start does, but hidden and
      * muted up to that end (s; 0: none), so none of it is seen or heard; whether it was muted before, and the timer
-     * that watches for the end */
+     * that watches for the end while it plays (hideWatch: none before it plays, nor while it is paused) */
     private hideUntil = 0;
     private hideMuted = false;
+    /** Where the start's engine was loaded from (s): playFormat's place, or that of a video taken over as it was
+     * loaded paused (Primed.from); -1: none to look at as the segments come (none loaded yet, the closed one kept
+     * going on where it stands, a preview shown already) */
+    private loadedFrom = -1;
     private hideTimer = 0;
     private frameFor = -1;
     private sheet = new Image();
@@ -483,6 +521,9 @@ export class OwnPlayer {
      * when it last began to (ms) */
     private played = false;
     private movedAt = 0;
+    /** The video the TV was last asked about, whether its picture is in SDR under a format in HDR ('' none): once a
+     * video (flatCheck) */
+    private flatAsked = '';
     /** The times a picture got going (a start, or one moving again), and the one whose standing was last told (-1:
      * none): what stops a picture is told once each time (tell) */
     private outage = 0;
@@ -523,14 +564,18 @@ export class OwnPlayer {
     private savedLater = '';
     /** The subtitles' language before a shortcut turned them off ('' none) */
     private captionsWere = '';
-    /** Stopped when the app went to the background; resumed when it returns */
+    /** The video to start as the app returns from the background (visibility): the one it stopped as it went, or one
+     * started while it was away (start); and whether it stood paused by the viewer or a phone as it went (it comes back
+     * paused: a hand-off of that moment, not the video's, which plays when it is started any other way) */
     private away: Want | null = null;
+    private awayHeld = false;
     /** Recently closed by the viewer (Back, channel page), to resume as it was (comeBack) */
     private left: { want: Want; at: number } | null = null;
     private leftTimer = 0;
     /** Paused by the viewer or a phone (also during a start, which then stays paused) */
     private held = false;
-    /** A start was held under its loading sign, which pause hid: resume shows a spinner until its picture comes */
+    /** A start was held under its loading sign, which pause hid: until its picture comes, resume shows a spinner and a
+     * pause hides it again */
     private signHeld = false;
     /** The picks played after their frame so far (playSoon: the latest alone is played), and the format the engine
      * plays while one is still to be played (null: none is) */
@@ -555,8 +600,8 @@ export class OwnPlayer {
     private landFrom = 0;
     private landTimer = 0;
     private startTimer = 0;
-    /** Checks every STALL_CHECK_MS, once the picture moves, whether it stands while it should play (counted anew after
-     * a jump) */
+    /** Checks every STALL_CHECK_MS, once the picture moves and while it plays, whether it stands while it should play
+     * (counted anew after a jump; 0: not running, armStalls) */
     private stalls = new Stalls();
     private freezes = new Freezes();
     private stallTimer = 0;
@@ -624,10 +669,8 @@ export class OwnPlayer {
     /** The clock's last time of day, and whether it shows in a corner */
     private clockText = '';
     private clockOn = false;
-    /** A video loaded paused in the <video>: the one Up next counts down to (Play now just plays it), or the one the
-     * viewer closed (comeBack resumes it). Released when the decoder is needed. */
-    /** A video loaded paused: Up next's, the closed one kept, or a rested tile's (ahead: from at, as asked) */
-    private primed: (Taken & ({ kind: 'next' | 'left' } | { kind: 'ahead'; at: number })) | null = null;
+    /** A video loaded paused (Primed), released when the decoder is needed */
+    private primed: Primed | null = null;
     /** The video whose load ahead is on its way (ready; '' none), and a count that drops a load given up meanwhile */
     private readyId = '';
     private readyGen = 0;
@@ -738,6 +781,7 @@ export class OwnPlayer {
                 stable: !!audio && !!audio.drc,
                 boost: !!audio && !!audio.boost,
                 sabr: self.bySabr(),
+                drm: !!(self.streams && self.streams.drm),
                 decoder: self.engine && self.engine.decoder !== undefined ? self.engine.decoder : null
             };
         });
@@ -806,10 +850,24 @@ export class OwnPlayer {
             self.standsGen = -1;
             if (!self.hideUntil) {
                 self.shows();
+            } else {
+                self.hideWatch();
+            }
+            // (playing on after a pause or its end: watched again for stalls; a start's is set as its picture moves)
+            if (self.moving) {
+                self.armStalls();
             }
         });
-        this.video.addEventListener('timeupdate', function () { self.tick(); });
+        this.video.addEventListener('timeupdate', function () {
+            // (a hidden start playing unwatched, its 'playing' come before it was hidden: watched from its next time
+            // update. Here and not in tick, which the info bar's drawing calls too, before anything plays)
+            if (self.hideUntil && !self.hideTimer && !self.video.paused) {
+                self.hideWatch();
+            }
+            self.tick();
+        });
         this.video.addEventListener('pause', function () {
+            self.restStalls();
             self.keepLoaded();
             if (self.report) {
                 self.report.pause(timeOf(self.video));
@@ -854,7 +912,7 @@ export class OwnPlayer {
         // The buffer ran dry while playing (not a start, a jump or a seek): a stall, for quality on Auto
         this.video.addEventListener('waiting', function () {
             var v = self.video;
-            if (self.moving && !self.held && !v.seeking && !self.jumpComing() && !self.landing && !self.hideUntil && self.dry()) {
+            if (self.pictureUp() && !self.held && !v.seeking && !self.jumpComing() && !self.landing && self.dry()) {
                 note('stall', 'at ' + timeOf(v).toFixed(1) + ', buffered ' + ranges(bufferedOf(v)));
                 self.auto.stalled(Date.now());
                 self.lookAtLine();
@@ -992,13 +1050,7 @@ export class OwnPlayer {
     play(id: string, title: string, channel: string, t?: number, queue?: ListQueue | null, picture?: string): void {
         this.before = [];
         this.queue = queue || null;
-        var want = { id: id, title: title, channel: channel, t: t || 0, picture: picture };
-        // In the background (cast from a phone): start when the app returns
-        if (document.hidden) {
-            this.away = want;
-            return;
-        }
-        this.start(want);
+        this.start({ id: id, title: title, channel: channel, t: t || 0, picture: picture });
     }
 
     /** The Shorts screen at video, one of list (main.ts playShort; no video: YouTube's first Short of the moment, the
@@ -1225,7 +1277,9 @@ export class OwnPlayer {
             var mimes = [f.video.mime, f.audio.mime];
             var hdr = !!hdrOf(f.video.mime);
             if (!nativePlays(s) && (hdr || replacesPipeline(mimes))) {
-                if (!s.sabr) {
+                if (s.drm) {
+                    prefetchDrm(f.video, f.audio, s, still);
+                } else if (!s.sabr) {
                     prefetchHeads(f.video, f.audio, start.t);
                 }
                 if (hdr) {
@@ -1240,8 +1294,10 @@ export class OwnPlayer {
             self.loads(id);
             var engine: Engine = engineFor(self.video, s, function (why) { self.engineFailed(engine, why); });
             self.video.style.display = 'none';
-            self.primed = { id: id, streams: s, video: f.video, target: f.video, audio: f.track, engine: engine, kind: 'ahead', at: t };
+            self.primed = { id: id, streams: s, video: f.video, target: f.video, audio: f.track, engine: engine, kind: 'ahead', at: t, from: start.t };
             note('ready', id + ' from ' + start.t.toFixed(1));
+            // (past a part at its start: landed past it, as a start's, playFormat)
+            engine.past = start.t !== t;
             engine.load(f.video, f.audio, start.t);
             engine.hold(READY_AHEAD_S);
         }, gone);
@@ -1457,7 +1513,8 @@ export class OwnPlayer {
 
     /** Resume the video the viewer closed within LEFT_MS as it was: at once if still loaded paused, else from its
      * position with its quality, audio and subtitles. id: only that video; queue: play it as the list's first (Play
-     * mix, Repeat, Shuffle), then the list. Returns true when it plays. */
+     * mix, Repeat, Shuffle), then the list (in the background, a phone's Play: once the app returns, start). Returns
+     * true when it plays. */
     comeBack(id?: string, queue?: ListQueue): boolean {
         var leftId = this.leftId;
         if (!leftId || id && leftId !== id) {
@@ -1507,15 +1564,17 @@ export class OwnPlayer {
         if (pace() !== 1) {
             engine = null;
         }
-        var kept = engine ? { id: want!.id, streams: this.streams!, video: this.format!, target: this.format!, audio: this.audioTrack!, engine: engine, kind: 'left' as 'left' } : null;
-        if (kept) {
+        var kept: Primed | null = null;
+        if (engine) {
             this.engine = null;
             // (no longer held for the line: kept to come back to, it asks when it plays again)
-            if (engine!.wait) {
-                engine!.wait(false, false);
+            if (engine.wait) {
+                engine.wait(false, false);
             }
             pauseVideo(this.video);
             this.hidePoster();
+            // (at the place the close keeps for it: position, as reset reads it next)
+            kept = { id: want!.id, streams: this.streams!, video: this.format!, target: this.format!, audio: this.audioTrack!, engine: engine, kind: 'left', at: this.position(), from: -1 };
         }
         var was = this.close(!!kept);
         if (was) {
@@ -1563,12 +1622,21 @@ export class OwnPlayer {
     }
 
     pause(): void {
+        // No video open: a tile's preview may play in the element, which a phone's Pause is not for; the video kept for
+        // the app's return (away) comes back paused
+        if (!this.want) {
+            if (this.away) {
+                this.awayHeld = true;
+            }
+            return;
+        }
         this.held = true;
         pauseVideo(this.video);
         this.markPaused();
         // A start held (the remote's Pause, a phone's): its loading sign does not turn over a video that waits for Play
-        // (resume shows it again)
-        if (!this.moving && !this.loaderDone) {
+        // (resume shows it again). Also one that moves hidden up to a skipped part's end (hide: no picture yet), and
+        // one held again under the spinner a resume showed
+        if (!this.pictureUp() && (!this.loaderDone || this.signHeld)) {
             this.loaderDone = this.signHeld = true;
             this.filling.hide();
             this.hideSpinner(0);
@@ -1580,9 +1648,14 @@ export class OwnPlayer {
     }
 
     resume(): void {
-        // Closed (a phone's Play after Back): resume the closed video on screen rather than play it unseen
+        // The video kept for the app's return (a phone's Play while it is away): it comes back playing. Closed (a
+        // phone's Play after Back): the closed video resumed on screen, not played unseen (comeBack, start)
         if (!this.want) {
-            this.comeBack();
+            if (this.away) {
+                this.awayHeld = false;
+            } else {
+                this.comeBack();
+            }
             return;
         }
         // Up next counting down (a phone's Play): play the next video now, not the ended one
@@ -1603,8 +1676,7 @@ export class OwnPlayer {
         if (!this.moving && this.engine) {
             this.watchStart();
         }
-        if (!this.moving && this.signHeld) {
-            this.signHeld = false;
+        if (this.signHeld) {
             this.spinner.show(spinnerSign(lookPart('startSign')) || 'youtube');
         }
     }
@@ -1647,11 +1719,15 @@ export class OwnPlayer {
         this.volumeMuted = muted;
         var l = to / 100;
         this.volume = l * l * l;
-        this.video.volume = this.volume;
-        if (this.hideUntil) {
-            this.hideMuted = muted;
-        } else {
-            this.video.muted = muted;
+        // (the element a tile's preview's: it keeps its own sound, with or without, and its fade; its take-over gives
+        // it the player's, unpeek. A hidden start's sound as it comes)
+        if (!this.peek) {
+            this.video.volume = this.volume;
+            if (this.hideUntil) {
+                this.hideMuted = muted;
+            } else {
+                this.video.muted = muted;
+            }
         }
         if (this.watchPage) {
             this.watchPage.setVolume(to, muted);
@@ -1703,6 +1779,11 @@ export class OwnPlayer {
 
     /** Show subtitles in a language ('' off; uploaded tracks first) */
     chooseCaption(language: string): void {
+        // (the streams away: the language kept with the video for them, not taken as Off; Off is Off at once)
+        if (!this.streams && language && this.want) {
+            this.want.captionLanguage = language;
+            return;
+        }
         this.setCaption(this.streams ? captionIn(captionList(this.streams), language) : null);
     }
 
@@ -1899,8 +1980,9 @@ export class OwnPlayer {
 
     /** The speed a step faster or slower (0: normal); a live stream plays at normal speed */
     private stepSpeed(step: number): void {
-        if (this.speedWorks === false || this.streams && this.streams.live) {
-            toast(this.speedWorks === false ? tr('This TV plays videos only at normal speed') : tr('A live stream plays at normal speed'), 'info');
+        if (this.speedWorks === false || atNormalSpeed(this.streams)) {
+            toast(this.speedWorks === false ? tr('This TV plays videos only at normal speed') : this.streams && this.streams.live ? tr('A live stream plays at normal speed') :
+                tr('This video plays only at normal speed'), 'info');
             return;
         }
         var rate = step ? SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, SPEEDS.indexOf(this.speed) + step))] : 1;
@@ -2131,7 +2213,8 @@ export class OwnPlayer {
     /** OK: pause or play. During a jump (pending, or its seek) it jumps now and plays rather than pausing. A video
      * the player gave up on is tried again. A start whose picture does not move yet is left to play: there is nothing
      * to pause, and the OK is the tile's come twice (on the user's TV, 2026-11-25, it held an HDR start 0.4 s in,
-     * before its first frame: the loading sign turned for good over a video that only waited for Play). */
+     * before its first frame: the loading sign turned for good over a video that only waited for Play). One that
+     * moves hidden up to a skipped part's end (hide) has no picture yet either. */
     private toggle(): void {
         if (this.stopped) {
             this.tryAgain();
@@ -2142,7 +2225,7 @@ export class OwnPlayer {
             }
         } else if (this.video.paused) {
             this.resume();
-        } else if (this.moving) {
+        } else if (this.pictureUp()) {
             this.pause();
         }
     }
@@ -2602,19 +2685,21 @@ export class OwnPlayer {
         this.start({ id: video.id, title: video.title, channel: video.channel, t: video.start || 0, picture: startPicture(video), standIn: standIn });
     }
 
-    /** Start want from want.t: release the previous video, fetch the streams, then play */
+    /** Start want from want.t: release the previous video, fetch the streams, then play. With the app in the background
+     * (a phone's video, its Play after Back), it starts once the app returns (visibility): nothing is played unseen on
+     * the decoder given to the app in front */
     private start(want: Want): void {
+        if (document.hidden) {
+            this.away = want;
+            this.awayHeld = false;
+            return;
+        }
         this.takeVolume();
         // Take over a playing preview of it (where it plays: a resume point elsewhere is started at instead, its streams and
         // pipeline at hand), or Up next's or a closed video loaded paused
         var peek = this.peekTaken(want.id) && (!want.t || Math.abs(timeOf(this.video) - want.t) <= PEEK_NEAR_S) ? this.peek : null;
-        // (not one in a format the settings no longer keep: another account's, or HDR or Super resolution changed since)
-        var primed = this.primed && this.primed.id === want.id && keeps(this.primed.streams, this.primed.video) && keeps(this.primed.streams, this.primed.target) ? this.primed : null;
-        // A video loaded ahead only where this start wants it: from the same place, in its own formats (else dropped)
+        var primed = this.primedFor(want);
         var ahead = primed && primed.kind === 'ahead' ? primed : null;
-        if (ahead && (Math.abs(want.t - ahead.at) > 1 || want.itag || want.audioId)) {
-            primed = ahead = null;
-        }
         var taken = peek || primed;
         // (not all decoded yet: as a start, with its loading sign and its give-up)
         var waiting = !!primed && this.video.readyState < 3;
@@ -2657,7 +2742,9 @@ export class OwnPlayer {
         }
         this.want = want;
         this.away = null;
+        this.awayHeld = false;
         this.left = null;
+        this.loadedFrom = primed ? primed.from : -1;
         this.held = this.signHeld = false;
         this.showed = {};
         // (a renewal for the previous video may still be on its way: it is not this start's)
@@ -2678,16 +2765,7 @@ export class OwnPlayer {
             if (self.want === want) {
                 self.segments = list;
                 self.drawParts();
-                // Arrived during the start: a segment it starts in skipped right away, by starting anew there (its streams
-                // and pipeline at hand: ~1 s, where a seek during a start costs this TV ~4 s)
-                var t = self.position();
-                if (!self.moving && !taken && self.engine && self.format) {
-                    var past = self.pastSkipped(t);
-                    if (past !== t) {
-                        note('skip at the start', 'started anew at ' + past.toFixed(1));
-                        self.playFormat(self.format, past);
-                    }
-                }
+                self.skipAtStart(want);
             }
         });
         this.osd.setQuality(0, 0);
@@ -2723,11 +2801,12 @@ export class OwnPlayer {
             if (self.laidOut() && self.layLater()) {
                 self.onChange();
             }
-            if (want.shorts) {
+            // (a Short shows no bar at its start, but one held: it stands as a paused Short does, its bar in the box)
+            if (want.shorts && !self.held) {
                 return;
             }
             // DeArrow's title for a video no tile asked it for (started from a phone, or the queue's next)
-            if (dearrowOn()) {
+            if (dearrowOn() && !want.shorts) {
                 dearrowWait([want], DEARROW_START_MS).then(function () {
                     if (self.want === want) {
                         var title = (self.streams && self.streams.title) || want.title;
@@ -2737,6 +2816,7 @@ export class OwnPlayer {
                 });
             }
             self.showOsd(false);
+            self.showHeld();
         };
         var later = this.textsDue = !taken;
         if (!later) {
@@ -2812,6 +2892,19 @@ export class OwnPlayer {
         this.onChange();
     }
 
+    /** The video loaded paused that a start of want takes over (null: none, and it is dropped): want's own, not in a
+     * format the settings no longer keep (another account's, or HDR or Super resolution changed since), only where this
+     * start wants it: from where it was asked or left, within a second (a playlist's From the start, a phone's time and
+     * any start elsewhere load anew there; Up next's own start asks where its load was asked); one loaded ahead only in
+     * its own formats */
+    private primedFor(want: Want): Primed | null {
+        var primed = this.primed && this.primed.id === want.id && keeps(this.primed.streams, this.primed.video) && keeps(this.primed.streams, this.primed.target) ? this.primed : null;
+        if (primed && (Math.abs(want.t - primed.at) > 1 || primed.kind === 'ahead' && (want.itag || want.audioId))) {
+            return null;
+        }
+        return primed;
+    }
+
     /** Load Up next's video paused during the countdown (the decoder is free once the video ended), as a start would:
      * past a skip segment at its start */
     private prime(video: Video): void {
@@ -2838,7 +2931,8 @@ export class OwnPlayer {
             }
             self.loads(video.id);
             var engine: Engine = engineFor(self.video, s, function (why) { self.engineFailed(engine, why); });
-            self.primed = { id: video.id, streams: s, video: f.video, target: f.video, audio: f.track, engine: engine, kind: 'next' };
+            self.primed = { id: video.id, streams: s, video: f.video, target: f.video, audio: f.track, engine: engine, kind: 'next', at: video.start || 0, from: start.t };
+            engine.past = start.t !== (video.start || 0);
             engine.load(f.video, f.audio, start.t);
         }, function () { return undefined; });
     }
@@ -2872,19 +2966,87 @@ export class OwnPlayer {
         this.sheet.src = f.url;
     }
 
-    /** Plays hidden and muted up to t (hideUntil), then shows as a start does; a jump meanwhile shows it at once */
+    /** Plays hidden and muted up to t (hideUntil), then shows as a start does; a jump meanwhile shows it at once. Its
+     * end is watched for once it plays (hideWatch) */
     private hide(t: number): void {
         this.hideUntil = t;
         this.hideMuted = this.video.muted;
         this.video.muted = true;
+    }
+
+    /** The hidden start's end watched for, set at the element's 'playing' (and at a time update that finds it playing
+     * unwatched) where it is not running; finer than the time updates: the picture shows within 40 ms of it; once
+     * moving, not by a kept pipeline's old time. It stops itself where the element is paused (it cannot reach the end;
+     * a jump made meanwhile is seen at the first look after Play), and as the start shows (unhide) */
+    private hideWatch(): void {
+        if (this.hideTimer || !this.hideUntil) {
+            return;
+        }
         var self = this;
-        // (finer than the time updates: the picture shows within 40 ms of t; once moving, not by a kept pipeline's old time)
+        var v = this.video;
         this.hideTimer = setInterval(function () {
-            var v = self.video;
-            if (self.moving && timeOf(v) >= t - 0.04 && !v.seeking || self.target >= 0 || self.landing) {
+            if (v.paused) {
+                self.restHide();
+            } else if (self.moving && timeOf(v) >= self.hideUntil - 0.04 && !v.seeking || self.target >= 0 || self.landing) {
                 self.unhide(true);
             }
         }, 40) as unknown as number;
+    }
+
+    /** The hidden start's watch stopped (hideWatch) */
+    private restHide(): void {
+        clearInterval(this.hideTimer);
+        this.hideTimer = 0;
+    }
+
+    /** The end of the parts to skip that a start from t would show the tail of (0: none): begun on the keyframe
+     * before t, up to LEAD_S before it, a part ending in that stretch is in it (one just skipped, t its end; one t
+     * lies a little after). The engine is told (Engine.past) and lands past it where it can; where it begins on that
+     * keyframe all the same, the stretch is played through hidden (hide). Those parts are marked skipped: passed
+     * already, they are not skipped again by a jump out of the lead-in */
+    private leadIn(t: number): number {
+        var list = this.segments;
+        var end = 0;
+        for (var i = 0; i < list.length; i++) {
+            var s = list[i];
+            if (s.end <= t && s.end > t - LEAD_S) {
+                this.skipped[i] = true;
+                end = Math.max(end, s.end);
+            }
+        }
+        return end;
+    }
+
+    /** The segments arrived during want's start, its engine loaded from loadedFrom (a video taken over as it was loaded
+     * paused too: ready, prime): a segment it starts in skipped right away (its notice), by starting anew past it (its
+     * streams and pipeline at hand: ~1 s, where a seek during a start costs this TV ~4 s); else one just before where
+     * it was loaded, whose tail its lead-in would show, played hidden (as playFormat's own, which came before them),
+     * where nothing of it shows yet */
+    private skipAtStart(want: Want): void {
+        var from = this.loadedFrom;
+        if (this.moving || from < 0 || !this.engine || !this.format) {
+            return;
+        }
+        var past = this.pastSkipped(want.t);
+        if (past !== want.t && past > from) {
+            note('skip at the start', 'started anew at ' + past.toFixed(1));
+            this.playFormat(this.format, past);
+        } else if (!this.hideUntil && this.video.style.display === 'none') {
+            this.hideLead(from);
+        }
+    }
+
+    /** A start from t whose lead-in holds a part's tail (leadIn) plays hidden and muted up to that part's end */
+    private hideLead(t: number): void {
+        var end = this.leadIn(t);
+        if (end) {
+            this.hide(end);
+        }
+    }
+
+    /** Whether the video's picture is up: it moves, and not hidden up to a skipped part's end (hide) */
+    private pictureUp(): boolean {
+        return this.moving && !this.hideUntil;
     }
 
     /** Hidden no longer (shown: as a start's picture is once it plays) */
@@ -2892,7 +3054,7 @@ export class OwnPlayer {
         if (!this.hideUntil) {
             return;
         }
-        clearInterval(this.hideTimer);
+        this.restHide();
         this.hideUntil = 0;
         this.video.muted = this.hideMuted;
         if (shown && !this.video.paused) {
@@ -3097,9 +3259,25 @@ export class OwnPlayer {
         // height it was not drawn again: no codec, frame rate or SABR)
         this.taggedHeight = 0;
         dropAhead(true);
-        var c = captionFor(s, want);
-        if (c) {
+        this.takeCaption(captionFor(s, want), want);
+    }
+
+    /** The streams s came for want (load): subtitles that show stay, through a retry or a renewal, unless a phone chose a
+     * language meanwhile (Want.captionLanguage); else those captionFor finds (takeCaption) */
+    private captionsCame(s: Streams, want: Want): void {
+        if (!this.caption || want.captionLanguage) {
+            this.takeCaption(captionFor(s, want), want);
+        }
+    }
+
+    /** The subtitles a start found for want (load, adopt: captionFor) set; none: Off, kept with the video, should it
+     * return once Settings name a language (written alone where none show: nothing to take down) */
+    private takeCaption(c: Caption | null, want: Want): void {
+        if (c || this.caption) {
             this.setCaption(c);
+        } else {
+            want.caption = '';
+            want.captionLanguage = undefined;
         }
     }
 
@@ -3185,10 +3363,7 @@ export class OwnPlayer {
                     self.showFrame(s.storyboard, from);
                 }
                 self.playFormat(video as Format, from);
-                var c = captionFor(s, want);
-                if (!self.caption && c) {
-                    self.setCaption(c);
-                }
+                self.captionsCame(s, want);
             });
         }, function (e: NoStreams) {
             if (gen !== self.gen) {
@@ -3225,12 +3400,15 @@ export class OwnPlayer {
                 again();
                 return;
             }
-            // That, or YouTube's HTTP 403 on a line that holds: the other method once, where this load asked one alone
-            if (failure && source && !why && !self.tries.switched) {
+            // That, or YouTube's HTTP 403 on a line that holds, or the account's streams asked anew in the middle of a
+            // video coming back copy-protected: the other method once, where this load asked one alone
+            if ((failure || protectedOnly(e)) && source && !why && !self.tries.switched) {
                 self.tries.switched = true;
                 self.kindsAnew();
                 forgetStreams(want.id);
-                self.load(by(want.id, !source.sabr, ''), failure, source);
+                // (copy-protected formats the device's keys cannot take: the switch's reason is the protection, so a
+                // refused other method still ends in YouTube's player offered: giveUp)
+                self.load(by(want.id, !source.sabr, ''), failure || (protectedOnly(e) ? 'protection' : e.reason), source);
                 return;
             }
             // An ended live stream refused alike to YouTube's player: its channel's stream live now; anything else
@@ -3256,6 +3434,8 @@ export class OwnPlayer {
 
     /** Close and say why video id cannot be played (YouTube's reason, in the app's language; not once another plays) */
     private cannotPlay(id: string, e: NoStreams): void {
+        // (what the viewer met: YouTube's own refusal of the video, as it says it)
+        problem('err', 'player', id + ': cannot be played: ' + refusal(e), rawOf(e));
         this.stop();
         var gen = this.gen;
         var self = this;
@@ -3414,8 +3594,11 @@ export class OwnPlayer {
         // Its own picture was moving: a start anew of the video on screen (another codec, an audio track of another
         // type, a way out of a failure)
         var anew = this.moving;
-        // Just past a skipped part (an intro, pastSkipped): its tail from the keyframe before t not shown
-        var past = this.segments.some(function (s, i) { return self.skipped[i] && s.end === t; });
+        // Just past a part to skip (an intro skipped, pastSkipped; one t lies a little after: a video opened again, back
+        // from the background): its tail from the keyframe before t not shown (up to its end, s; 0: none). A start
+        // anew of the picture on screen only at a skipped part's very end (its picture stands meanwhile, not hidden)
+        var past = !anew ? this.leadIn(t) : this.segments.some(function (s, i) { return self.skipped[i] && s.end === t; }) ? t : 0;
+        this.loadedFrom = t;
         if (this.engine) {
             // (another kind follows: the pipeline playing is let go as it plays, not kept for a moment)
             if (sound) {
@@ -3443,21 +3626,24 @@ export class OwnPlayer {
         this.loads(this.want ? this.want.id : '');
         var engine: Engine = this.engine = engineFor(this.video, this.streams, function (why) { self.engineFailed(engine, why); });
         this.skipsFor(engine);
-        // (a format picked while the video plays: on the keyframe nearest where it is, not always the one before)
+        // (a format picked while the video plays: on the keyframe nearest where it is, not always the one before; a
+        // start at or just after a part to skip: landed past it by the engine where it can, Engine.past, so that no
+        // tail of the part is played through hidden first; hide below stays for an engine that cannot)
         engine.near = !!near && !past;
+        engine.past = !!past;
         engine.load(video, sound as Format, t);
         // (the pipeline the old engine left playing went as this one opened its own, its first requests sent before
         // that: leaveFor; should none have been opened, it goes here)
         letGoLeft(this.video);
         this.unhide(false);
         if (past) {
-            this.hide(t);
+            this.hide(past);
         }
         // A new start: watched until its picture moves (the ladder's next step if it does not)
         this.watchStart();
         // Drop data preloaded for another video
         dropAhead();
-        this.osd.setQuality(video.height, video.fps, codecName(video.mime), this.bySabr(), !!hdrOf(video.mime), formatMore(video));
+        this.osd.setQuality(video.height, video.fps, codecName(video.mime), this.way(), !!hdrOf(video.mime), formatMore(video));
         this.taggedHeight = 0;
         this.fit(video.width, video.height);
         // Android: the screen at a rate that shows each frame evenly, where the user lets apps switch it (before the
@@ -3465,6 +3651,18 @@ export class OwnPlayer {
         preferFrameRate(displayRate(video.fps));
         if (!this.held) {
             playVideo(this.video);
+        } else {
+            this.showHeld();
+        }
+    }
+
+    /** A held start's place on the info bar, of its format's length (as tick draws a start's), once the bar is up and
+     * the format known: no time update draws it before Play (a start from 0 seeks nowhere, and Android's own player
+     * tells its time only as it plays). Not a live stream's, whose time is its window's: drawn as its engine lands it */
+    private showHeld(): void {
+        var s = this.streams;
+        if (this.held && this.format && this.osd.shown && !(s && s.live)) {
+            this.tick();
         }
     }
 
@@ -3553,9 +3751,14 @@ export class OwnPlayer {
         if (due.lost && (step === 'renewInPlace' || step === 'renew')) {
             note('renew', why + ': the line was lost since the last renewal');
         }
+        // Every step down is told (the Error log): what failed and what the player does about it. Not the wait for
+        // a renewal under way, nor giving up, which says itself what the viewer met (stopHere, cannotPlay)
+        if (STEPS[step]) {
+            problem('warn', 'player', (want ? want.id + ': ' : '') + why + ': ' + STEPS[step], 'why ' + why + ' · step ' + step + ' · line ' + line);
+        }
         took(tries, step, due, now);
         // The method that played, asked anew (SABR: with the token of a reload its server asked for)
-        var played = want && s ? by(want.id, !!s.sabr, s.sabr && s.sabr.reloadToken || '') : undefined;
+        var played = want && s ? by(want.id, byAccount(s), s.sabr && s.sabr.reloadToken || '', !!s.ios) : undefined;
         if (step === 'renewInPlace') {
             this.renewInPlace(want);
         } else if (step === 'codec') {
@@ -3586,7 +3789,7 @@ export class OwnPlayer {
             } else {
                 tries.switched = true;
                 this.kindsAnew();
-                this.load(by(want.id, !s.sabr, ''), why, played);
+                this.load(by(want.id, !byAccount(s), ''), why, played);
             }
         }
         // The picture stands for the line or for YouTube's trouble: said once (a renewal on a line that holds is quick:
@@ -3679,6 +3882,8 @@ export class OwnPlayer {
         clearTimeout(this.retryTimer);
         this.retryNow = null;
         this.moving = false;
+        // (nor a hidden start's watch for its end: a stopped engine never reaches it; a start anew hides anew)
+        this.unhide(false);
         var old = this.engine;
         this.engine = null;
         this.streams = null;
@@ -3785,13 +3990,14 @@ export class OwnPlayer {
     }
 
     /** The picture stands for the line with its engine waiting on requests made before or during a drop: started anew
-     * now, as for a failure of the line's (no ask whether a live stream ended: it is the line), and a try anew the
+     * now, as for a failure of the line's (no ask whether a live stream ended: it is the line; nor of the line, which
+     * has just answered: the ladder's step at once, not failed's look for a go-on, which this is), and a try anew the
      * ladder made wait its time (as after several in a row) made at once (a flaky line's seventh drop waited 10 s for
      * it, on the TV 2026-11-15) */
     private startAnewForLine(what: string): void {
         this.standsGen = -1;
         note(what, 'started anew where it stood');
-        this.failed('network', true);
+        this.failed('network', true, true);
         var waiting = this.retryNow as (() => void) | null;
         if (waiting) {
             waiting();
@@ -3906,7 +4112,7 @@ export class OwnPlayer {
         // (by the method that plays: where the account's streams play because YouTube refuses a guest's request, a
         // guest's ask is refused too and says nothing of the stream, which was then never found to have ended)
         var had = this.streams && this.streams.sabr;
-        streamsBy(want.id, !!had, had && had.reloadToken || '', true).then(function (s) {
+        streamsBy(want.id, !!this.streams && byAccount(this.streams), had && had.reloadToken || '', true).then(function (s) {
             told(!s.live || !!s.live.over);
         }, function (e: NoStreams) {
             told(!unanswered(e) && (!!e.ended || noneCanPlay(e)));
@@ -3949,7 +4155,9 @@ export class OwnPlayer {
         // server asked for)
         var had = this.streams && this.streams.sabr;
         var token = had && had.reloadToken || '';
-        patient(function (anew) { return streamsBy(want.id, !!had, token, anew); }, function () {
+        var account = !!this.streams && byAccount(this.streams);
+        var ios = !!this.streams && !!this.streams.ios;
+        patient(function (anew) { return streamsBy(want.id, account, token, anew, ios); }, function () {
             // (only for this renewal: not once another video, engine or start took over)
             if (self.want !== want || self.engine !== engine) {
                 return false;
@@ -3984,7 +4192,9 @@ export class OwnPlayer {
      * first asking, no failure before it). Where YouTube's player could not play it either (removed, not live yet,
      * refused alike to it; after a switch it did play) or YouTube's reason is the video's own (private, an age check,
      * the country), the player closes with that reason (cannotPlay). What only YouTube's player may get past (paid,
-     * members-only: onlyYouTubePlays; SABR's protection) is offered to the viewer (offerYouTube); anything else stops
+     * members-only, formats that came copy-protected to the account with a guest's refused too: onlyYouTubePlays;
+     * the device's key system or the licence service failing, 'protection', also where the other method asked after
+     * it failed too: "protection; then <its reason>") is offered to the viewer (offerYouTube); anything else stops
      * here with the reason, and OK tries again (stopHere). Nothing is handed to YouTube's player by itself: a
      * connection, YouTube's trouble, a decoder or a start that would not move never leave this player */
     private giveUp(why: string, e?: NoStreams, first?: boolean): void {
@@ -3992,7 +4202,10 @@ export class OwnPlayer {
         var refusal = first ? e : undefined;
         if (want && refusal && (noneCanPlay(refusal) || refusal.refused)) {
             this.cannotPlay(want.id, refusal);
-        } else if (why === 'protection' || e && onlyYouTubePlays(e)) {
+        } else if (/^protection\b/.test(why)) {
+            // (not with the other method's refusal after the switch, a guest's bot check: not this video's reason)
+            this.offerYouTube(why);
+        } else if (e && onlyYouTubePlays(e)) {
             this.offerYouTube(why, e);
         } else if (want && refusal && aboutTheVideo(refusal) && refusal.status !== 'NO_SABR') {
             this.cannotPlay(want.id, refusal);
@@ -4008,7 +4221,7 @@ export class OwnPlayer {
         if (!want) {
             return;
         }
-        noteProblem(want.id, want.title, 'offered YouTube\'s player: ' + why);
+        problem('warn', 'player', want.id + ': offered YouTube\'s player: ' + why, 'why ' + why + (e ? ' · ' + rawOf(e) : ''));
         var id = want.id;
         var t = this.position();
         var self = this;
@@ -4017,7 +4230,8 @@ export class OwnPlayer {
         releasePipeline(this.video);
         this.onClosed();
         var gen = this.gen;
-        (e ? saidReason(id, e) : Promise.resolve('')).then(function (reason) {
+        // (copy-protected formats: the reason is the app's own word, for the Error log; YouTube gave the viewer none)
+        (e && !protectedOnly(e) ? saidReason(id, e) : Promise.resolve('')).then(function (reason) {
             // (another video started meanwhile: not asked)
             if (gen === self.gen && !self.want) {
                 self.onOfferYouTube(id, t, reason);
@@ -4040,19 +4254,26 @@ export class OwnPlayer {
         var gen = this.gen;
         awaitLine(false);
         note('stopped', want.id + ' at ' + want.t.toFixed(1) + ': ' + why);
-        noteProblem(want.id, want.title, 'stopped: ' + why);
+        problem('err', 'player', want.id + ': stopped: ' + why, 'why ' + why + (e ? ' · ' + rawOf(e) : ''));
         this.stopped = true;
         this.loaderDone = true;
+        this.signHeld = false;
         this.filling.hide();
         this.hideSpinner(0);
         var of = cause(why, this.line());
         var reason = e && aboutTheVideo(e) && !noneCanPlay(e) ? saidReason(id, e) : Promise.resolve('');
+        // (YouTube's bot check refuses this connection, not the video, and a signed-in account is the way past it:
+        // said so, where it read "could not play this video" and nobody knew why)
+        var bot = !!e && botRefused(e);
         reason.then(function (said) {
             if (gen !== self.gen) {
                 return;
             }
+            // (the line down or YouTube not answering first: a refusal by the bot check may be the first of two
+            // failures, the other the cause)
             toast(said || (of === 'youtube' ? tr('YouTube has not been answering properly for a while.') :
-                of === 'line' ? tr('The connection has been down for a while.') : tr('Bolli\'s player could not play this video.')), undefined, PROBLEM);
+                of === 'line' ? tr('The connection has been down for a while.') :
+                bot ? tr('YouTube wants a signed-in account before it plays videos here (its bot check).') : tr('Bolli\'s player could not play this video.')), undefined, PROBLEM);
         });
         this.osd.setMessage(tr('Press OK to try again.'));
         this.showOsd(false);
@@ -4085,6 +4306,22 @@ export class OwnPlayer {
         if (told && this.streams) {
             reread(this.streams);
         }
+    }
+
+    /** The picture has moved for FRAMES_AHEAD_MS in this start, by which a TV has set its picture to the format's
+     * range: where the format is in HDR, the TV is asked whether its picture is (stats-box.ts noteFlat: a local call,
+     * once a video; one in SDR is noted for the Error log). Off the start's path, by the timer that fetches the frames
+     * ahead; an answer that comes after the player has gone on (closed, another video or format) is dropped */
+    private flatCheck(): void {
+        var self = this;
+        var gen = this.gen;
+        var want = this.want;
+        var f = this.format;
+        if (!want || !f || !hdrOf(f.mime) || this.flatAsked === want.id) {
+            return;
+        }
+        this.flatAsked = want.id;
+        noteFlat(want.id, f, function () { return gen === self.gen && self.format === f; });
     }
 
     /** The method's tried kinds forgotten (its other method's list comes): those that showed no picture with them. All
@@ -4133,8 +4370,8 @@ export class OwnPlayer {
             was.t = this.position();
             was.itag = this.format ? this.format.itag : was.itag;
             was.audioId = this.audioTrack ? this.audioTrack.id : was.audioId;
-            // (none chosen: Off when it returns, not the language chosen since)
-            was.caption = this.caption ? this.caption.name : '';
+            // (its subtitles are in it as its start or the viewer set them: setCaption, load; none set, the streams not
+            // in yet, it comes back with those Settings name)
             was.loop = this.loop;
         }
         this.unhide(false);
@@ -4164,6 +4401,7 @@ export class OwnPlayer {
         this.watch.seek.set(null);
         this.skipped = {};
         this.skippedFrom = -1;
+        this.loadedFrom = -1;
         clearTimeout(this.skipTimer);
         this.skipTimer = 0;
         this.setCaption(null);
@@ -4175,7 +4413,7 @@ export class OwnPlayer {
         this.stopped = false;
         this.played = false;
         this.outage++;
-        clearInterval(this.stallTimer);
+        this.restStalls();
         this.chat.stop();
         if (this.chatSettings) {
             this.chatSettings.close();
@@ -4294,7 +4532,8 @@ export class OwnPlayer {
      * jumped); before the picture moves, the start position (so a switch keeps it) */
     private position(): number {
         if (this.hideUntil) {
-            return this.hideUntil;
+            // (hidden up to a part's end before the place a start asked for: that place)
+            return this.want ? Math.max(this.hideUntil, this.want.t) : this.hideUntil;
         }
         if (!this.moving && this.want) {
             return this.want.t;
@@ -4469,7 +4708,7 @@ export class OwnPlayer {
                     self.pickAudio(track as AudioTrack);
                 });
             }
-            if (self.speedWorks !== false && !(s && s.live)) {
+            if (self.speedWorks !== false && !atNormalSpeed(s)) {
                 opens(tr('Speed'), speedName(self.speed), function () { return self.speedLines(); });
             }
             if (s && s.live) {
@@ -4519,7 +4758,7 @@ export class OwnPlayer {
 
     /** The playback speed it plays at (1: normal; a live stream's) */
     get playbackSpeed(): number {
-        return this.streams && this.streams.live ? 1 : this.speed;
+        return atNormalSpeed(this.streams) ? 1 : this.speed;
     }
 
     /** The element's own rate: the speed where it works, else 1 (webOS: the pace is in the media, pace.ts) */
@@ -4529,7 +4768,7 @@ export class OwnPlayer {
 
     /** The pace the media of streams s is to play at (pace.ts): the speed on webOS, but for a live stream; else 1 */
     private paceFor(s: Streams | null): number {
-        return rescales() && s && !s.live ? this.paceOf(this.speed, s) : 1;
+        return rescales() && s && !atNormalSpeed(s) ? this.paceOf(this.speed, s) : 1;
     }
 
     /** The pace a speed plays streams s at on webOS: the speed, or the fastest of the menu's below it that one of the
@@ -4564,8 +4803,9 @@ export class OwnPlayer {
             }
             return;
         }
-        v.defaultPlaybackRate = v.playbackRate = this.playbackSpeed;
-        if (rate !== 1 && this.speedWorks === null) {
+        // (no video open: the speed is for the next; a tile's preview in the element plays at normal speed)
+        v.defaultPlaybackRate = v.playbackRate = this.want ? this.playbackSpeed : 1;
+        if (rate !== 1 && this.speedWorks === null && this.want) {
             this.checkSpeed(rate, SPEED_TRIES);
         }
     }
@@ -4774,7 +5014,7 @@ export class OwnPlayer {
     private offered(track: AudioTrack): AudioTrack {
         var s = this.streams;
         var offer = this.soundOffer;
-        if (!s || s.sabr || !offer || !this.want || offer.id !== this.want.id || !offer.audios.length) {
+        if (!s || byAccount(s) || !offer || !this.want || offer.id !== this.want.id || !offer.audios.length) {
             return track;
         }
         return offer.audios.filter(function (t) { return t.id === track.id; })[0] || startTrack(offer.audios);
@@ -4790,7 +5030,7 @@ export class OwnPlayer {
         var self = this;
         var want = this.want;
         var s = this.streams;
-        if (!want || !s || s.sabr || s.live || s.only || this.soundOffer && this.soundOffer.id === want.id || Date.now() < noOfferUntil) {
+        if (!want || !s || byAccount(s) || s.live || s.only || this.soundOffer && this.soundOffer.id === want.id || Date.now() < noOfferUntil) {
             return;
         }
         var offer = this.soundOffer = { id: want.id, audios: [] as AudioTrack[] };
@@ -4855,7 +5095,7 @@ export class OwnPlayer {
         if (!want || !s || !track) {
             return;
         }
-        if (!soundSignedIn() || s.sabr || s.live || s.only) {
+        if (!soundSignedIn() || byAccount(s) || s.live || s.only) {
             // (a choice the track has nothing for picks what played: nothing to do but say so)
             var now = audioOf(track);
             if (now !== was) {
@@ -4969,7 +5209,7 @@ export class OwnPlayer {
         var f = this.format;
         var s = this.streams;
         var engine = this.engine;
-        if (prefs().quality || !f || !s || !engine || !engine.switchVideo || this.held || this.jumpComing() || this.landing || this.hideUntil || this.soonFrom ||
+        if (prefs().quality || !f || !s || !engine || !engine.switchVideo || this.held || this.jumpComing() || this.landing || !this.pictureUp() || this.soonFrom ||
             this.want && this.want.picked === f.itag) {
             return;
         }
@@ -5049,6 +5289,7 @@ export class OwnPlayer {
         this.caption = c;
         if (this.want) {
             this.want.caption = c ? c.name : '';
+            this.want.captionLanguage = undefined;
         }
         if (this.track && this.track.stop) {
             this.track.stop();
@@ -5122,11 +5363,13 @@ export class OwnPlayer {
             // What this start took, for the next one's sign (not one that played hidden first, nor a preview taken over)
             var st = this.streams;
             if (!this.loaderDone && !shown && st) {
-                var kind = this.signKind === 'ahead' ? 'ahead' : st.live ? 'live' : st.sabr ? 'sabr' : 'guest';
+                var kind = this.signKind === 'ahead' ? 'ahead' : st.live ? 'live' : st.drm ? 'drm' : st.sabr ? 'sabr' : 'guest';
                 START_MS[kind] = Math.round((START_MS[kind] + Math.min(START_MOST_MS, Date.now() - this.signAt)) / 2);
                 startKind = kind === 'ahead' ? startKind : kind;
             }
             this.loaderDone = true;
+            // (its picture comes: no sign for a pause to hide or a resume to show)
+            this.signHeld = false;
             this.filling.finish(shown ? FILL_NOW_MS : FILL_MS, shown ? 0 : SHOWN_MS - FILL_MS);
             // (a spinner: gone as the picture comes, at once where it is there already)
             this.hideSpinner(shown ? 0 : SHOWN_MS);
@@ -5150,7 +5393,7 @@ export class OwnPlayer {
         var f = this.format;
         var kind = f ? kindOf(f.mime) : '';
         var of = f && f.height === h ? f : this.streams ? this.streams.videos.filter(function (o) { return o.height === h && kindOf(o.mime) === kind; })[0] : null;
-        this.osd.setQuality(h, of ? of.fps : 0, f ? codecName(f.mime) : '', this.bySabr(), !!f && !!hdrOf(f.mime), of ? formatMore(of) : '');
+        this.osd.setQuality(h, of ? of.fps : 0, f ? codecName(f.mime) : '', this.way(), !!f && !!hdrOf(f.mime), of ? formatMore(of) : '');
     }
 
     /** The video plays from the signed-in streams (SABR): said in the quality tag and Stats for nerds (a live
@@ -5158,6 +5401,12 @@ export class OwnPlayer {
      * Android app's video layer's engine, which says so itself */
     private bySabr(): boolean {
         return !!this.engine && this.engine.bySabr === true;
+    }
+
+    /** How the playing video's streams came, for its quality tag: "DRM" copy-protected (the TV's key system plays
+     * them), "SABR" the signed-in ones by SABR, '' a guest's */
+    private way(): string {
+        return this.streams && this.streams.drm ? 'DRM' : this.bySabr() ? 'SABR' : '';
     }
 
     private tick(): void {
@@ -5205,7 +5454,8 @@ export class OwnPlayer {
             // Moving as a guest after the ladder switched methods: the guest path goes first for the next videos a
             // while; a switch to SABR teaches nothing (api/streams.ts learnMethod: SABR only where the guest path
             // cannot play)
-            if (this.tries.switched && this.streams && !this.streams.sabr) {
+            // (nor the iOS client's: the way of a video made for kids, not of the others)
+            if (this.tries.switched && this.streams && !byAccount(this.streams) && !this.streams.ios) {
                 learnMethod(false);
             }
             if (this.format) {
@@ -5220,6 +5470,7 @@ export class OwnPlayer {
             setTimeout(function () {
                 if (gen === self.gen && self.moving) {
                     self.osdSeek.prefetch(timeOf(self.video), true);
+                    self.flatCheck();
                 }
             }, FRAMES_AHEAD_MS);
             if (!want.paidShown) {
@@ -5390,30 +5641,37 @@ export class OwnPlayer {
      * ahead (a decoder that hangs: no matter of the connection), it is nudged on NUDGE_S first (Freezes), then fails
      * as 'frozen': the ladder's steps for a video that does not play here */
     private watchStalls(): void {
+        this.restStalls();
+        this.stalls.reset();
+        this.freezes.reset();
+        this.auto.reset(Date.now());
+        this.armStalls();
+    }
+
+    /** The stall watch's timer (watchStalls), set where it is not running and a video is open (a tile's preview plays
+     * in the same element, `moving` left as the closed video had it); it stops itself where nothing can stall: no video
+     * open, a picture that no longer moves (a start anew, whose own watch looks at it; the video stopped) or that does
+     * not play (paused, at its end), and the next 'playing' of a moving picture sets it again. Not a live stream: at its
+     * head, it waits for the broadcaster's next part */
+    private armStalls(): void {
+        if (this.stallTimer || !this.want || this.streams && this.streams.live) {
+            return;
+        }
         var self = this;
         var v = this.video;
         var last = -1;
         var loaded = -1;
-        this.stalls.reset();
-        this.freezes.reset();
-        this.auto.reset(Date.now());
-        clearInterval(this.stallTimer);
-        // Not a live stream: at its head, it waits for the broadcaster's next part
-        if (this.streams && this.streams.live) {
-            return;
-        }
         this.stallTimer = setInterval(function () {
-            var t = timeOf(v);
-            var end = bufferedEnd(bufferedOf(v), t);
-            var playing = !self.held && !v.paused && !v.ended;
-            var stood = playing && (v.seeking || v.readyState < 3 || t === last) && end <= loaded;
-            var frozen = playing && !v.seeking && v.readyState >= 3 && t === last && end - t >= FROZEN_AHEAD_S && !self.jumpComing() && !self.landing;
-            last = t;
-            loaded = end;
-            // (restarting: the start's give-up timer watches it)
-            if (!self.moving) {
+            if (!self.want || !self.moving || self.held || v.paused || v.ended) {
+                self.restStalls();
                 return;
             }
+            var t = timeOf(v);
+            var end = bufferedEnd(bufferedOf(v), t);
+            var stood = (v.seeking || v.readyState < 3 || t === last) && end <= loaded;
+            var frozen = !v.seeking && v.readyState >= 3 && t === last && end - t >= FROZEN_AHEAD_S && !self.jumpComing() && !self.landing;
+            last = t;
+            loaded = end;
             var freeze = self.freezes.note(frozen, Date.now());
             // Paced, the picture standing with media ahead is this TV's decoder behind at the frame rate asked of it,
             // not the line nor YouTube (seen at 120 frames a second: the picture's clock dragging, then standing):
@@ -5441,17 +5699,44 @@ export class OwnPlayer {
         }, STALL_CHECK_MS) as unknown as number;
     }
 
-    /** To the background: stop the video; back: resume where it was */
+    /** The stall watch's timer stopped (paused, at its end, no longer moving), until armStalls; a stall or a freeze
+     * under way ends with the playing, not counted on through the pause */
+    private restStalls(): void {
+        if (!this.stallTimer) {
+            return;
+        }
+        clearInterval(this.stallTimer);
+        this.stallTimer = 0;
+        var now = Date.now();
+        this.stalls.note(false, now);
+        this.freezes.note(false, now);
+    }
+
+    /** To the background: stop the video; back: resume where it was. One that stood paused comes back paused: its
+     * start is held in its own turn, before its streams can come and anything of it be played (pause: no sound, no
+     * moving picture, no loading sign over it; its picture and the info bar stand and its details are laid out, as at
+     * a pause in any start), and Play or OK plays it from there (resume) */
     private visibility(): void {
+        var want = this.want;
         if (document.hidden) {
             this.peekStop();
-            if (this.want) {
+            if (want) {
+                // (paused by the viewer or a phone; not one at its end with the next one counting down, which comes
+                // back to its countdown)
+                this.awayHeld = this.held && !this.upNext.counting;
                 this.away = this.close();
             }
             // Free the TV's decoder for the foreground app
             this.release();
         } else if (this.away) {
-            this.start(this.away);
+            var back = this.away;
+            var held = this.awayHeld;
+            this.start(back);
+            if (held) {
+                // (said in the play log: this start stands on purpose, with nothing after it there until Play)
+                note('held', back.id + ' at ' + back.t.toFixed(1) + ': paused, as it stood when the app went away');
+                this.pause();
+            }
         } else if (this.shortsOn) {
             // (the sidebar's first Short, if it came while away)
             this.shorts.resume();
@@ -5465,12 +5750,22 @@ interface Source {
     ask: (asking: Asking) => Promise<Streams>;
 }
 
-/** Video id's streams asked anew by one method (sabr, with a reload's token if any; else as a guest), again while the
- * request hangs, as long as asking says they are wanted */
-function by(id: string, sabr: boolean, token: string): Source {
+/** Video id's streams asked anew by one method (sabr, with a reload's token if any; else as a guest, of the iOS client
+ * where they came from it: ios), again while the request hangs, as long as asking says they are wanted */
+function by(id: string, sabr: boolean, token: string, ios?: boolean): Source {
     return { sabr: sabr, ask: function (asking) {
+        // (a video made for kids that VISIONOS refused with an account signed in, left for after the account's way:
+        // here the player's own switch or renewal, past that way, so the iOS client's, and its alone from then on in
+        // this source (a hang's ask again sends no known refusal first); not once the viewer has gone)
+        var ofIos = !!ios;
         return patient(function (fresh) {
-            return streamsBy(id, sabr, token, fresh);
+            return streamsBy(id, sabr, token, fresh, ofIos).then(null, function (e: NoStreams) {
+                if (!sabr && !ofIos && e.iosLeft && !e.lookup && asking(false, false)) {
+                    ofIos = true;
+                    return streamsBy(id, false, '', true, true);
+                }
+                throw e;
+            });
         }, function () { return asking(sabr, true); }, stuckFor(sabr));
     } };
 }
@@ -5487,9 +5782,22 @@ function seconds(buffered: TimeRanges): number {
 /** The engine for a video's streams: a live stream's segments (by their own URLs, or the account's streams'), SABR
  * (the account's streams), else each format's own URL */
 function engineFor(video: HTMLVideoElement, s: Streams | null, failed: (why: string) => void): Engine {
-    var engine: Engine = nativeEngine(video, s, failed) || (s && s.live ? new LiveEngine(video, s.live, failed, s.sabr) : s && s.sabr ? new SabrEngine(video, s.sabr, failed) : new DashEngine(video, failed));
+    var engine: Engine = nativeEngine(video, s, failed) || (s && s.live ? new LiveEngine(video, s.live, failed, s.sabr) : s && s.drm ? new DrmEngine(video, s.drm, failed) :
+        s && s.sabr ? new SabrEngine(video, s.sabr, failed) : new DashEngine(video, failed));
     engine.quick = quickJumps();
     return engine;
+}
+
+/** Whether streams s play at normal speed whatever the speed chosen: a live stream's, and on webOS copy-protected ones
+ * (the pace's sound is decoded in a worker, sound.ts, which encrypted sound cannot be: drm-engine.ts) */
+function atNormalSpeed(s: Streams | null): boolean {
+    return !!s && (!!s.live || !!s.drm && rescales());
+}
+
+/** Whether s are the account's streams: SABR's, or copy-protected ones played through the device's keys (api/streams.ts
+ * Drm): a ladder's switch goes to a guest's from them, and the sound offers are a guest's alone */
+function byAccount(s: Streams): boolean {
+    return !!s.sabr || !!s.drm;
 }
 
 /** The engine as one playing a live stream (null: it plays a video, or there is none): the player's own, or the
@@ -5506,13 +5814,18 @@ function nativeEngine(video: HTMLVideoElement, s: Streams | null, failed: (why: 
     if (!made) {
         return null;
     }
-    var engine = s && nativePlays(s) ? made.engine(video, s, failed) : null;
+    var engine = s && nativePlays(s) ? made.engine(video, s, failed, nativeLicence) : null;
     if (engine) {
         releasePipeline(video);
     } else {
         made.free();
     }
     return engine;
+}
+
+/** A licence for Android's layer (engine.ts Licence): its key system's request and the answer in base64 */
+function nativeLicence(drm: Drm, session: string, request: string): Promise<string> {
+    return licence(drm, session, base64Bytes(request)).then(base64);
 }
 
 /** Whether the Android app's own video layer plays these streams (where it is on in Settings): what the player's own
@@ -5599,15 +5912,16 @@ export function startOf(asked: Promise<Streams>, id: string, t: number): Promise
     });
 }
 
-/** Subtitles for want: those chosen for it (a returning video), else the last chosen language if the video has it */
+/** Subtitles for want: in the language a phone chose while its streams were away, else those chosen for it (a
+ * returning video), else the last chosen language if the video has it */
 function captionFor(s: Streams, want: Want): Caption | null {
     // (none asked for: the list is not made; with a video's translations it held a start's thread 10-30 ms)
-    if (want.caption === undefined && !prefs().captions) {
+    if (want.caption === undefined && !want.captionLanguage && !prefs().captions) {
         return null;
     }
     var all = captionList(s);
-    return want.caption !== undefined ? all.filter(function (one) { return one.name === want.caption; })[0] || null :
-        captionIn(all, prefs().captions);
+    return want.captionLanguage ? captionIn(all, want.captionLanguage) :
+        want.caption !== undefined ? all.filter(function (one) { return one.name === want.caption; })[0] || null : captionIn(all, prefs().captions);
 }
 
 /** The language that choosing c sets for the next videos: a translation's code as YouTube names it ("zh-Hant",

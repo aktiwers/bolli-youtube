@@ -10,7 +10,7 @@
 
 import { oldEngine } from '../core/platform.js';
 import { unloadVideo } from './video.js';
-import { kindOf } from '../api/streams.js';
+import { kindOf, sourceMime } from '../api/streams.js';
 import { note, ranges } from './play-log.js';
 import { pace, ScaledBuffer, timeOf, toContent, toMedia } from './pace.js';
 import { SoundStandIn } from './sound.js';
@@ -84,9 +84,20 @@ function kindsOf(mimes: string[]): string[] {
     return pace() !== 1 ? [kindOf(mimes[0]), STAND_IN] : mimes.map(kindOf);
 }
 
+/** Whether a start of formats of these mimes takes the kept pipeline (else a fresh one opens: openPipeline); soon: of
+ * one to come, the pipeline there now as kept by then (one playing is kept as the player stops) */
+export function takesKept(mimes: string[], soon?: boolean): boolean {
+    return soon ? sameKinds(mimes) === true : fits(kindsOf(mimes));
+}
+
 /** Whether formats of these mimes would replace the pipeline there is (another kind: tearing it down blocks ~1 s) */
 export function replacesPipeline(mimes: string[]): boolean {
-    return !!current && usable(current) && kindsOf(mimes).join() !== current.kinds.join();
+    return sameKinds(mimes) === false;
+}
+
+/** Whether the pipeline there is takes formats of these mimes' kinds (null: none usable there) */
+function sameKinds(mimes: string[]): boolean | null {
+    return current && usable(current) ? kindsOf(mimes).join() === current.kinds.join() : null;
 }
 
 /** The video kind the current pipeline takes ('' none: any kind starts equally fast) */
@@ -167,9 +178,10 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
             URL.revokeObjectURL(url);
             try {
                 // (paced: the video's buffer times converted and its init rescaled, the sound by the stand-in, made
-                // only then; at normal speed the buffers as they are)
-                pipe.buffers = pipe.kinds[1] === STAND_IN ? [new ScaledBuffer(source.addSourceBuffer(mimes[0])) as unknown as SourceBuffer,
-                    new SoundStandIn(video) as unknown as SourceBuffer] : mimes.map(function (m) { return source.addSourceBuffer(m); });
+                // only then; at normal speed the buffers as they are. Each under the name this Media Source takes its
+                // format by: an HDR format's is not everywhere the app's own, api/streams.ts sourceMime)
+                pipe.buffers = pipe.kinds[1] === STAND_IN ? [new ScaledBuffer(source.addSourceBuffer(sourceMime(mimes[0]))) as unknown as SourceBuffer,
+                    new SoundStandIn(video) as unknown as SourceBuffer] : mimes.map(function (m) { return source.addSourceBuffer(sourceMime(m)); });
             } catch (e) {
                 reject('media');
                 return;

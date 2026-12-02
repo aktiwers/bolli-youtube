@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Videospelaren med AndroidX Media3 och OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Typsnitten Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans och VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Inte gjord av YouTube eller Google",
-  "Last problems:": "Senaste problem:",
   "Link TV & phone": "Länka tv och telefon",
   "Account & phone": "Konto och telefon",
   "Subtitles: more languages": "Undertexter: fler språk",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "lika högt som videon själv",
   "this device cannot decode HDR video": "den här enheten kan inte avkoda HDR-video",
   "needs Android's video player, which is off": "kräver Androids videospelare, som är avstängd",
-  "not available in this version of the app": "inte tillgängligt i den här versionen av appen"
+  "not available in this version of the app": "inte tillgängligt i den här versionen av appen",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Vad som har gått fel nyligen. Fotografera den här sidan för att rapportera ett problem: den visar inga kontouppgifter.",
+  "Nothing has gone wrong since the app started.": "Inget har gått fel sedan appen startade.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube vill ha ett inloggat konto innan det spelar upp videor här (botkontrollen).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google godtog inte koden ({1}). Här är en ny.",
+  "YouTube refused the search ({1}).": "YouTube avvisade sökningen ({1}).",
+  "Error log": "Fellogg",
+  "More detail": "Fler detaljer",
+  "This video plays only at normal speed": "Den här videon spelas bara upp i normal hastighet"
 }

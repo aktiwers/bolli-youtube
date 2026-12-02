@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Η αναπαραγωγή βίντεο με AndroidX Media3 και OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Οι γραμματοσειρές Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans και VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Δεν δημιουργήθηκε από το YouTube ή τη Google",
-  "Last problems:": "Τελευταία προβλήματα:",
   "Link TV & phone": "Σύνδεση τηλεόρασης & τηλεφώνου",
   "Account & phone": "Λογαριασμός & τηλέφωνο",
   "Subtitles: more languages": "Υπότιτλοι: περισσότερες γλώσσες",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "όσο δυνατά είναι το ίδιο το βίντεο",
   "this device cannot decode HDR video": "αυτή η συσκευή δεν μπορεί να αποκωδικοποιήσει βίντεο HDR",
   "needs Android's video player, which is off": "χρειάζεται το πρόγραμμα αναπαραγωγής βίντεο του Android, που είναι απενεργοποιημένο",
-  "not available in this version of the app": "δεν είναι διαθέσιμο σε αυτή την έκδοση της εφαρμογής"
+  "not available in this version of the app": "δεν είναι διαθέσιμο σε αυτή την έκδοση της εφαρμογής",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Τι πήγε στραβά πρόσφατα. Φωτογραφίστε αυτήν τη σελίδα για να αναφέρετε ένα πρόβλημα: δεν δείχνει στοιχεία λογαριασμού.",
+  "Nothing has gone wrong since the app started.": "Τίποτα δεν πήγε στραβά από την εκκίνηση της εφαρμογής.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "Το YouTube θέλει συνδεδεμένο λογαριασμό για να παίξει βίντεο εδώ (έλεγχος για bot).",
+  "Google did not accept the code ({1}). Here is a new one.": "Η Google δεν δέχτηκε τον κωδικό ({1}). Ορίστε ένας νέος.",
+  "YouTube refused the search ({1}).": "Το YouTube απέρριψε την αναζήτηση ({1}).",
+  "Error log": "Αρχείο καταγραφής σφαλμάτων",
+  "More detail": "Περισσότερες λεπτομέρειες",
+  "This video plays only at normal speed": "Αυτό το βίντεο παίζει μόνο σε κανονική ταχύτητα"
 }

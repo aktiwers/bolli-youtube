@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Видеоплейърът със AndroidX Media3 и OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Шрифтовете Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans и VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Не е създадено от YouTube или Google",
-  "Last problems:": "Последни проблеми:",
   "Link TV & phone": "Свързване на телевизора и телефона",
   "Account & phone": "Профил и телефон",
   "Subtitles: more languages": "Субтитри: още езици",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "със силата на звука на самия клип",
   "this device cannot decode HDR video": "това устройство не може да декодира HDR видео",
   "needs Android's video player, which is off": "изисква видеоплейъра на Android, който е изключен",
-  "not available in this version of the app": "не е налично в тази версия на приложението"
+  "not available in this version of the app": "не е налично в тази версия на приложението",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Какво се е объркало напоследък. За да съобщите за проблем, снимайте тази страница: на нея няма данни за профила.",
+  "Nothing has gone wrong since the app started.": "Нищо не се е объркало, откакто приложението е стартирано.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube иска вписан профил, преди да пуска видеоклипове тук (проверка за бот).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google не прие кода ({1}). Ето нов.",
+  "YouTube refused the search ({1}).": "YouTube отказа търсенето ({1}).",
+  "Error log": "Дневник на грешките",
+  "More detail": "Повече подробности",
+  "This video plays only at normal speed": "Този видеоклип се пуска само с нормална скорост"
 }

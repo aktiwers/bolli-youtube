@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Trình phát video có AndroidX Media3 và OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Các phông chữ Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans và VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Không do YouTube hay Google phát triển",
-  "Last problems:": "Sự cố gần đây:",
   "Link TV & phone": "Liên kết TV và điện thoại",
   "Account & phone": "Tài khoản và điện thoại",
   "Subtitles: more languages": "Phụ đề: ngôn ngữ khác",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "âm lượng gốc của video",
   "this device cannot decode HDR video": "thiết bị này không giải mã được video HDR",
   "needs Android's video player, which is off": "cần trình phát video của Android, hiện đang tắt",
-  "not available in this version of the app": "không có trong phiên bản ứng dụng này"
+  "not available in this version of the app": "không có trong phiên bản ứng dụng này",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Những sự cố gần đây. Hãy chụp ảnh trang này để báo cáo sự cố: trang không hiển thị thông tin tài khoản.",
+  "Nothing has gone wrong since the app started.": "Không có sự cố nào kể từ khi ứng dụng khởi động.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube yêu cầu tài khoản đã đăng nhập trước khi phát video tại đây (bước kiểm tra bot).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google không chấp nhận mã ({1}). Đây là mã mới.",
+  "YouTube refused the search ({1}).": "YouTube đã từ chối tìm kiếm ({1}).",
+  "Error log": "Nhật ký lỗi",
+  "More detail": "Chi tiết hơn",
+  "This video plays only at normal speed": "Video này chỉ phát ở tốc độ bình thường"
 }

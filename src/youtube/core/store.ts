@@ -35,6 +35,12 @@ export function load<T>(key: string): T | null {
     }
 }
 
+/** The first key the storage did not take in this run of the app ('': it took every one) */
+var refused = '';
+export function storageRefused(): string {
+    return refused;
+}
+
 /** Keeps value under key; false when the storage did not take it (full or disabled) */
 export function save(key: string, value: unknown): boolean {
     var raw = '';
@@ -42,6 +48,8 @@ export function save(key: string, value: unknown): boolean {
         raw = JSON.stringify(value);
         window.localStorage.setItem(PREFIX + key, raw);
     } catch (e) {
+        // (the key's kind alone: what follows its second dot is an account's own mark)
+        refused = refused || key.split('.').slice(0, 2).join('.');
         return false;
     }
     copied(PREFIX + key, raw);

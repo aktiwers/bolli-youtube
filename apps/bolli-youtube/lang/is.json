@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Myndspilarinn með AndroidX Media3 og OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Letrin Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans og VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Ekki gert af YouTube eða Google",
-  "Last problems:": "Síðustu vandamál:",
   "Link TV & phone": "Tengja sjónvarp og síma",
   "Account & phone": "Reikningur og sími",
   "Subtitles: more languages": "Skjátextar: fleiri tungumál",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "eins hátt og myndskeiðið sjálft",
   "this device cannot decode HDR video": "þetta tæki getur ekki afkóðað HDR-myndskeið",
   "needs Android's video player, which is off": "þarf vídeóspilara Android, sem er slökkt á",
-  "not available in this version of the app": "ekki í boði í þessari útgáfu forritsins"
+  "not available in this version of the app": "ekki í boði í þessari útgáfu forritsins",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Hvað hefur farið úrskeiðis nýlega. Taktu mynd af þessari síðu til að tilkynna vandamál: hún sýnir engar reikningsupplýsingar.",
+  "Nothing has gone wrong since the app started.": "Ekkert hefur farið úrskeiðis síðan forritið var ræst.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube vill innskráðan reikning áður en það spilar myndskeið hér (vélmennaprófun).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google samþykkti ekki kóðann ({1}). Hér er nýr.",
+  "YouTube refused the search ({1}).": "YouTube hafnaði leitinni ({1}).",
+  "Error log": "Villuskrá",
+  "More detail": "Nánari upplýsingar",
+  "This video plays only at normal speed": "Þetta vídeó spilast aðeins á venjulegum hraða"
 }

@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "O reprodutor de vídeo con AndroidX Media3 e OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Os tipos de letra Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans e VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Non a fixeron YouTube nin Google",
-  "Last problems:": "Últimos problemas:",
   "Link TV & phone": "Vincular TV e teléfono",
   "Account & phone": "Conta e teléfono",
   "Subtitles: more languages": "Subtítulos: máis idiomas",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "co volume do propio vídeo",
   "this device cannot decode HDR video": "este dispositivo non pode descodificar vídeo HDR",
   "needs Android's video player, which is off": "precisa o reprodutor de vídeo de Android, que está desactivado",
-  "not available in this version of the app": "non dispoñible nesta versión da aplicación"
+  "not available in this version of the app": "non dispoñible nesta versión da aplicación",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "O que fallou ultimamente. Fai unha foto desta páxina para informar dun problema: non mostra datos da conta.",
+  "Nothing has gone wrong since the app started.": "Non fallou nada desde que se abriu a aplicación.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube pide unha conta con sesión iniciada para reproducir vídeos aquí (a súa comprobación de bots).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google non aceptou o código ({1}). Aquí tes un novo.",
+  "YouTube refused the search ({1}).": "YouTube rexeitou a busca ({1}).",
+  "Error log": "Rexistro de erros",
+  "More detail": "Máis detalles",
+  "This video plays only at normal speed": "Este vídeo só se reproduce a velocidade normal"
 }

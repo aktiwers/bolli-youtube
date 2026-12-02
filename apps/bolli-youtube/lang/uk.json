@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Відеоплеєр з використанням AndroidX Media3 і OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Шрифти Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans і VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Не створено YouTube чи Google",
-  "Last problems:": "Останні проблеми:",
   "Link TV & phone": "Під’єднання телефона",
   "Account & phone": "Обліковий запис і телефон",
   "Subtitles: more languages": "Субтитри: інші мови",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "з гучністю самого відео",
   "this device cannot decode HDR video": "цей пристрій не може декодувати відео HDR",
   "needs Android's video player, which is off": "потрібен відеоплеєр Android, а його вимкнено",
-  "not available in this version of the app": "недоступно в цій версії застосунку"
+  "not available in this version of the app": "недоступно в цій версії застосунку",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Що пішло не так останнім часом. Щоб повідомити про проблему, сфотографуйте цю сторінку: на ній немає даних облікового запису.",
+  "Nothing has gone wrong since the app started.": "Від запуску додатка помилок не було.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube вимагає входу в обліковий запис, перш ніж відтворювати тут відео (перевірка на бота).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google не прийняв код ({1}). Ось новий.",
+  "YouTube refused the search ({1}).": "YouTube відхилив пошук ({1}).",
+  "Error log": "Журнал помилок",
+  "More detail": "Докладніше",
+  "This video plays only at normal speed": "Це відео відтворюється лише зі звичайною швидкістю"
 }

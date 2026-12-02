@@ -12,6 +12,12 @@ export function localClock(ms: number): string {
     return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
 }
 
+/** The device's own day and month "dd.mm." for an instant */
+export function dayMonth(ms: number): string {
+    var d = new Date(ms);
+    return pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1) + '.';
+}
+
 /** A duration as 1:05:09 or 5:09 */
 export function clock(seconds: number): string {
     var s = Math.max(0, Math.floor(seconds || 0));

@@ -5,7 +5,7 @@
 // a seek that sticks is nudged on.
 
 import { nativeLayer } from '../core/platform.js';
-import { Format, Sabr, Streams } from '../api/streams.js';
+import { Drm, Format, Sabr, Streams } from '../api/streams.js';
 import { note, ranges } from './play-log.js';
 import { OFF_START_S, Pipeline, setLengthSoon } from './pipeline.js';
 import { bufferedOf, durationOf, pace, seekVideo, timeOf, toContent } from './pace.js';
@@ -28,6 +28,14 @@ export interface Engine {
      * SABR's lands as a jump past a skipped part does (landingBetween: on the place itself, unless the keyframe after is
      * the sooner way on). An engine without it starts at the keyframe before. */
     near?: boolean;
+    /** Set before load for a start at the end of a part to skip, or a little after one (own-player.ts leadIn): it
+     * lands as a jump past the part does (SABR: startFrom), on the keyframe the part ends on, on the place itself, or
+     * on the first keyframe after it where that is the sooner way on, and so with none of the part before its
+     * picture. An engine without it starts at the keyframe before, up to a segment back, and the player plays that
+     * stretch through hidden up to the part's end (own-player.ts hide: 4.5 s under the loading sign for a part ending
+     * 4.1 s after a keyframe, on the TV 2026-12-01); so does SABR's for a landing between keyframes in a video too
+     * heavy for the TV to decode up to the place sooner than that (sabr-engine.ts PAST_LOAD_MAX) */
+    past?: boolean;
     /** Stops; the pipeline is kept, paused, for the next video (player/pipeline.ts keepPipeline), or left playing to
      * go where the player said so before (leaveFor, leaveSoon) */
     stop(): void;
@@ -89,11 +97,16 @@ export interface LivePlays extends Engine {
     resume(): boolean;
 }
 
+/** A licence for a copy-protected video (s.drm) from YouTube's licence service as the account, its request and its
+ * answer in base64 (keys.ts licence, which the app's player hands Android's layer: its key system's requests go
+ * through the page, and the layer's script, which may hold nothing of the app's, passes them on as they come) */
+export type Licence = (drm: Drm, session: string, request: string) => Promise<string>;
+
 /** The Android app's own video layer, where its script named it on the page as BolliNative (src/youtube/android/
  * native.ts, in the APK alone; webOS has none): its engine for a video the player starts (on the watch screen, a
  * Short, a preview, one loaded ahead, Up next's alike), or null where the player's own engines play it */
 export interface NativeHook {
-    engine(video: HTMLVideoElement, s: Streams | null, failed: (why: string) => void): Engine | null;
+    engine(video: HTMLVideoElement, s: Streams | null, failed: (why: string) => void, licence?: Licence): Engine | null;
     /** Whether it would play these streams (a start's parts fetched ahead for the player's own engines are of no use
      * to it) */
     plays(s: Streams): boolean;

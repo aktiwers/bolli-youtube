@@ -3,6 +3,7 @@
 // { what: { at, status, body } }).
 
 import { HttpError } from '../core/http.js';
+import { problemOf, wasTold } from '../core/problems.js';
 import { load, save } from '../core/store.js';
 
 var KEY = 'youtube.failures';
@@ -12,6 +13,10 @@ var KEY = 'youtube.failures';
 export function noteFailed(what: string, e: HttpError): void {
     if (!e || !e.status) {
         return;
+    }
+    // (one noted where its request was sent is not noted again: api/youtube.ts failedFor, core/http.ts failedAt)
+    if (!wasTold(e)) {
+        problemOf('warn', 'request', what, e);
     }
     var kept = load<{ [what: string]: unknown }>(KEY) || {};
     kept[what] = { at: new Date().toISOString(), status: e.status, body: String(e.body || e.message).slice(0, 150) };

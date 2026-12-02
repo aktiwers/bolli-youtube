@@ -2,12 +2,14 @@
 // screen and its focused tile, the players, the settings and InnerTube requests. Async results go to __bolli.reply
 // (null until they come; a failure as { error }).
 
+import { problem } from './core/problems.js';
 import { Page, Video } from './api/feed.js';
 import { offThreadStats } from './api/off-thread.js';
 import { tryLook } from './ui/theme.js';
 import { prefs, reloadPrefs, setPref } from './api/prefs.js';
 import { forgetStreams, onRawFormats, sabrStreams, streams, Streams, takeLiveAsOver, takeRangesAs, takeSized } from './api/streams.js';
 import { identities, innertube, innertubeAs } from './api/youtube.js';
+import { keySources } from './api/onesie.js';
 import { Cast } from './cast.js';
 import { fakeNet } from './core/fake-net.js';
 import { OwnPlayer, startFormats } from './player/own-player.js';
@@ -118,6 +120,11 @@ export function debugHooks(app: DebugApp): void {
         }, function (e) { debug.reply = { ms: Date.now() - t0, error: e }; });
     };
     // section(id): shows a section as the rail does, focused
+    // onesieKeys(keep?): Onesie's key sources through the page, whether each gives a key (none shown); keep ('tv',
+    // 'android'): that one's kept for the app's next start
+    debug.onesieKeys = function (keep?: string): void {
+        toReply(keySources(keep));
+    };
     debug.section = app.section;
     // innertubeAs(n, endpoint, body): an InnerTube request as the n-th signed-in account
     debug.innertubeAs = function (n: number, endpoint: string, body: { [key: string]: unknown }): void {
@@ -129,6 +136,8 @@ export function debugHooks(app: DebugApp): void {
     debug.reloadPrefs = reloadPrefs;
     // (a look's part shown without being kept: the TV checks try fonts, colours and icons and leave the settings be)
     debug.tryLook = tryLook;
+    // problem(level, kind, text): notes a line for Settings › About › Latest problems (core/problems.ts), as the app does
+    debug.problem = problem;
     // toast(text, icon): shows a toast
     debug.toast = toast;
     // innertube(endpoint, body): an InnerTube request as the app makes it (signed in)

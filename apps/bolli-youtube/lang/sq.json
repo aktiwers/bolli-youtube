@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Luajtësi i videove me AndroidX Media3 dhe OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Fontet Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans dhe VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Nuk është bërë nga YouTube apo Google",
-  "Last problems:": "Problemet e fundit:",
   "Link TV & phone": "Lidh TV-në dhe telefonin",
   "Account & phone": "Llogaria dhe telefoni",
   "Subtitles: more languages": "Titrat: gjuhë të tjera",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "aq fort sa vetë videoja",
   "this device cannot decode HDR video": "kjo pajisje nuk mund të dekodojë video HDR",
   "needs Android's video player, which is off": "kërkon luajtësin e videove të Android, i cili është i fikur",
-  "not available in this version of the app": "nuk ofrohet në këtë version të aplikacionit"
+  "not available in this version of the app": "nuk ofrohet në këtë version të aplikacionit",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Çfarë ka shkuar keq së fundi. Fotografo këtë faqe për të raportuar një problem: nuk tregon të dhëna të llogarisë.",
+  "Nothing has gone wrong since the app started.": "Asgjë nuk ka shkuar keq që kur u hap aplikacioni.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube kërkon një llogari të identifikuar para se të luajë video këtu (kontrolli anti-bot).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google nuk e pranoi kodin ({1}). Ja një i ri.",
+  "YouTube refused the search ({1}).": "YouTube e refuzoi kërkimin ({1}).",
+  "Error log": "Regjistri i gabimeve",
+  "More detail": "Më shumë detaje",
+  "This video plays only at normal speed": "Kjo video luhet vetëm me shpejtësi normale"
 }

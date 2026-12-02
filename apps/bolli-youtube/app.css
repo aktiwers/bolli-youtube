@@ -87,6 +87,11 @@
    setting, the right side narrower then (by-settings-panel--narrow) */
 .by-settings { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; }
 .by-settings-title, .by-settings-line { position: absolute; }
+/* Settings › About › Latest problems (views/problems-page.ts): the device's facts, a hint, two buttons, then the lines
+   in a box that cuts them (the list moves in it), all in one column in the middle; what happened wraps in it */
+.by-settings-log-facts, .by-settings-log-hint, .by-settings-log-buttons, .by-settings-log-box, .by-settings-log-foot { position: absolute; }
+.by-settings-log-box { overflow: hidden; }
+.by-settings-log-text, .by-settings-log-raw { word-wrap: break-word; }
 .by-settings-menu { position: absolute; bottom: 0; overflow: hidden; }
 .by-settings-list { position: relative; }
 .by-settings-panel { position: absolute; top: 0; right: 0; height: 720px; overflow: hidden; }

@@ -24,8 +24,10 @@ import { KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
 import { android, foundOnNetwork } from '../core/platform.js';
 import { nativeHook } from '../player/engine.js';
-import { localClock, pad2 } from '../core/time.js';
-import { problems, PROBLEMS_SHOWN } from '../player/play-log.js';
+import { lineDown } from '../player/networks.js';
+import { noted } from '../core/problems.js';
+import { storageRefused } from '../core/store.js';
+import { dayMonth, localClock } from '../core/time.js';
 import { View } from '../core/view.js';
 import { AccountGroup, AccountSetting, historySettings } from '../api/account-settings.js';
 import { Ask } from '../api/feed.js';
@@ -34,8 +36,9 @@ import { ALWAYS, audioLanguages, languageName, offeredLanguages } from '../api/l
 import { CAPTION_SIZES, Choice, Choices, ChoiceSetting, HIGHEST, prefDefault, prefs, Prefs, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
 import { keyName, shortcutOf, shortcuts } from '../api/shortcuts.js';
 import { PARTS } from '../api/sponsorblock.js';
-import { codecPlays, hdrBlocked, soundName, soundPlays, SOUNDS } from '../api/streams.js';
+import { codecPlays, hdrBlocked, hdrState, routeState, soundName, soundPlays, SOUNDS } from '../api/streams.js';
 import { appVersion, checkAgain, hasVersionCheck, newerVersion } from '../api/version-check.js';
+import { account } from '../api/youtube.js';
 import { apply, askToClear } from '../ui/account.js';
 import { choiceButton, choiceTile } from '../ui/choice-button.js';
 import { holdRest } from '../ui/colours.js';
@@ -58,6 +61,7 @@ import { allLooks, applyLookSoon, applyTheme, keepCustom, lookOf, lookPart, look
 import { ColourMode, ColourPage } from './colour-page.js';
 import { IconPage } from './icon-page.js';
 import { TextSizePage } from './text-size-page.js';
+import { ProblemsPage, problemsHint, problemsTitle } from './problems-page.js';
 import { ShortcutHost, ShortcutsPage } from './shortcuts.js';
 import { SignPreview, signSays } from './sign-preview.js';
 
@@ -101,6 +105,11 @@ interface Setting {
     /** Its name in the middle's list where that is not its own (an add-on of one setting: the add-on's) */
     name?: string;
 }
+
+/** The pages of Settings' own, by the names it holds them under, in the order one is looked for before another (the
+ * typing page opens over Colours and Filters: it is before them). A page not named here gets no key and is not
+ * closed with Settings: one list, so a new page is added once */
+var SUBS = ['languages', 'chat', 'keys', 'log', 'typing', 'colours', 'icons', 'sizes'];
 
 /** A page of Settings' own over it: it takes every key while shown */
 interface SubPage {
@@ -1226,21 +1235,22 @@ function about(): Setting {
             // (Android's own player, in its APK alone)
             android() ? tr('The video player with AndroidX Media3 and OkHttp (Apache License 2.0)') : '',
             tr('The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)'),
-            tr('Not made by YouTube or Google')
-        ].concat(problemLines()).filter(function (line) { return line; });
+            tr('Not made by YouTube or Google'),
+            // (what went wrong lately has its own page, the row below: how many lines it has)
+            noted().length ? problemsTitle() + ': ' + noted().length : ''
+        ].filter(function (line) { return line; });
     } };
 }
 
-/** The last videos the player gave up on (About, for a report of a problem): when, the title, what it did and why,
- * as the player noted it (in English: it is for the app's maker) */
-function problemLines(): string[] {
-    var list = problems().slice(0, PROBLEMS_SHOWN);
-    return list.length ? [tr('Last problems:')].concat(list.map(function (p) {
-        // (the app's own clock: a toLocale* call builds a formatter each time, ~10 ms on the TV)
-        var at = new Date(p.at);
-        var when = isNaN(at.getTime()) ? '' : pad2(at.getDate()) + '.' + pad2(at.getMonth() + 1) + '. ' + localClock(at.getTime()) + ' ';
-        return when + (p.title || p.id) + ': ' + p.why;
-    })) : [];
+/** Latest problems: what went wrong lately, on its own page for a report of a problem (open: views/problems-page.ts);
+ * the note says how many lines it has */
+function problemsSetting(open: () => void): Setting {
+    return pageSetting(problemsTitle(), problemsHint(), logoFile(LOGOS[0]), open, tr('Open it'), function () {
+        // (how many, and when the newest was: its time today, else its day)
+        var all = noted();
+        var at = all.length ? all[0].at : 0;
+        return all.length ? all.length + ' · ' + (new Date(at).toDateString() === new Date().toDateString() ? localClock(at) : dayMonth(at)) : '';
+    });
 }
 
 /** The device: the Android app's model and version (its browser names an LG TV, as YouTube needs), else an LG TV's
@@ -1443,6 +1453,7 @@ export class SettingsView implements View {
     private chat: ChatSettings | null = null;
     /** Shortcuts (built on first open); takes the keys while open */
     private keys: ShortcutsPage | null = null;
+    private log: ProblemsPage | null = null;
     /** The focus is leaving for the sidebar's edit mode (Edit sidebar): the place in Settings kept for its return */
     private forSidebar = false;
     /** The account's History & data group as shown */
@@ -1500,9 +1511,9 @@ export class SettingsView implements View {
         // (History first: the account's own come and go after it)
         this.accountOwn = ([historySetting(), tr('Link TV & phone')] as (Setting | string)[]).concat(foundOnNetwork() ? LINK : LINK.filter(function (way) { return !way.wifi; }));
         this.account = this.addCategory({ title: tr('Account & phone'), settings: this.accountOwn });
-        // About, and under it Check for new versions in a build that has the service's address (without it: About
-        // alone, shown wide)
-        this.addCategory({ title: tr('About'), settings: hasVersionCheck() ? [about(), versionCheck()] : [about()] });
+        // About; under it Check for new versions, in a build that has the service's address, and Latest problems
+        var problemsRow = problemsSetting(function () { self.openProblems(); });
+        this.addCategory({ title: tr('About'), settings: hasVersionCheck() ? [about(), versionCheck(), problemsRow] : [about(), problemsRow] });
         this.drawFocus();
         // A logo that changes while a grid of logos shows (one chosen or removed, the account's picture come in,
         // another account): its tiles and ticks anew, the focus where it was
@@ -1585,16 +1596,32 @@ export class SettingsView implements View {
         this.drawFocus();
     }
 
-    /** Its pages made so far: the language picker, Live chat settings, Shortcuts */
-    private pages(): SubPage[] {
-        return [this.languages, this.chat, this.keys, this.typing, this.colours, this.icons, this.sizes].filter(function (p) { return !!p; }) as SubPage[];
+    /** Its page of that name, if made (SUBS) */
+    private sub(name: string): SubPage | null {
+        return (this as unknown as { [name: string]: SubPage | null })[name];
     }
 
-    /** Its page shown over it (null: none) */
+    /** Its pages made so far */
+    private pages(): SubPage[] {
+        var made: SubPage[] = [];
+        for (var i = 0; i < SUBS.length; i++) {
+            var p = this.sub(SUBS[i]);
+            if (p) {
+                made.push(p);
+            }
+        }
+        return made;
+    }
+
+    /** Its page shown over it (null: none): the first of SUBS that shows. Asked at every key: no list is made */
     private openPage(): SubPage | null {
-        return this.languages && this.languages.shown ? this.languages : this.chat && this.chat.shown ? this.chat :
-            this.keys && this.keys.shown ? this.keys : this.typing && this.typing.shown ? this.typing : this.colours && this.colours.shown ? this.colours :
-            this.icons && this.icons.shown ? this.icons : this.sizes && this.sizes.shown ? this.sizes : null;
+        for (var i = 0; i < SUBS.length; i++) {
+            var p = this.sub(SUBS[i]);
+            if (p && p.shown) {
+                return p;
+            }
+        }
+        return null;
     }
 
     /** The page of its own while open (null: none; the pointer's layer: core/pointer.ts; it takes every key, the
@@ -1824,6 +1851,18 @@ export class SettingsView implements View {
         this.chat = this.chat || new ChatSettings(this.el);
         this.onCover(true);
         this.chat.open(function () { self.onCover(false); });
+    }
+
+    /** Latest problems over the whole screen, as Shortcuts */
+    private openProblems(): void {
+        this.log = this.log || new ProblemsPage(this.el, function () {
+            var on = device();
+            return 'Bolli YouTube ' + appVersion() + (on ? ' · ' + on : '');
+        }, function () { return account().then(function (key) { return !!key; }); }, function () {
+            return routeState().concat(hdrState(), lineDown() ? ['the line is down: nothing answers'] : [],
+                storageRefused() ? ['the TV\'s storage did not take a write (' + storageRefused() + '): what the app keeps may be gone at its next start'] : []);
+        });
+        this.log.open();
     }
 
     /** Shortcuts over the whole screen (in this screen, so hidden with it when a video starts over it) */

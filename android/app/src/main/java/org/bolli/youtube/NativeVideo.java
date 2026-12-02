@@ -22,6 +22,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Base64;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -44,9 +45,14 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.dash.DashMediaSource;
 import androidx.media3.exoplayer.dash.DefaultDashChunkSource;
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
+import androidx.media3.exoplayer.drm.ExoMediaDrm;
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
+import androidx.media3.exoplayer.drm.UnsupportedDrmException;
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
+import androidx.media3.exoplayer.source.chunk.BundledChunkExtractor;
 import androidx.media3.exoplayer.source.chunk.ChunkExtractor;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.extractor.ChunkIndex;
@@ -55,10 +61,17 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     /** The page's layout is this wide (its box for the picture is in these units) */
@@ -75,6 +88,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private static final int RETRIES = 3;
     private static final long RETRY_MS = 500;
     private static final long RETRY_MOST_MS = 3000;
+    private static final SecureRandom RANDOM = new SecureRandom();
+    /** A licence the page is asked for is waited for this long (ms): two requests to YouTube's licence service */
+    private static final long LICENCE_MS = 20000;
 
     private WebView web;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -107,6 +123,21 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private Sabr session;
     /** A live stream's segments by SABR (null: a video, or a live stream by its formats' addresses) */
     private SabrLive liveSession;
+    /** A copy-protected video's pieces (null: none), and whether its formats' indexes are still being read (the player
+     * has nothing loaded then, and would report the empty playlist as ended: told as loading) */
+    private Otf otf;
+    private boolean indexing;
+    /** Where such a video starts (ms): the position told while its indexes are read */
+    private long indexingAtMs;
+    /** Android's key system (Widevine): made at the first such video beside its indexes (its service starts when it is
+     * first asked for: 1.7 s of a start on the emulator) and kept for the app's run, as the page's MediaKeys on webOS
+     * (keys.ts); each video's key sessions are its own (null: none made yet) */
+    private volatile FrameworkMediaDrm keySystem;
+    /** (its own lock: making it takes the service's start, which the player's own, build and destroy, must not wait for) */
+    private final Object keySystemLock = new Object();
+    /** The licences asked of the page and not answered yet, by their number (askLicence) */
+    private final Map<Integer, Answer> answers = new ConcurrentHashMap<>();
+    private final AtomicInteger asks = new AtomicInteger();
     /** A live stream's index (null: a video), and whether the player was stood at the end of one that has ended */
     private Numbered live;
     private boolean playedOut;
@@ -192,6 +223,15 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             session.close();
             session = null;
         }
+        if (otf != null) {
+            otf.close();
+            otf = null;
+        }
+        indexing = false;
+        // (a licence still waited for: no more)
+        for (Answer answer : answers.values()) {
+            answer.done.countDown();
+        }
         if (live != null) {
             live.end(false);
             live = null;
@@ -218,6 +258,15 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             player.release();
             player = null;
         }
+        // (on a thread of its own: one being made holds its lock for the service's start)
+        new Thread(() -> {
+            synchronized (keySystemLock) {
+                if (keySystem != null) {
+                    keySystem.release();
+                    keySystem = null;
+                }
+            }
+        }, "bolli-keys-release").start();
     }
 
     /** The player itself, on whichever thread comes first (the one of its own a moment after the app's start, or the
@@ -404,6 +453,10 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             return "expired";
         }
         int kind = error.errorCode / 1000;
+        // (the key system's: the licence refused, or the device's keys: YouTube's player is the way left)
+        if (kind == 6) {
+            return "protection";
+        }
         return kind == 2 ? "network" : kind == 3 ? "stream" : kind == 4 || kind == 5 ? "media" : "player";
     }
 
@@ -471,7 +524,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
      * loaded move then; never while it rests) */
     private void send() {
         long length = player.getDuration();
-        long position = player.getCurrentPosition();
+        long position = indexing ? indexingAtMs : player.getCurrentPosition();
         if (session != null) {
             session.at(position, player.isPlaying() ? player.getPlaybackParameters().speed : 0, loading.behindUs());
         }
@@ -493,7 +546,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         }
         StringBuilder s = new StringBuilder(256);
         s.append("window.BolliNative&&BolliNative.take({g:").append(load).append(",n:").append(done)
-                .append(",st:").append(out ? Player.STATE_ENDED : player.getPlaybackState())
+                .append(",st:").append(indexing ? Player.STATE_BUFFERING : out ? Player.STATE_ENDED : player.getPlaybackState())
                 .append(",pw:").append(playedOut || player.getPlayWhenReady() && player.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE ? 1 : 0)
                 .append(",pl:").append(player.isPlaying() ? 1 : 0)
                 .append(",pos:").append(position / 1000.0).append(",t:").append(System.currentTimeMillis())
@@ -623,6 +676,12 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             long startUs = Math.round(o.optDouble("at", 0) * 1000000);
             JSONObject stream = o.optJSONObject("live");
             JSONObject sabr = o.optJSONObject("sabr");
+            JSONObject drm = o.optJSONObject("drm");
+            if (drm != null) {
+                protectedStart(of, v, a, v.get(o.getInt("v")), a.get(o.getInt("a")), drm, startUs);
+                tell();
+                return;
+            }
             DataSource.Factory from;
             ChunkExtractor.Factory readers;
             if (stream != null) {
@@ -646,7 +705,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
                 readers = heads(of, startUs, asked);
             }
             player.setMediaSource(new DashMediaSource.Factory(new DefaultDashChunkSource.Factory(readers, from, 1), null)
-                    .setLoadErrorHandlingPolicy(onFailure).createMediaSource(Sent.manifest(v, a, Math.round(o.optDouble("length", 0) * 1000), live)),
+                    .setLoadErrorHandlingPolicy(onFailure).createMediaSource(Sent.manifest(v, a, Math.round(o.optDouble("length", 0) * 1000), live, null)),
                     startUs / 1000);
             player.prepare();
             step("asked");
@@ -656,6 +715,149 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             failureText = String.valueOf(e);
         }
         tell();
+    }
+
+    /** A copy-protected video (the page's drm: Otf), load `of`: its formats' indexes read from their init pieces first,
+     * on threads of their own (picture and sound at once), then it is described and played as any video, its pieces
+     * decrypted by Android's key system with the licences the page asks for (askLicence) */
+    private void protectedStart(int of, List<Sent> v, List<Sent> a, Sent picture, Sent sound, JSONObject drm, long startUs) throws JSONException {
+        Otf by = new Otf(agent, drm);
+        otf = by;
+        indexing = true;
+        indexingAtMs = startUs / 1000;
+        // (the video before stops now, not once these indexes are in: up to the server's hold, some 3 s)
+        player.clearMediaItems();
+        String licences = Long.toHexString(RANDOM.nextLong());
+        step("protected: init pieces");
+        new Thread(() -> {
+            IOException[] failed = { null };
+            Thread other = new Thread(() -> {
+                try {
+                    by.index(sound);
+                } catch (IOException e) {
+                    failed[0] = e;
+                }
+            }, "bolli-otf-sound");
+            other.start();
+            // (the key system meanwhile, the first time: no request, the device's own)
+            FrameworkMediaDrm[] made = { keySystem };
+            Thread keys = made[0] != null ? null : new Thread(() -> made[0] = keySystem(), "bolli-otf-keys");
+            if (keys != null) {
+                keys.start();
+            }
+            IOException e = null;
+            try {
+                by.index(picture);
+            } catch (IOException got) {
+                e = got;
+            }
+            // (all three in before anything is told: a failure of the picture's is not the key system's, still made)
+            try {
+                other.join();
+                if (keys != null) {
+                    keys.join();
+                }
+            } catch (InterruptedException got) {
+                Thread.currentThread().interrupt();
+                e = e != null ? e : new InterruptedIOException("let go");
+            }
+            IOException why = e != null ? e : failed[0];
+            FrameworkMediaDrm system = made[0];
+            main.post(() -> {
+                if (load != of || otf != by) {
+                    return;
+                }
+                indexing = false;
+                if (why != null) {
+                    failure = refused(why) == 403 ? "expired" : why instanceof Otf.Unreadable ? "stream" : "network";
+                    failureText = String.valueOf(why);
+                    tell();
+                } else if (system == null) {
+                    failure = "protection";
+                    failureText = "Android's key system (Widevine) could not be made";
+                    tell();
+                } else {
+                    protectedPlay(of, v, a, picture, by, licences, system);
+                }
+            });
+        }, "bolli-otf").start();
+    }
+
+    /** The start (indexingAtMs: where the load starts, or where a seek during the indexes' reading went) goes to the
+     * start of the piece it lies in (a keyframe), as a jump does: the page is told the pieces' starts as the video's
+     * keyframes */
+    private void protectedPlay(int of, List<Sent> v, List<Sent> a, Sent picture, Otf by, String licences, FrameworkMediaDrm system) {
+        try {
+            Otf.Index index = by.indexed(picture);
+            starts = index.starts();
+            long atUs = index.startsUs[index.pieceAt(indexingAtMs * 1000)];
+            DefaultDrmSessionManager keys = new DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, new ExoMediaDrm.AppManagedProvider(system))
+                    .setMultiSession(true)
+                    .build(new Otf.Licences(request -> askLicence(of, licences, request)));
+            step("protected: indexes in");
+            player.setMediaSource(new DashMediaSource.Factory(new DefaultDashChunkSource.Factory(new BundledChunkExtractor.Factory(), () -> new Otf.Source(by, this), 1), null)
+                    .setDrmSessionManagerProvider(item -> keys)
+                    .setLoadErrorHandlingPolicy(onFailure)
+                    .createMediaSource(Sent.manifest(v, a, index.endUs() / 1000, null, by)), Sent.msAtOrAfter(atUs));
+            player.prepare();
+            step("asked");
+        } catch (RuntimeException e) {
+            // (what was read cannot be played: told as a file the player cannot read, as begin tells its own)
+            failure = "stream";
+            failureText = String.valueOf(e);
+        }
+        tell();
+    }
+
+    /** (on a thread of a start's) The key system, made the first time (null: the device has none it lets the app use) */
+    private FrameworkMediaDrm keySystem() {
+        synchronized (keySystemLock) {
+            if (keySystem == null && !gone) {
+                try {
+                    keySystem = FrameworkMediaDrm.newInstance(C.WIDEVINE_UUID);
+                } catch (UnsupportedDrmException e) {
+                    return null;
+                }
+            }
+            return keySystem;
+        }
+    }
+
+    /** A licence asked of the page and its answer (null: refused, or none came) */
+    private static final class Answer {
+        final CountDownLatch done = new CountDownLatch(1);
+        volatile byte[] bytes;
+    }
+
+    /** (on the key system's thread) A request of the key system's handed to the page for load `of`, which asks YouTube's
+     * licence service as the account (licences: this video's sessions' id there), and its answer waited for */
+    private byte[] askLicence(int of, String licences, byte[] request) throws IOException {
+        int n = asks.incrementAndGet();
+        Answer answer = new Answer();
+        answers.put(n, answer);
+        String body = Base64.encodeToString(request, Base64.NO_WRAP);
+        main.post(() -> {
+            if (load == of) {
+                web.evaluateJavascript("window.BolliNative&&BolliNative.licence&&BolliNative.licence(" + of + "," + n + ",'" + licences + "','" + body + "')", null);
+            } else {
+                answer.done.countDown();
+            }
+        });
+        try {
+            if (!answer.done.await(LICENCE_MS, TimeUnit.MILLISECONDS)) {
+                throw new IOException("no licence from the page in " + LICENCE_MS + " ms");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("let go");
+        } finally {
+            answers.remove(n);
+        }
+        if (answer.bytes == null) {
+            throw new IOException("no licence: YouTube's licence service refused, or the video was let go");
+        }
+        return answer.bytes;
     }
 
     /** A video's readers of its formats' heads, for load `of` starting at startUs.
@@ -817,6 +1019,12 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
                 sought = true;
                 on();
                 step("the page seeks to " + t);
+                // (a protected video whose indexes are still read: it starts there once they are in)
+                if (indexing) {
+                    indexingAtMs = Math.round(t * 1000);
+                    tell();
+                    return;
+                }
                 if (session != null) {
                     session.seek(Math.round(t * 1000));
                 }
@@ -880,6 +1088,26 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
                 revive();
                 tell();
             });
+        }
+
+        /** A licence the page asked YouTube for (askLicence's n): base64, '' where it was refused */
+        @JavascriptInterface
+        public void licensed(int n, String licence, String k) {
+            if (!key.equals(k)) {
+                return;
+            }
+            Answer answer = answers.get(n);
+            if (answer == null) {
+                return;
+            }
+            if (licence != null && !licence.isEmpty()) {
+                try {
+                    answer.bytes = Base64.decode(licence, Base64.DEFAULT);
+                } catch (IllegalArgumentException e) {
+                    // (none: told as refused)
+                }
+            }
+            answer.done.countDown();
         }
 
         /** New streams for the live stream playing by the account's (SABR: their address, config and client, as load

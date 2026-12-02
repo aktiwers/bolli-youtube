@@ -217,11 +217,17 @@ export class Cast {
             case 'pause':
                 p.pause();
                 break;
+            // (for the video open: nothing while none is, as Next and Previous; a phone's Pause and Play the player
+            // takes itself, for a video waiting for the app's return too)
             case 'seekTo':
-                p.seekTo(parseFloat(f.currentTime || f.newTime) || 0);
+                if (now) {
+                    p.seekTo(parseFloat(f.currentTime || f.newTime) || 0);
+                }
                 break;
             case 'stopVideo':
-                p.stop();
+                if (now) {
+                    p.stop();
+                }
                 break;
             case 'next':
                 if (now) {

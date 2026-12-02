@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Vaizdo grotuvas su AndroidX Media3 ir OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Šriftai Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans ir VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Sukurta ne YouTube ar Google",
-  "Last problems:": "Paskutinės problemos:",
   "Link TV & phone": "Susieti TV ir telefoną",
   "Account & phone": "Paskyra ir telefonas",
   "Subtitles: more languages": "Subtitrai: daugiau kalbų",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "tokiu garsumu, kokiu yra pats vaizdo įrašas",
   "this device cannot decode HDR video": "šis įrenginys negali dekoduoti HDR vaizdo įrašų",
   "needs Android's video player, which is off": "reikia Android vaizdo grotuvo, kuris išjungtas",
-  "not available in this version of the app": "nepasiekiama šioje programos versijoje"
+  "not available in this version of the app": "nepasiekiama šioje programos versijoje",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Kas pastaruoju metu nepavyko. Norėdami pranešti apie problemą, nufotografuokite šį puslapį: jame nerodomi jokie paskyros duomenys.",
+  "Nothing has gone wrong since the app started.": "Nuo programos paleidimo niekas nesutriko.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube čia leidžia vaizdo įrašus tik prisijungus prie paskyros (botų patikra).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google nepriėmė kodo ({1}). Štai naujas.",
+  "YouTube refused the search ({1}).": "YouTube atmetė paiešką ({1}).",
+  "Error log": "Klaidų žurnalas",
+  "More detail": "Išsamiau",
+  "This video plays only at normal speed": "Šis vaizdo įrašas leidžiamas tik įprasta sparta"
 }

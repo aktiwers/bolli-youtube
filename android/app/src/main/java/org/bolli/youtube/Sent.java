@@ -81,7 +81,7 @@ final class Sent {
         fps = (float) o.optDouble("fps", 0);
         bitrate = o.optInt("bitrate");
         length = o.optLong("length");
-        // (a live stream's formats have neither: each segment is a file of its own)
+        // (a live stream's formats have neither, each segment a file of its own; nor a protected one's: Otf)
         JSONArray init = o.optJSONArray("init");
         JSONArray at = o.optJSONArray("index");
         initStart = init != null ? init.getLong(0) : 0;
@@ -154,7 +154,7 @@ final class Sent {
         return Math.max(PIECE_MIN, Math.min(PIECE_MAX, (long) (bitrate / 8.0 * PIECE_S)));
     }
 
-    private Representation representation(Numbered live) {
+    private Representation representation(Numbered live, Otf otf) {
         Format.Builder format = new Format.Builder().setId(id()).setContainerMimeType(container)
                 .setSampleMimeType(MimeTypes.getMediaMimeType(codecs)).setCodecs(codecs).setAverageBitrate(bitrate);
         if (video) {
@@ -169,6 +169,9 @@ final class Sent {
         }
         if (live != null) {
             return live.representation(format.build(), this);
+        }
+        if (otf != null) {
+            return otf.track(format.build(), this);
         }
         RangedUri init = new RangedUri("", initStart, initEnd - initStart + 1);
         return Representation.newInstance(0, format.build(), Collections.singletonList(new BaseUrl(address())),
@@ -188,23 +191,24 @@ final class Sent {
                 .setColorTransfer(pq ? C.COLOR_TRANSFER_ST2084 : C.COLOR_TRANSFER_HLG).build();
     }
 
-    private static AdaptationSet set(long id, int type, List<Sent> formats, Numbered live) {
+    private static AdaptationSet set(long id, int type, List<Sent> formats, Numbered live, Otf otf) {
         List<Representation> representations = new ArrayList<>();
         for (Sent f : formats) {
-            representations.add(f.representation(live));
+            representations.add(f.representation(live, otf));
         }
         return new AdaptationSet(id, type, representations, Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
     }
 
     /** A video of lengthMs (0: not known) as one period with its video formats and its audio ones; a live stream's
-     * (live: its index) with its segments by that index and the length that tells */
-    static DashManifest manifest(List<Sent> videos, List<Sent> audios, long lengthMs, Numbered live) {
+     * (live: its index) with its segments by that index and the length that tells; a copy-protected video's (otf: its
+     * formats' indexes read) with its pieces by their indexes */
+    static DashManifest manifest(List<Sent> videos, List<Sent> audios, long lengthMs, Numbered live, Otf otf) {
         if (live != null) {
             lengthMs = live.lengthMs();
         }
         List<AdaptationSet> sets = new ArrayList<>();
-        sets.add(set(0, C.TRACK_TYPE_VIDEO, videos, live));
-        sets.add(set(1, C.TRACK_TYPE_AUDIO, audios, live));
+        sets.add(set(0, C.TRACK_TYPE_VIDEO, videos, live, otf));
+        sets.add(set(1, C.TRACK_TYPE_AUDIO, audios, live, otf));
         return new DashManifest(C.TIME_UNSET, lengthMs > 0 ? lengthMs : C.TIME_UNSET, 0, false, C.TIME_UNSET, C.TIME_UNSET, C.TIME_UNSET,
                 C.TIME_UNSET, null, null, null, null, Collections.singletonList(new Period(null, 0, sets)));
     }

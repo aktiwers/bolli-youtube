@@ -13,16 +13,21 @@
 // not watch (age check, members only) are fetched as the account
 // (sabrStreams: the signed-in TV client, formats via SABR only:
 // player/sabr-engine.ts); playableStreams tries that first if Settings say so.
+// Videos made for kids, which VISIONOS refuses, come from YouTube's iOS
+// producer client (IOS): a guest's at once, after the account's way where
+// one is signed in.
 
 import { fakedStreams } from '../core/fake-net.js';
 import { ABORTED, abortSent, getText, HttpError } from '../core/http.js';
 import { language, tr } from '../core/i18n.js';
 import { android, AndroidShell, nativeLayer } from '../core/platform.js';
+import { problem, rawOf, wasTold } from '../core/problems.js';
 import { forget, load, save } from '../core/store.js';
+import { dayMonth, localClock } from '../core/time.js';
 import { Ended, paramBytes, text } from './feed.js';
 import { languageOrder, subtitleLanguages, trackName } from './languages.js';
 import { prefs } from './prefs.js';
-import { forgetScript, playerScript, playerSts, scriptAtHand } from './player-script.js';
+import { forgetScript, PlayerScript, playerScript, playerSts, scriptAtHand } from './player-script.js';
 import { SabrClient } from './sabr.js';
 import { pace, pacedVideos } from '../player/pace.js';
 import { forgetOnesie, onesie, prepareOnesie } from './onesie.js';
@@ -46,6 +51,22 @@ var CLIENT = {
 };
 /** VISIONOS's number (X-YouTube-Client-Name) */
 var CLIENT_NAME = '101';
+/** YouTube's iOS producer client (as yt-dlp asks it for a guest since 2026-11-19, Grayjay too): one request, plain
+ * URLs, no player script, as VISIONOS; it plays videos made for kids, which VISIONOS refuses as unplayable ("This video
+ * is not available": GitHub issue 12, where the account's way had no Onesie key either). H.264 and AAC only, up to
+ * 1080p60: asked only for what VISIONOS refuses so */
+var IOS = {
+    clientName: 'IOS_PRODUCER',
+    clientVersion: '0.147.945',
+    deviceMake: 'Apple',
+    deviceModel: 'iPhone16,2',
+    userAgent: 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    osName: 'iPhone',
+    osVersion: '18.3.2.22D82',
+    timeZone: 'UTC',
+    utcOffsetMinutes: 0
+};
+var IOS_NAME = '92';
 /** The name a video's guest /player requests are sent under (before its id), by which they can be aborted (askAnew) */
 var ASKED = 'streams ';
 /** Order of subtitle kinds within a language */
@@ -59,9 +80,10 @@ export interface Range {
 export interface Format {
     itag: number;
     url: string;
-    /** For Media Source: 'video/mp4; codecs="avc1.64002A"'; an HDR format's with its range after it as TVs' Media
-     * Sources name it ('video/webm; codecs="vp9.2"; eotf=smpte2084': eotfOf), so every comparison of kinds (kindOf)
-     * tells HDR from SDR, and HDR10 from HLG */
+    /** For Media Source: 'video/mp4; codecs="avc1.64002A"'; an HDR format's with its range after it as LG's Chrome 38
+     * names it ('video/webm; codecs="vp9.2"; eotf=smpte2084': eotfOf), so every comparison of kinds (kindOf) tells
+     * HDR from SDR, and HDR10 from HLG. A Media Source that takes an HDR format under another name is given that one
+     * where a buffer is made (sourceMime) */
     mime: string;
     width: number;
     height: number;
@@ -161,6 +183,11 @@ export interface Streams {
     hasUpscaled: boolean;
     /** The other method failed for this video (playableStreams): no point retrying it */
     only?: boolean;
+    /** They came from the iOS client (a video made for kids): their renewal asks it again (streamsBy) */
+    ios?: boolean;
+    /** Copy-protected formats alone came for the account, played through the device's own key system (drmHere,
+     * player/drm-engine.ts): what their pieces and licence are asked with */
+    drm?: Drm;
     /** YouTube's paid promotion notice and how long to show it at the start (ms) */
     paid?: { text: string; ms: number };
     /** The seek preview's frames (null: none, as for a live stream) */
@@ -236,6 +263,13 @@ export interface NoStreams {
     /** Both ways failed, at least one of them not by YouTube's word on the video but by its request (streamsFailure):
      * what that failed by, the one most worth asking again first ('no answer', 'http', 'refused') */
     failed?: string;
+    /** VISIONOS refused it as unplayable (made for kids) and the iOS client was not asked: an account is signed in, its
+     * way goes first, or it was a tile's length lookup. playableStreams asks the iOS client where the account's way
+     * fails too */
+    iosLeft?: boolean;
+    /** A tile's length lookup's refusal (iosLeft) where nobody is signed in: a start of the same video asks for itself
+     * (a guest's start asks the iOS client at once: keep) */
+    lookup?: boolean;
 }
 
 /** The visitor id: the stored one while recent (unless fresh), else a new one */
@@ -287,13 +321,16 @@ var BACK_STUCK_MS = 5000;
 var TRACKING_MS = 10 * 60 * 1000;
 var TRACKING_MAX = 4;
 /** at: when it was asked, or answered once done */
-var kept: { id: string; sabr: boolean; at: number; streams: Promise<Streams>; got: Streams | null }[] = [];
+var kept: { id: string; sabr: boolean; at: number; streams: Promise<Streams>; got: Streams | null; lookup?: boolean }[] = [];
 
-/** A video's streams as a guest (cached for KEEP_MS; fresh: asked anew, past the cache); rejects with NoStreams */
-export function streams(id: string, fresh?: boolean): Promise<Streams> {
+/** A video's streams as a guest (cached for KEEP_MS; fresh: asked anew, past the cache); rejects with NoStreams.
+ * how: 'ios', of the iOS client (streams that came from it, renewed); 'lookup', for a tile's length alone, which a
+ * refusal names too: the iOS client is left (iosLeft), not asked */
+export function streams(id: string, fresh?: boolean, how?: 'ios' | 'lookup'): Promise<Streams> {
     // (while the bot check is known, the ask that finds out whether it still holds is one request, with a new
     // visitor id at once: not the refusal first and then that)
-    return keep(id, false, function () { return ask(id, !!botKnown()); }, fresh);
+    var lookup = how === 'lookup';
+    return keep(id, false, function () { return ask(id, !!botKnown(), how === 'ios' || iosNow(id), lookup); }, fresh, lookup);
 }
 
 /** A video's streams as the account (askSigned; cached like streams; reloadToken: a reload's); rejects with NoStreams */
@@ -301,9 +338,10 @@ export function sabrStreams(id: string, reloadToken?: string, fresh?: boolean): 
     return keep(id, true, function () { return askSigned(id, reloadToken || ''); }, fresh);
 }
 
-/** A video's streams by one method: the account's (sabr; token: a reload's, if any), else a guest's */
-export function streamsBy(id: string, sabr: boolean, token: string, fresh?: boolean): Promise<Streams> {
-    return sabr ? sabrStreams(id, token, fresh) : streams(id, fresh);
+/** A video's streams by one method: the account's (sabr; token: a reload's, if any), else a guest's (ios: of the iOS
+ * client, for streams that came from it) */
+export function streamsBy(id: string, sabr: boolean, token: string, fresh?: boolean, ios?: boolean): Promise<Streams> {
+    return sabr ? sabrStreams(id, token, fresh) : streams(id, fresh, ios ? 'ios' : undefined);
 }
 
 /** The guest path worked lately where SABR failed for reasons not the video's own: it goes first until this time,
@@ -374,6 +412,7 @@ export function addressSeen(url: string): void {
     if (b && b.wait && b.from && b.from.length && b.from.indexOf(now) < 0) {
         bot = { at: b.at, wait: 0, from: b.from };
         save(BOT_KEY, bot);
+        problem('info', 'streams', 'another address than YouTube\'s bot check refused at: a guest\'s request is tried at the next start');
     }
 }
 
@@ -400,6 +439,9 @@ function botRefusedNow(): void {
     var from = (before && before.from || []).filter(function (a) { return a !== address; });
     bot = { at: Date.now(), wait: before && before.wait ? Math.min(BOT_MOST_MS, before.wait * 2) : BOT_MS, from: (address ? from.concat([address]) : from).slice(-FROM) };
     save(BOT_KEY, bot);
+    // (what the app works around is told too: the Error log)
+    problem('warn', 'streams', 'YouTube\'s bot check refuses a guest\'s requests here: the account\'s streams first, a guest\'s tried again in ' + Math.round(bot.wait / 60000) + ' min',
+        'status LOGIN_REQUIRED · bot check · wait ' + bot.wait + ' ms · refused at ' + (bot.from || []).length + ' address(es)');
 }
 
 /** The guest path's streams came, or SABR going first for the check failed: it is no reason for SABR first any more */
@@ -407,6 +449,7 @@ export function botGone(): void {
     if (botKnown()) {
         bot = null;
         forget(BOT_KEY);
+        problem('info', 'streams', 'YouTube\'s bot check is no longer taken to be on: a guest\'s requests are made as ever');
     }
 }
 
@@ -421,6 +464,25 @@ export function sabrFirstNow(sabrFirst: boolean, id?: string): boolean {
         return true;
     }
     return Date.now() < learnedUntil ? false : botOn() || sabrFirst;
+}
+
+/** What decides how a video's streams are asked now, in words for the head of the Error log's page (a state, not a
+ * failure: YouTube's bot check may be on for days while nothing fails, as nothing it would refuse is asked). Read as
+ * the page opens: nothing is asked for it */
+export function routeState(): string[] {
+    var now = Date.now();
+    var state: string[] = [];
+    var b = botKnown();
+    if (b) {
+        var left = b.at + b.wait - now;
+        state.push('YouTube\'s bot check refused a guest\'s request here on ' + dayMonth(b.at) + ' ' + localClock(b.at) + ': one is tried again ' +
+            (left > 0 && now >= b.at ? 'in ' + Math.ceil(left / 60000) + ' min' : 'at the next start'));
+    }
+    if (now < learnedUntil) {
+        state.push('the account\'s streams failed where a guest\'s played: a guest\'s first for ' + Math.ceil((learnedUntil - now) / 60000) + ' more min');
+    }
+    state.push('a video\'s streams are asked first ' + (sabrFirstNow(signedInFirst()) ? 'as the account (signed in)' : 'as a guest'));
+    return state;
 }
 
 /** Whether a live stream that SABR's streams came for first (s, by sabr) is asked of the guest path too, its streams
@@ -438,6 +500,31 @@ function signedInOnlyNow(id: string): boolean {
     return !!at && Date.now() - at < LEARNED_MS;
 }
 
+/** Videos the iOS client played (made for kids: VISIONOS refuses them as unplayable), and when: for LEARNED_MS the
+ * guest's way asks the iOS client for them at once (a start again or a preload: no VISIONOS refusal first; a renewal
+ * goes by its streams' own mark, Streams.ios, whenever it comes) */
+var iosOnly: { [id: string]: number } = {};
+
+function iosNow(id: string): boolean {
+    var at = iosOnly[id];
+    return !!at && Date.now() - at < LEARNED_MS;
+}
+
+/** Video id marked as the iOS client's (on) or no longer */
+function iosLearned(id: string, on: boolean): void {
+    var now = Date.now();
+    for (var other in iosOnly) {
+        if (now - iosOnly[other] >= LEARNED_MS) {
+            delete iosOnly[other];
+        }
+    }
+    if (on) {
+        iosOnly[id] = now;
+    } else {
+        delete iosOnly[id];
+    }
+}
+
 /** The method (sabr or as a guest) played where the other failed (why: the other's reason, if known; none: the
  * player's ladder switched methods for a start that did not move). SABR goes first for every video only after the bot
  * check (botRefused: for BOT_MS, longer after each refusal in a row, kept over a start of the app), and for one video
@@ -451,6 +538,7 @@ export function learnMethod(sabr: boolean, why?: NoStreams, id?: string): void {
         botRefusedNow();
     } else if (!sabr && !video) {
         learnedUntil = now + LEARNED_MS;
+        problem('warn', 'streams', 'the account\'s streams failed where a guest\'s played: a guest\'s first for ' + LEARNED_MS / 60000 + ' min');
     } else if (sabr && id && video) {
         for (var other in signedInOnly) {
             if (now - signedInOnly[other] >= LEARNED_MS) {
@@ -468,9 +556,114 @@ export function aboutTheVideo(e: NoStreams): boolean {
 }
 
 /** A refusal only YouTube's player may get past: paid (bought, rented, Premium) or members-only, by YouTube's reason
- * (the first way's, else the one for the log). Offered to the viewer, never handed over (own-player.ts giveUp) */
+ * (the first way's, else the one for the log), or formats that came copy-protected alone (protectedOnly). Offered to
+ * the viewer, never handed over (own-player.ts giveUp) */
 export function onlyYouTubePlays(e: NoStreams): boolean {
-    return /\b(members?|premium|purchase[sd]?|payment|rent(al|ed)?|paid)\b/i.test(e.first || e.reason || '');
+    return protectedOnly(e) || /\b(members?|premium|purchase[sd]?|payment|rent(al|ed)?|paid)\b/i.test(e.first || e.reason || '');
+}
+
+/** Which refusal leads where both ways failed (e: the first way's, other: the second's): the first's; but the
+ * second's where that alone is one only YouTube's player may get past (the viewer is offered it, whatever the first
+ * way was refused for: the bot check, an age check), or where the first is SABR having no stream for a live one,
+ * which says nothing of the video */
+export function leading(e: NoStreams, other: NoStreams): NoStreams {
+    return onlyYouTubePlays(other) && !onlyYouTubePlays(e) || e.status === 'NO_SABR' && !!other.reason ? other : e;
+}
+
+/** A video the account got in copy-protected formats alone: what its pieces and its licence are asked with
+ * (player/drm-engine.ts, player/keys.ts) */
+export interface Drm {
+    /** The video's id, and the licence service's word for it (the reply's drmParams) */
+    id: string;
+    params: string;
+    /** The client version the pieces are asked with (the reply's client's), and the playback's id (cpn) */
+    cver: string;
+    cpn: string;
+    /** When the reply came (ms): the media server holds a playback's first pieces about 3 s counted from then */
+    at: number;
+}
+
+/** Whether this device plays copy-protected formats itself: a browser with the standard key system interface and
+ * Media Source (webOS 3 and later; webOS 1-2 have neither key interface); on Android its own player, where it is on in
+ * Settings and the APK's shell has a key system's way (android/native.ts drm: Android's Widevine; the web view's
+ * refuses the key system, seen 2026-12-01 on the emulator: such a video goes to YouTube's player there, as before) */
+export function drmHere(): boolean {
+    if (android()) {
+        var layer = nativeLayer() as { drm?: boolean } | undefined;
+        return !!layer && !!layer.drm && prefs().nativePlayer;
+    }
+    var nav = typeof navigator === 'undefined' ? null : navigator as unknown as { requestMediaKeySystemAccess?: unknown };
+    return !!nav && typeof nav.requestMediaKeySystemAccess === 'function' && typeof MediaSource !== 'undefined';
+}
+
+/** Whether every format of a protected reply has an address of its own (as most have: played here). A reply whose
+ * addresses the player script has to sign (signatureCipher: Vevo's music videos, seen 2026-12-01) is held by the media
+ * server past every try: YouTube's player plays those, as before */
+function ownAddresses(reply: any): boolean {
+    return (reply.streamingData.adaptiveFormats as any[]).every(function (f) { return !!f.url; });
+}
+
+/** A protected reply's format the device's key system takes: H.264 and VP9 pictures and AAC sound with an address;
+ * not in HDR (the licence is asked for the SDR feature: keys.ts; an HDR one not tried on the TV yet) */
+export function drmPlayable(f: any): boolean {
+    return !!f.drmFamilies && !!f.url && /^(video\/mp4; codecs="avc1|video\/webm; codecs="vp0?9[".]|audio\/mp4; codecs="mp4a\.40\.2")/.test(f.mimeType || '') &&
+        !eotfOf(f) && shown(f) && supported(f);
+}
+
+/** A format's length (ms) as its address tells it (dur, s), else the video's (s): a protected format names none */
+export function addressLength(url: string, length: number): number {
+    return Math.round((+((/[?&]dur=([0-9.]+)/.exec(url) || [])[1]) || length) * 1000);
+}
+
+/** url with its n transformed by the player script (transforms: those asked already, by n: the formats of a reply
+ * share one as a rule) */
+function withN(url: string, script: PlayerScript, transforms: { [n: string]: Promise<string> }): Promise<string> {
+    var n = (/[?&]n=([^&]*)/.exec(url) || [])[1];
+    if (!n) {
+        return Promise.resolve(url);
+    }
+    var asked = transforms[n] = transforms[n] || script.n(decodeURIComponent(n));
+    return asked.then(function (changed: string) {
+        return url.replace(/([?&]n=)[^&]*/, '$1' + encodeURIComponent(changed));
+    });
+}
+
+/** A protected reply's streams (drmHere, ownAddresses): each address's n transformed, as every address the player is
+ * given, its formats' lengths from their addresses where the reply names none; rejects as SABR_SCRIPT where the
+ * transform fails */
+function protectedStreams(id: string, reply: any, script: PlayerScript, cver: string): Promise<Streams> {
+    var transforms: { [n: string]: Promise<string> } = {};
+    var formats: any[] = reply.streamingData.adaptiveFormats;
+    var length = +(reply.videoDetails && reply.videoDetails.lengthSeconds) || 0;
+    return Promise.all(formats.map(function (f) {
+        f.approxDurationMs = f.approxDurationMs || String(addressLength(f.url, length));
+        return withN(f.url, script, transforms).then(function (url) {
+            f.url = url;
+        });
+    })).then(function () {
+        var s = streamsOf(reply, true, drmPlayable);
+        s.drm = { id: id, params: reply.streamingData.drmParams || '', cver: cver, cpn: newCpn(), at: Date.now() };
+        return s;
+    }, function (e: Error) {
+        throw { status: 'SABR_SCRIPT', reason: e.message } as NoStreams;
+    });
+}
+
+/** Whether a /player reply has formats and every one of them copy-protected (drmFamilies: Widevine, PlayReady), which
+ * only YouTube's own player decodes. YouTube sends some accounts' TV clients most videos so, an experiment of its own
+ * that comes and goes (yt-dlp issue 12563; the owner's account on 2026-12-01: 14 of 17 videos, "Me at the zoo" among
+ * them), while a guest gets the same videos unprotected */
+export function protectedAlone(reply: any): boolean {
+    var formats: any[] = reply.streamingData && reply.streamingData.adaptiveFormats || [];
+    return formats.length > 0 && formats.every(function (f) { return !!f.drmFamilies; });
+}
+
+/** A refusal that is YouTube's copy protection on every format the account was given (askSigned: the status
+ * PROTECTED is the app's own word for it). A guest's streams are asked for in their place, as after any failure of
+ * the account's (playableStreams); where those do not come either, only YouTube's player plays the video, and it
+ * is offered (onlyYouTubePlays) */
+export function protectedOnly(e: NoStreams): boolean {
+    return e.status === 'PROTECTED';
 }
 
 /** Removed, or a live stream not live yet: no method plays it, nor YouTube's player */
@@ -511,8 +704,8 @@ export function firstStreams(id: string): Promise<Streams> {
 }
 
 /** A video's streams for the own player: as a guest, else via SABR (age check, members only); sabrFirst reverses
- * the order, as does the method that worked lately (sabrFirstNow). If both fail, rejects with the first reason (and the
- * other's), or the TV client's where both were refused alike (refused). With asking (a viewer waiting), each method's
+ * the order, as does the method that worked lately (sabrFirstNow). If both fail, rejects with the leading reason (the
+ * first's as a rule: leading; and the other's), or the TV client's where both were refused alike (refused). With asking (a viewer waiting), each method's
  * request is asked again if it hangs (patient), and the other method asked only while asking says they are still
  * wanted (asking(sabr, again): the method about to be asked, and whether as a hanging request's ask again). */
 export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking): Promise<Streams> {
@@ -526,6 +719,16 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking)
     return by(sabr).then(function (s) {
         if (signedIn) {
             return onlyBy(s);
+        }
+        // (the account's copy-protected, played through the device's keys: a guest's unprotected streams first where a
+        // guest is let in, their start the quicker; not while the bot check is known to refuse them)
+        if (s.drm && !botOn() && !(asking && !asking(false, false))) {
+            // (the guest's not marked as the only way: the account's played here, and the ladder may go back to them;
+            // a refusal learned as the live branch's is)
+            return by(false).then(null, function (e: NoStreams) {
+                learnMethod(true, e, id);
+                return onlyBy(s);
+            });
         }
         // A live stream by SABR first: the guest's where YouTube gives it (guestLiveToo: as before SABR played one,
         // when it answered "no SABR stream" and the guest path was asked), the account's kept for where it is
@@ -549,30 +752,66 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking)
         if (noneCanPlay(e) || noAnswer(e) || letGo(e) || asking && !asking(!sabr, false)) {
             throw e;
         }
+        var kept = protectedOnly(e);
+        // (nor a guest's, ahead of a start, for a video the account got copy-protected while the bot check is known
+        // to refuse a guest here: a request for a refusal, twice over, at every tile the focus rests on. A viewer's
+        // start asks it: the check lets some videos through)
+        if (kept && sabr && !asking && botOn()) {
+            throw e;
+        }
         // (SABR, first for the bot check, failed for a reason not the video's: nobody signed in any more, its script:
-        // the starts after this one go by Settings again, not each by a SABR request that fails)
-        if (sabr && !aboutTheVideo(e)) {
+        // the starts after this one go by Settings again, not each by a SABR request that fails. Not for formats
+        // that came copy-protected: the account's way answered, and the check is as known as before)
+        if (sabr && !aboutTheVideo(e) && !kept) {
             botGone();
         }
         return by(!sabr).then(function (s) {
+            // (the iOS client's, as a video VISIONOS refused and the iOS client played lately is asked of it at once:
+            // the way of such a video, told as the both-failed way's is, and nothing learned for other videos)
+            if (s.ios) {
+                problem('info', 'streams', id + ': ' + (sabr ? 'the account\'s streams' : 'a guest\'s streams') + ' did not come (' + refusal(e) + '): the iOS client\'s came');
+                return onlyBy(s);
+            }
+            // (the first way's failure worked around: told all the same. A refusal about the video itself, an age
+            // check or members only, is the way of such a video and no failure of the app's; whether it then
+            // plays is not this place's to say: a tile's rest asks here too)
+            problem(aboutTheVideo(e) ? 'info' : 'warn', 'streams', id + ': ' + (sabr ? 'the account\'s streams' : 'a guest\'s streams') + ' did not come (' + refusal(e) + '): ' +
+                (sabr ? 'a guest\'s' : 'the account\'s') + ' came', rawOf(e));
             learnMethod(!sabr, e, id);
             return onlyBy(s);
         }, function (other: NoStreams) {
-            // Refused alike, as YouTube's player would be: the TV client's reason, as that player shows it (with the
-            // guest's details of an ended live stream)
-            var tv = sabr ? e : other;
-            var guest = sabr ? other : e;
-            if (tv.asYouTube && guest.status === tv.status) {
-                throw { status: tv.status, reason: tv.reason, refused: true, ended: guest.ended } as NoStreams;
+            // (made for kids: refused to the guest's client, and the account's way failed too, its key or its sign-in:
+            // the iOS client's, patiently as each way, fresh: not a guest's ask on its way, a preload's, which VISIONOS
+            // refuses alike; not once the viewer has gone)
+            if ((sabr ? other : e).iosLeft && !(asking && !asking(false, false))) {
+                var told = id + ': refused to VISIONOS as unplayable, the account\'s streams did not come (' + refusal(sabr ? e : other) + ')';
+                var ios = function (): Promise<Streams> { return streams(id, true, 'ios'); };
+                return (asking ? patient(ios, function () { return asking(false, true); }, stuckFor(false)) : ios()).then(function (s) {
+                    problem('info', 'streams', told + ': the iOS client\'s came');
+                    return onlyBy(s);
+                }, function (refused: NoStreams) {
+                    problem('info', 'streams', told + ', nor the iOS client\'s (' + refusal(refused) + ')');
+                    throw bothFailed(e, other, sabr);
+                });
             }
-            var by = [streamsFailure(e), streamsFailure(other)];
-            // (SABR having no stream for a live one says nothing of the video: the other way's reason leads, as
-            // members-only, which YouTube's player is offered for, and as the viewer is told)
-            var lead = e.status === 'NO_SABR' && other.reason ? other : e;
-            throw { status: lead.status, first: lead.reason, reason: e.reason + (other.reason ? ' (' + (sabr ? 'as a guest' : 'SABR') + ': ' + other.reason + ')' : ''),
-                failed: ['no answer', 'http', 'refused'].filter(function (one) { return by.indexOf(one) >= 0; })[0] } as NoStreams;
+            throw bothFailed(e, other, sabr);
         });
     });
+}
+
+/** What both ways failing is told as (e: the first way's failure, other: the second's; sabr: the first was the
+ * account's). Refused alike, as YouTube's player would be: the TV client's reason, as that player shows it (with the
+ * guest's details of an ended live stream); else the leading refusal with both reasons, and what a request failed by */
+function bothFailed(e: NoStreams, other: NoStreams, sabr: boolean): NoStreams {
+    var tv = sabr ? e : other;
+    var guest = sabr ? other : e;
+    if (tv.asYouTube && guest.status === tv.status) {
+        return { status: tv.status, reason: tv.reason, refused: true, ended: guest.ended } as NoStreams;
+    }
+    var by = [streamsFailure(e), streamsFailure(other)];
+    var lead = leading(e, other);
+    return { status: lead.status, first: lead.reason, reason: e.reason + (other.reason ? ' (' + (sabr ? 'as a guest' : 'SABR') + ': ' + other.reason + ')' : ''),
+        failed: ['no answer', 'http', 'refused'].filter(function (one) { return by.indexOf(one) >= 0; })[0] } as NoStreams;
 }
 
 /** s, or the other method's list (ask) where that has more for the device (fuller): asked once, not patiently, and
@@ -737,7 +976,7 @@ export function stuckFor(sabr: boolean): number {
     return sabr ? SABR_STUCK_MS : STUCK_MS;
 }
 
-function keep(id: string, sabr: boolean, asking: () => Promise<Streams>, fresh?: boolean): Promise<Streams> {
+function keep(id: string, sabr: boolean, asking: () => Promise<Streams>, fresh?: boolean, lookup?: boolean): Promise<Streams> {
     // (a TV test's answer in place of YouTube's, core/fake-net.ts: never kept)
     var faked = fakedStreams();
     if (faked) {
@@ -751,10 +990,21 @@ function keep(id: string, sabr: boolean, asking: () => Promise<Streams>, fresh?:
         if (had.got) {
             reread(had.got);
         }
+        // (a tile's length lookup on its way, taken by a start or a preload: its answer serves them, but where it left a
+        // guest's iOS client unasked (a video made for kids, VISIONOS's refusal in hand) that client is asked, once the
+        // lookup is out of the way)
+        if (!had.got && had.lookup && !lookup) {
+            return had.streams.then(null, function (e: NoStreams) {
+                if (!e.lookup) {
+                    throw e;
+                }
+                return keep(id, sabr, function () { return ask(id, false, true); });
+            });
+        }
         return had.streams;
     }
     var asked = asking();
-    var entry: typeof kept[0] = { id: id, sabr: sabr, at: now, streams: asked, got: null };
+    var entry: typeof kept[0] = { id: id, sabr: sabr, at: now, streams: asked, got: null, lookup: lookup };
     kept = kept.filter(function (k) { return !(k.id === id && k.sabr === sabr); }).concat([entry]).slice(-KEEP_COUNT);
     asked.then(function (s) {
         entry.at = Date.now();
@@ -1027,6 +1277,7 @@ function askSigned(id: string, reloadToken: string, restarted?: boolean): Promis
             if (playable.status !== 'OK' && asksRestart(playable)) {
                 if (Date.now() >= restartAfter) {
                     restartAfter = Date.now() + RESTART_AGAIN_MS;
+                    problem('warn', 'streams', 'YouTube asked its TV app to restart: its page is made anew and the streams asked again');
                     restartPage();
                     forgetScript();
                     forgetOnesie();
@@ -1059,16 +1310,23 @@ function askSigned(id: string, reloadToken: string, restarted?: boolean): Promis
             if (url) {
                 addressSeen(url);
             }
+            // (before SABR's own parts are looked for: said as what it is, not as a list with nothing for this TV in it,
+            // "no stream for this TV" with no other way asked)
+            if (protectedAlone(reply)) {
+                // (played through the device's own keys where it has them, else YouTube's player is offered, as before;
+                // a live stream too: drm-engine.ts plays videos alone)
+                if (!drmHere() || !ownAddresses(reply) || reply.videoDetails && reply.videoDetails.isLive) {
+                    throw { status: 'PROTECTED', reason: 'YouTube sent the account copy-protected formats only' } as NoStreams;
+                }
+                return protectedStreams(id, reply, script, as.clientVersion || own.clientVersion || '');
+            }
             var config = reply.playerConfig && reply.playerConfig.mediaCommonConfig && reply.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig &&
                 reply.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig.videoPlaybackUstreamerConfig;
             if (!url || !config) {
                 throw { status: 'NO_SABR', reason: 'no SABR stream' } as NoStreams;
             }
-            var n = (/[?&]n=([^&]*)/.exec(url) || [])[1];
-            return (n ? script.n(decodeURIComponent(n)) : Promise.resolve('')).then(function (changed: string) {
-                if (n) {
-                    url = url.replace(/([?&]n=)[^&]*/, '$1' + encodeURIComponent(changed));
-                }
+            return withN(url, script, {}).then(function (transformed: string) {
+                url = transformed;
                 var s = streamsOf(reply, true);
                 // (a live stream this device plays nothing of as one, no picture or no sound: the guest's way is asked)
                 if (reply.videoDetails && reply.videoDetails.isLive && (!s.live || !s.videos.length || !s.audios.length)) {
@@ -1086,7 +1344,13 @@ function askSigned(id: string, reloadToken: string, restarted?: boolean): Promis
             });
         });
     }).then(null, function (e: NoStreams | Error) {
-        throw noStreams(e);
+        var failure = noStreams(e);
+        // (once: an ask made again after a restart of YouTube's page ends here too, and is told by the one before
+        // it; nor a request's own failure, told where it was sent: api/youtube.ts failedFor)
+        if (!restarted && !wasTold(e)) {
+            problem('info', 'streams', id + ': the account\'s streams did not come: ' + refusal(failure), rawOf(failure));
+        }
+        throw failure;
     });
 }
 
@@ -1108,8 +1372,14 @@ function botCheck(playable: any): boolean {
 /** Whether e is YouTube's bot check ("Sign in to confirm you're not a bot"): a refusal of the guest path itself, for
  * every video alike while it lasts (seen 2026-11-27 for every signed-out client from one home's address, after two
  * days of test starts) */
-function botRefused(e: NoStreams): boolean {
+export function botRefused(e: NoStreams): boolean {
     return e.status === 'LOGIN_REQUIRED' && botCheck(e);
+}
+
+/** A refusal in words, for the Error log: YouTube's status and its own sentence (the first way's, where two failed) */
+export function refusal(e: NoStreams): string {
+    var said = e.first || e.reason;
+    return e.status + (said ? ' "' + said + '"' : '');
 }
 
 /** A failure as NoStreams: an HTTP or other error gets status HTTP and its message */
@@ -1117,11 +1387,13 @@ function noStreams(e: NoStreams | { message: string }): NoStreams {
     return (e as NoStreams).reason !== undefined ? e as NoStreams : { status: 'HTTP', reason: (e as { message: string }).message };
 }
 
-/** The guest's /player request for a video, its texts in language hl (CLIENT's: English, as its reasons are read here) */
-function askPlayer(id: string, visitorId: string, hl: string): Promise<any> {
+/** The guest's /player request for a video, its texts in language hl (CLIENT's: English, as its reasons are read here),
+ * as VISIONOS (or as the iOS client: ios) */
+function askPlayer(id: string, visitorId: string, hl: string, ios?: boolean): Promise<any> {
+    var as: { [name: string]: unknown } = ios ? IOS : CLIENT;
     var client: { [name: string]: unknown } = { visitorData: visitorId };
-    for (var name in CLIENT) {
-        client[name] = (CLIENT as { [name: string]: unknown })[name];
+    for (var name in as) {
+        client[name] = as[name];
     }
     client.hl = hl;
     return postYouTubeJson<any>(PLAYER, {
@@ -1130,22 +1402,29 @@ function askPlayer(id: string, visitorId: string, hl: string): Promise<any> {
         playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
         contentCheckOk: true,
         racyCheckOk: true
-    }, { 'X-YouTube-Client-Name': CLIENT_NAME, 'X-YouTube-Client-Version': CLIENT.clientVersion, 'X-Goog-Visitor-Id': visitorId }, ASKED + id);
+    }, { 'X-YouTube-Client-Name': ios ? IOS_NAME : CLIENT_NAME, 'X-YouTube-Client-Version': String(as.clientVersion), 'X-Goog-Visitor-Id': visitorId }, ASKED + id);
 }
 
-/** Fetch a video's streams (again: retry with a new visitor id after a bot check) */
-function ask(id: string, again: boolean): Promise<Streams> {
+/** Fetch a video's streams as VISIONOS, or as the iOS client (ios) (again: retry with a new visitor id after a bot
+ * check). One VISIONOS refuses as unplayable (made for kids): a guest's from the iOS client at once; with an account
+ * signed in its way first, and for a tile's length (lookup) nothing more (iosLeft) */
+function ask(id: string, again: boolean, ios?: boolean, lookup?: boolean): Promise<Streams> {
     return visitor(again).then(function (visitorId) {
-        return askPlayer(id, visitorId, CLIENT.hl);
+        return askPlayer(id, visitorId, CLIENT.hl, ios);
     }).then(function (reply) {
         var playable = reply && reply.playabilityStatus || {};
         if (playable.status === 'OK') {
             botGone();
-            return streamsOf(reply);
+            var got = streamsOf(reply);
+            if (ios) {
+                got.ios = true;
+                iosLearned(id, true);
+            }
+            return got;
         }
         // A bot check (not an age check, private video etc.): retry with a new visitor id
         if (!again && botRefused(playable)) {
-            return ask(id, true);
+            return ask(id, true, ios, lookup);
         }
         // (a check that is known, found still on once its wait was over: its next wait begins here, whoever asked, a
         // tile's rest or a tile's length too: what is asked after it goes by SABR, not each to this refusal until a
@@ -1154,8 +1433,27 @@ function ask(id: string, again: boolean): Promise<Streams> {
             botRefusedNow();
         }
         var details = reply && reply.videoDetails || {};
-        throw { status: playable.status || 'NO_REPLY', reason: playable.reason || '', length: +details.lengthSeconds || undefined,
+        var failure = { status: playable.status || 'NO_REPLY', reason: playable.reason || '', length: +details.lengthSeconds || undefined,
             ended: details.isLiveContent && !details.isLive && details.title && details.channelId ? { id: id, title: details.title, channel: details.author || '', channelId: details.channelId } : undefined } as NoStreams;
+        if (ios) {
+            iosLearned(id, false);
+        }
+        // (not where its reason is the video's own, an age check, members only, paid, a country: no client gets past it)
+        if (ios || playable.status !== 'UNPLAYABLE' || botCheck(playable) || aboutTheVideo(failure) || onlyYouTubePlays(failure)) {
+            throw failure;
+        }
+        // (no page, no account read: as a guest's)
+        return Promise.resolve().then(lastAccount).then(null, function () { return ''; }).then(function (account) {
+            if (account || lookup) {
+                failure.iosLeft = true;
+                failure.lookup = !account || undefined;
+                throw failure;
+            }
+            return ask(id, false, true).then(null, function (e: NoStreams) {
+                problem('info', 'streams', id + ': refused to VISIONOS as unplayable (' + refusal(failure) + '), to the iOS client too (' + refusal(e) + ')');
+                throw failure;
+            });
+        });
     }, function (e: HttpError | NoStreams) {
         throw noStreams(e);
     });
@@ -1176,7 +1474,7 @@ export function onRawFormats(seen: ((formats: any[]) => void) | null): void {
 }
 
 /** What the own player can play from a /player reply (sabr: formats come via SABR, not URLs) */
-export function streamsOf(reply: any, sabr?: boolean): Streams {
+export function streamsOf(reply: any, sabr?: boolean, only?: (f: any) => boolean): Streams {
     var details = reply.videoDetails || {};
     var formats: any[] = reply.streamingData && reply.streamingData.adaptiveFormats || [];
     if (rawSeen) {
@@ -1190,7 +1488,7 @@ export function streamsOf(reply: any, sabr?: boolean): Streams {
     var numbered = sabr && !details.isLive ? [] : formats.filter(function (f) { return f.targetDurationSec; });
     var over = !sabr && !details.isLive && !!details.isLiveContent && !formats.some(function (f) { return f.indexRange; });
     var live = details.isLive || over ? numbered[0] || null : null;
-    var playable = formats.filter(function (f) {
+    var playable = formats.filter(only || function (f) {
         // (a WebM video needs its length: its last segment ends there; a live stream's segments are numbered, SABR's
         // come whole)
         return (f.url || sabr) && (live ? f.targetDurationSec : f.initRange && f.indexRange && (sabr || !/webm/.test(f.mimeType || '') || +f.contentLength > 0)) &&
@@ -1487,6 +1785,12 @@ function sameCode(language: string): string {
 /** Media Source's answers by codec, range, height and frame rate (asked once each: a video with dubs has ~100 formats
  * of a few kinds) */
 var SUPPORTED: { [key: string]: boolean } = {};
+/** The names this TV's Media Source took HDR formats under where they are not the app's own (hdrName), by the format's
+ * mime here (Format.mime): what a buffer for it is made with (sourceMime). One name for a kind, whatever its size (the
+ * name a later size was taken under stands): a pipeline makes one buffer for every size of a kind, and a size taken
+ * only under VP9's long name is so on an engine that reads that name strictly, which takes it for the kind's other
+ * sizes too. Not let go with the answers: which names an engine takes does not change with what its screen shows */
+var TAKEN: { [mime: string]: string } = {};
 
 /** For a check in a TV's simulator (debug.ts asTv): its Media Source taken at its word as a TV's is (sized: AV1 where
  * it says yes, as on a webOS TV that plays AV1; a desktop's ignores sizes, so the app would use none of its AV1), the
@@ -1502,25 +1806,158 @@ function forgetAnswers(): void {
     SUPPORTED = {};
     kept = [];
 }
-/** Whether Media Source here checks a video's size and frame rate (webOS does; elsewhere they are ignored; null: not
- * asked yet) */
+/** Whether Media Source here checks a video's size and frame rate (LG's engines up to Chrome 94 do; its Chrome 108
+ * and 120 no longer, github.com/webosose/chromium108 modules/mediasource/media_source.cc; elsewhere they are ignored;
+ * null: not asked yet) */
 var sized: boolean | null = null;
-/** Whether Media Source here answers for a video's range (eotf; a TV's does; null: not asked yet) */
+/** Whether Media Source here answers for a video's range (eotf: LG's Chrome 38 does, as measured on the 2017 TV;
+ * stock Chromium ignores a field it does not know, and LG's public trees from Chromium 68 on never read this one;
+ * null: not asked yet) */
 var ranged: boolean | null = null;
-/** What the device's own configuration says of its screen (takeScreenHdr): false, it shows no HDR, and no HDR format
- * is played whatever its Media Source says (null: it says nothing, the Media Source's word stands) */
-var screenHdr: boolean | null = null;
+/** Whether Media Source here reads every field of VP9's long name (Chromium 68 and later; LG's Chrome 38 refuses the
+ * name; null: not asked yet, which it is only for a VP9 format in HDR the Media Source did not take under YouTube's
+ * name) */
+var strict: boolean | null = null;
+/** Whether the engine's own media query says the screen has a high dynamic range (Chromium 98 and later know the
+ * query; null: not asked yet, which it is only where nothing else tells: hdrScreen, wideScreen) */
+var wide: boolean | null = null;
+/** A size every device plays and one none does: only a Media Source that checks sizes tells them apart */
+var SIZE_PAIR = ['video/mp4; codecs="avc1.4d401e"; width=640; height=360; framerate=30', 'video/mp4; codecs="avc1.4d401e"; width=30000; height=20000; framerate=30'];
+/** A range every HDR TV knows and one none does: only a Media Source that reads the field tells them apart (one that
+ * ignores it says yes to both, and then says nothing about HDR: a desktop's, a web view's, LG's newer engines') */
+var RANGE_PAIR = ['video/webm; codecs="vp9"; eotf=bt709', 'video/webm; codecs="vp9"; eotf=bolli-none'];
+/** VP9 in HDR under its long name, as Chromium 68 and later know it: they take VP9 as "vp9", "vp9.0" and "vp09.…"
+ * alone and refuse YouTube's "vp9.2" (media/base/video_codecs.cc). Profile 2, level 5.1, 10 bits, BT.2020, with
+ * HDR10's transfer (16) or HLG's (18): the names YouTube's own TV player asks about "vp9.2" under, and gives it
+ * under, on such an engine (youtube.com/s/player/e7620c75/tv-player-ias.vflset/tv-player-ias.js) */
+var LONG_VP9: { [eotf: string]: string } = {
+    smpte2084: 'video/webm; codecs="vp09.02.51.10.01.09.16.09.00"',
+    'arib-std-b67': 'video/webm; codecs="vp09.02.51.10.01.09.18.09.00"'
+};
+/** The long name as it is and with fields no VP9 has (that player's pair): only a Media Source that reads the name's
+ * every field tells them apart, and only its yes to such a name says anything */
+var LONG_PAIR = [LONG_VP9.smpte2084, 'video/webm; codecs="vp09.02.51.10.01.09.99.99.00"'];
 
-/** The device's own word on whether its screen shows HDR (a webOS TV's model configuration, asked once as the app
- * starts: main.ts). Where it says no, HDR formats are not played (a decoder may take them all the same, the picture
- * then mapped down by the TV, or shown flat), Settings › HDR says so (hdrBlocked), and the answers so far and the
- * streams kept are let go; where it says yes, nothing changes: the Media Source is asked as ever. */
+/** What the Media Source makes of pair: 'yes', it takes the first and refuses the second (it reads what they differ
+ * in); 'no (takes any)', it takes both; 'no (refused)', it refuses the first (the second is not asked) */
+function reads(pair: string[]): string {
+    return !MediaSource.isTypeSupported(pair[0]) ? 'no (refused)' : MediaSource.isTypeSupported(pair[1]) ? 'no (takes any)' : 'yes';
+}
+
+/** Whether the Media Source reads what the two of pair differ in (reads: 'yes') */
+function tells(pair: string[]): boolean {
+    return reads(pair) === 'yes';
+}
+
+/** What the device's own configuration says of its screen (takeScreenHdr; on an engine that needs its word, until it
+ * has said in this run, what it said in the run before: screenWord): false, it shows no HDR, and no HDR format is
+ * played whatever else says so; true, it shows HDR, which decides where the Media Source does not answer for the
+ * range (hdrScreen); null: it has said nothing */
+var screenHdr: boolean | null = null;
+/** The TV's word as kept for the app's next run (bolli.v1.youtube.screenHdr: true or false), and whether it was read
+ * in this run (screenWord: only an engine that needs the word reads it, and only then is it written) */
+var SCREEN_KEY = 'youtube.screenHdr';
+var wordRead = false;
+
+/** The device's own word on whether its screen shows HDR (a webOS TV's model configuration, asked once after the
+ * app's first screen rests: main.ts; Shaka Player takes the same word as the TV's on webOS 3 to 26,
+ * github.com/shaka-project/shaka-player lib/device/webos.js). Where it says no, HDR formats are not played (a decoder
+ * may take them all the same, the picture then mapped down by the TV, or shown flat) and Settings › HDR says so
+ * (hdrBlocked). Where it says yes, they are played on an engine whose Media Source does not answer for the range
+ * (hdrScreen); on one that does, nothing changes: the Media Source is asked as ever. The answers so far and the
+ * streams kept are let go where the word changes what they would be: a no after anything else, a yes after a no,
+ * and a first yes on an engine found not to answer for the range (not before an HDR format was asked about: nothing
+ * was decided without the word then, and a start's streams loaded ahead stay) */
 export function takeScreenHdr(shows: boolean): void {
-    var was = screenHdr !== false;
+    var was = screenHdr;
+    if (wordRead && was !== shows) {
+        save(SCREEN_KEY, shows);
+    }
     screenHdr = shows;
-    if (was !== shows) {
+    if (shows ? was === false || was === null && ranged === false : was !== false) {
         forgetAnswers();
     }
+}
+
+/** The TV's word on an engine that needs it (hdrScreen). The TV is asked only once the first screen rests, and the
+ * app's first video may be asked for before: until the TV has said, the word kept from the run before stands in.
+ * Read once a run; the word in force is written where the kept one is another, here or as it comes (takeScreenHdr).
+ * An engine whose Media Source answers for the range never comes here: nothing is read or written for it */
+function screenWord(): boolean | null {
+    if (!wordRead) {
+        wordRead = true;
+        var kept = load<boolean>(SCREEN_KEY);
+        if (screenHdr === null) {
+            screenHdr = typeof kept === 'boolean' ? kept : null;
+        } else if (kept !== screenHdr) {
+            save(SCREEN_KEY, screenHdr);
+        }
+    }
+    return screenHdr;
+}
+
+/** Whether a TV's screen shows HDR (not Android's: screenShows), decided as YouTube's own TV player decides it
+ * (tv-player-ias.js): its Media Source answers for a range (ranged: LG's Chrome 38, where nothing else is asked), or
+ * the engine's media query says the screen has a high dynamic range, or, in place of that player's pixel depth and
+ * colour gamut, the TV's own configuration says so (screenWord: asked first, the query only where it says nothing).
+ * The configuration's no stands over the others: no HDR format is asked about then (supported), so it is never
+ * read here, and a Media Source that answers for a range alone decides */
+function hdrScreen(): boolean {
+    if (ranged) {
+        return true;
+    }
+    var word = screenWord();
+    return word !== null ? word : wideScreen();
+}
+
+/** The media query's answer (wide), asked once: YouTube's own TV player's query */
+function wideScreen(): boolean {
+    if (wide === null) {
+        wide = !!window.matchMedia && window.matchMedia('(dynamic-range: high), (video-dynamic-range: high)').matches;
+    }
+    return wide;
+}
+
+/** The name this TV's Media Source takes an HDR format under (mime: YouTube's name for it; eotf: its range; sizes:
+ * its size and frame rate as the fields a Media Source that checks them reads); '': it is not played here. The screen
+ * has to show HDR (hdrScreen), and the Media Source to say yes to a name. First to YouTube's with the range after
+ * it, where it answers for the range ('video/webm; codecs="vp9.2"; eotf=smpte2084': as LG's Chrome 38 is asked and
+ * given it, and takes it). Refused there, or where it does not answer for the range: for VP9, to its long name with
+ * no range after it, where the engine reads that name's every field (strict), as YouTube's own TV player asks and
+ * gives it (an engine that validates a range may still read the long name strictly and refuse "vp9.2": YouTube's
+ * certification of 2021 asks the range with the long name); an engine that takes neither plays no VP9 in HDR. For
+ * AV1 where the Media Source does not answer for the range, to its own name, which says its range, with no field
+ * after it. A name that is not the app's own for the format (Format.mime: YouTube's with the range) is remembered
+ * for the buffer (TAKEN) */
+function hdrName(mime: string, eotf: string, sizes: string): string {
+    if (!hdrScreen()) {
+        return '';
+    }
+    var own = mime + '; eotf=' + eotf;
+    if (ranged && MediaSource.isTypeSupported(own + sizes)) {
+        return own;
+    }
+    var name = '';
+    if (/codecs="vp0?9\./.test(mime)) {
+        if (strict === null) {
+            strict = tells(LONG_PAIR);
+        }
+        name = !strict ? '' : mime.indexOf('"vp09.') > 0 ? mime : LONG_VP9[eotf] || '';
+    } else if (!ranged) {
+        name = mime;
+    }
+    if (!name || !MediaSource.isTypeSupported(name + sizes)) {
+        return '';
+    }
+    TAKEN[own] = name;
+    return name;
+}
+
+/** A format's mime as this device's Media Source is given it where a buffer is made for it (player/pipeline.ts): the
+ * name it said yes to (hdrName) where that is not the format's own here; every other format's as it is, an HDR one's
+ * on LG's Chrome 38 with its range after it */
+export function sourceMime(mime: string): string {
+    return TAKEN[mime] || mime;
 }
 
 /** On Android, the HDR ranges its screen shows as the shell names them ('hdr10,hlg'; '': none, or a shell that does
@@ -1591,15 +2028,14 @@ function androidHdr(shell: AndroidShell, f: any, codec: string, eotf: string): b
 /** Whether this device plays the format: its codec, and its size and frame rate where Media Source checks them (webOS)
  * or, on Android, as its decoders say; so 8K, 60 fps or AV1 formats are used only where the device plays them. AV1
  * not where nothing tells (a Media Source may say yes to AV1 it would decode in software). An HDR format on Android as
- * Android's own player would play it: androidHdr */
+ * Android's own player would play it (androidHdr); on a TV where its screen shows HDR and its Media Source takes the
+ * format under one of its names (hdrName), whether or not it checks sizes */
 function supported(f: any): boolean {
     if (typeof MediaSource === 'undefined') {
         return true;
     }
     if (sized === null) {
-        // A size every device plays and one none does: only a platform that checks sizes tells them apart
-        sized = MediaSource.isTypeSupported('video/mp4; codecs="avc1.4d401e"; width=640; height=360; framerate=30') &&
-            !MediaSource.isTypeSupported('video/mp4; codecs="avc1.4d401e"; width=30000; height=20000; framerate=30');
+        sized = tells(SIZE_PAIR);
     }
     var eotf = eotfOf(f);
     if (eotf && screenHdr === false) {
@@ -1607,10 +2043,7 @@ function supported(f: any): boolean {
     }
     var shell = android();
     if (eotf && ranged === null && !shell) {
-        // A range every HDR TV knows and one none does: only a Media Source that reads the field tells them apart (one
-        // that ignores it says yes to both, and then says nothing about HDR: a desktop's, a web view's)
-        ranged = sized && MediaSource.isTypeSupported('video/webm; codecs="vp9"; eotf=bt709') &&
-            !MediaSource.isTypeSupported('video/webm; codecs="vp9"; eotf=bolli-none');
+        ranged = tells(RANGE_PAIR);
     }
     var key = f.mimeType + ' ' + eotf + ' ' + (f.width || 0) + 'x' + (f.height || 0) + ' ' + (f.fps || 0);
     if (SUPPORTED[key] === undefined) {
@@ -1619,9 +2052,8 @@ function supported(f: any): boolean {
             SUPPORTED[key] = androidHdr(shell, f, codec, eotf);
             return SUPPORTED[key];
         }
-        // (HDR only where the device's Media Source answers for the range: nothing else tells whether its screen shows it)
-        var asked = (!eotf || !!ranged) && MediaSource.isTypeSupported(f.mimeType + (eotf ? '; eotf=' + eotf : '') +
-            (sized && f.width && f.height ? '; width=' + f.width + '; height=' + f.height + (f.fps ? '; framerate=' + f.fps : '') : ''));
+        var sizes = sized && f.width && f.height ? '; width=' + f.width + '; height=' + f.height + (f.fps ? '; framerate=' + f.fps : '') : '';
+        var asked = eotf ? !!hdrName(f.mimeType, eotf, sizes) : MediaSource.isTypeSupported(f.mimeType + sizes);
         var decoders = shell && shell.decodes && f.width && f.height ? shell.decodes(codec, f.width, f.height, f.fps || 0) : null;
         SUPPORTED[key] = asked && (decoders !== null ? decoders : sized || !/av01/.test(f.mimeType));
     }
@@ -1652,12 +2084,49 @@ export function hdrBlocked(): string {
     return !hdrHere(prefs()) ? (nativeLayer() ? 'player' : 'app') : hdrSamples(true) ? '' : 'decoder';
 }
 
+/** YouTube's HDR10 at 1080p in VP9 and in AV1, as its formats name them */
+var HDR_VP9 = { mimeType: 'video/webm; codecs="vp9.2"', width: 1920, height: 1080, fps: 30 };
+var HDR_AV1 = { mimeType: 'video/mp4; codecs="av01.0.08M.10.0.110.09.16.09.0"', width: 1920, height: 1080, fps: 30 };
+
 /** Whether the device plays YouTube's HDR10 in VP9 or AV1 at 1080p (and on Android, hlg: its HLG in VP9), asked as
  * its formats are (supported) */
 function hdrSamples(hlg: boolean): boolean {
-    return supported({ mimeType: 'video/webm; codecs="vp9.2"', width: 1920, height: 1080, fps: 30 }) ||
-        supported({ mimeType: 'video/mp4; codecs="av01.0.08M.10.0.110.09.16.09.0"', width: 1920, height: 1080, fps: 30 }) ||
+    return supported(HDR_VP9) || supported(HDR_AV1) ||
         hlg && supported({ mimeType: 'video/webm; codecs="vp09.02.40.10.01.09.18.09.00"', width: 1920, height: 1080, fps: 30 });
+}
+
+/** What this TV's engine says to each question HDR is decided by, as it says it: the Media Source's answers, and
+ * after them the media query's and the engine's Chrome (null: not asked yet; asked as the Error log's page first
+ * opens in a run: hdrState) */
+var said: string[] | null = null;
+
+/** HDR's state in words for the head of the Error log's page: whether HDR formats are played here, in VP9 and in AV1
+ * (asked as a video's are: supported), what Settings › HDR is at, a kind left alone for this run (hdrFailed), and
+ * each answer that decides it as it came, so that a photo of the page tells which one fails on a TV: whether its
+ * Media Source checks sizes, answers for a range, takes YouTube's "vp9.2" with a range, reads VP9's long name
+ * strictly ("no (takes any)": yes to a name no VP9 has; "no (refused)": no to a real one) and takes AV1 in 8 and in
+ * 10 bits; the TV's own word; the engine's media query; the engine's Chrome. Made as the page is built: the
+ * engine's answers are asked the first time in a run, at no start and no key. On Android, where the shell's word
+ * decides (hdrBlocked), whether HDR is played and why not */
+export function hdrState(): string[] {
+    var yes = function (b: boolean): string { return b ? 'yes' : 'no'; };
+    var settings = 'Settings: HDR ' + (prefs().hdr ? 'on' : 'off');
+    if (typeof MediaSource === 'undefined' || android()) {
+        var blocked = hdrBlocked();
+        var screen = screenRangesName();
+        return ['HDR played here: ' + (blocked ? 'no (' + blocked + ')' : 'yes') + ' (' + settings + ')' + (screen ? ' · the screen shows: ' + screen : '')];
+    }
+    if (!said) {
+        var takes = function (type: string): boolean { return MediaSource.isTypeSupported(type); };
+        var chrome = /Chrome\/(\d+)/.exec(typeof navigator === 'undefined' ? '' : navigator.userAgent);
+        said = ['sizes checked: ' + reads(SIZE_PAIR) + ' · eotf validated: ' + reads(RANGE_PAIR) +
+            ' · vp9.2 with eotf: ' + yes(takes(HDR_VP9.mimeType + '; eotf=smpte2084')) + ' · long VP9 name strict: ' + reads(LONG_PAIR) +
+            ' · AV1 8-bit: ' + yes(takes(CODEC_SAMPLES.av1)) + ', 10-bit: ' + yes(takes(HDR_AV1.mimeType)),
+            'dynamic-range query: ' + yes(wideScreen()) + ' · ' + (chrome ? 'Chrome ' + chrome[1] : 'no Chrome named')];
+    }
+    return ['HDR played here: VP9 ' + yes(supported(HDR_VP9)) + ', AV1 ' + yes(supported(HDR_AV1)) + ' (' + settings + ')' +
+        (failedHdr ? ' · no picture in this run, left alone: ' + failedHdr.split(' -').slice(1).join(', ') : '') + ' · ' + said[0] +
+        ' · TV\'s own word: ' + (screenHdr === null ? 'none yet' : String(screenHdr)) + ' · ' + said[1]];
 }
 
 /** Android's screen's HDR ranges as Stats for nerds names them ("HDR10, HLG", "none"), where they were asked ('' not

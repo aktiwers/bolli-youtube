@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Videosoittimessa AndroidX Media3 ja OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Fontit Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans ja VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Ei YouTuben tai Googlen tekemä",
-  "Last problems:": "Viimeisimmät ongelmat:",
   "Link TV & phone": "Yhdistä TV ja puhelin",
   "Account & phone": "Tili ja puhelin",
   "Subtitles: more languages": "Tekstitykset: lisää kieliä",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "yhtä kovaa kuin video itse",
   "this device cannot decode HDR video": "tämä laite ei pysty purkamaan HDR-videota",
   "needs Android's video player, which is off": "vaatii Androidin videosoittimen, joka on pois päältä",
-  "not available in this version of the app": "ei käytettävissä tässä sovelluksen versiossa"
+  "not available in this version of the app": "ei käytettävissä tässä sovelluksen versiossa",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Mikä on mennyt viime aikoina vikaan. Ilmoita ongelmasta ottamalla kuva tästä sivusta: siinä ei näy tilin tietoja.",
+  "Nothing has gone wrong since the app started.": "Mikään ei ole mennyt vikaan sovelluksen käynnistymisen jälkeen.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube vaatii kirjautuneen tilin ennen kuin se toistaa videoita täällä (bottitarkistus).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google ei hyväksynyt koodia ({1}). Tässä uusi.",
+  "YouTube refused the search ({1}).": "YouTube hylkäsi haun ({1}).",
+  "Error log": "Virheloki",
+  "More detail": "Lisätietoja",
+  "This video plays only at normal speed": "Tämä video toistetaan vain normaalinopeudella"
 }

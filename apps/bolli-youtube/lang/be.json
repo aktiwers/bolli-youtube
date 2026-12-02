@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Відэапрайгравальнік з выкарыстаннем AndroidX Media3 і OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Шрыфты Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans і VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Не створана YouTube або Google",
-  "Last problems:": "Апошнія праблемы:",
   "Link TV & phone": "Падключэнне тэлефона",
   "Account & phone": "Уліковы запіс і тэлефон",
   "Subtitles: more languages": "Субцітры: іншыя мовы",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "з гучнасцю самога відэа",
   "this device cannot decode HDR video": "гэтая прылада не можа дэкадаваць відэа HDR",
   "needs Android's video player, which is off": "патрэбны прайгравальнік відэа Android, а ён выключаны",
-  "not available in this version of the app": "недаступна ў гэтай версіі праграмы"
+  "not available in this version of the app": "недаступна ў гэтай версіі праграмы",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Што пайшло не так апошнім часам. Каб паведаміць пра праблему, сфатаграфуйце гэту старонку: на ёй няма даных уліковага запісу.",
+  "Nothing has gone wrong since the app started.": "З моманту запуску праграмы памылак не было.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube патрабуе ўваходу ва ўліковы запіс, перш чым прайграваць тут відэа (праверка на бота).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google не прыняў код ({1}). Вось новы.",
+  "YouTube refused the search ({1}).": "YouTube адхіліў пошук ({1}).",
+  "Error log": "Журнал памылак",
+  "More detail": "Падрабязней",
+  "This video plays only at normal speed": "Гэта відэа прайграецца толькі са звычайнай хуткасцю"
 }

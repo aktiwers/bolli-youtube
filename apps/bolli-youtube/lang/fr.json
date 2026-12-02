@@ -750,7 +750,6 @@
   "YouTube has not been answering properly for a while.": "YouTube ne répond plus correctement depuis un moment.",
   "The connection has been down for a while.": "La connexion est coupée depuis un moment.",
   "Bolli's player could not play this video.": "Le lecteur de Bolli n'a pas pu lire cette vidéo.",
-  "Last problems:": "Derniers problèmes :",
   "Same as background": "Comme l'arrière-plan",
   "YouTube's": "Celui de YouTube",
   "White": "Blanc",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "aussi fort que la vidéo elle-même",
   "this device cannot decode HDR video": "cet appareil ne peut pas décoder la vidéo HDR",
   "needs Android's video player, which is off": "nécessite le lecteur vidéo d'Android, qui est désactivé",
-  "not available in this version of the app": "non disponible dans cette version de l'application"
+  "not available in this version of the app": "non disponible dans cette version de l'application",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Ce qui s'est mal passé récemment. Photographiez cette page pour signaler un problème : elle n'affiche aucune donnée de compte.",
+  "Nothing has gone wrong since the app started.": "Rien ne s'est mal passé depuis le démarrage de l'appli.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube exige un compte connecté avant de lire des vidéos ici (sa vérification anti-bot).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google n'a pas accepté le code ({1}). En voici un nouveau.",
+  "YouTube refused the search ({1}).": "YouTube a refusé la recherche ({1}).",
+  "Error log": "Journal des erreurs",
+  "More detail": "Plus de détails",
+  "This video plays only at normal speed": "Cette vidéo n'est lue qu'à vitesse normale"
 }

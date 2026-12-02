@@ -310,6 +310,21 @@ html, body { background: #fff }
 .by-shortcut-now { color: #0f0f0f }
 .by-shortcut-overview { color: #333 }
 .by-shortcut-warn { color: #7c6534 }
+.by-settings-log { background: #fff }
+.by-settings-log-facts { color: #606060 }
+.by-settings-log-hint { color: #606060 }
+.by-settings-log-line { border-top: 1px solid rgba(0, 0, 0, 0.071) }
+.by-settings-log-head { color: #606060 }
+.by-settings-log-level { color: #0f0f0f }
+.by-settings-log-text { color: #0f0f0f }
+.by-settings-log-raw { color: #606060 }
+.by-settings-log-line--now .by-settings-log-head { color: #0f0f0f }
+.by-settings-log-empty--after { border-top: 1px solid rgba(0, 0, 0, 0.071) }
+.by-settings-log-line--info .by-settings-log-level { color: #606060 }
+.by-settings-log-line--info .by-settings-log-text { color: #606060 }
+.by-settings-log-run { border-top: 1px solid rgba(0, 0, 0, 0.071); color: #606060 }
+.by-settings-log-empty { color: #606060 }
+.by-settings-log-foot { color: #606060 }
 .by-who-title { color: #0f0f0f }
 .by-who-picture { background: rgba(0, 0, 0, 0.104); color: #0f0f0f }
 .by-who-item--focused .by-who-picture { box-shadow: 0 0 0 5px #0f0f0f }
@@ -430,8 +445,7 @@ html, body { background: #fff }
 .by-watch-times { color: #e6e6e6 }
 .by-watch-bar { background: rgba(255, 255, 255, .3) }
 .by-watch-loaded, .by-osd-loaded { background: rgba(255, 255, 255, .45) }
-.by-watch-played { background: #f1f1f1 }
-.by-watch--bar .by-watch-played { background: #f00 }
+.by-watch-played { background: #f00 }
 .by-watch-knob { background: #f00 }
 .by-watch-marker { background: rgba(255, 0, 0, .6) }
 .by-watch-button { background: #373737; color: #f1f1f1 }

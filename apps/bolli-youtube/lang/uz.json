@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Video pleyer AndroidX Media3 va OkHttp bilan (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans va VT323 shriftlari (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "YouTube yoki Google tomonidan yaratilmagan",
-  "Last problems:": "Oxirgi muammolar:",
   "Link TV & phone": "TV va telefonni ulash",
   "Account & phone": "Hisob va telefon",
   "Subtitles: more languages": "Taglavhalar: boshqa tillar",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "videoning o‘z balandligi",
   "this device cannot decode HDR video": "bu qurilma HDR videoni dekodlay olmaydi",
   "needs Android's video player, which is off": "Android video pleyeri kerak, u esa o‘chirilgan",
-  "not available in this version of the app": "ilovaning bu versiyasida mavjud emas"
+  "not available in this version of the app": "ilovaning bu versiyasida mavjud emas",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "So‘nggi paytlarda nima noto‘g‘ri ketdi. Muammo haqida xabar berish uchun bu sahifani suratga oling: unda hisob ma’lumotlari ko‘rinmaydi.",
+  "Nothing has gone wrong since the app started.": "Ilova ishga tushganidan beri hech qanday xato bo‘lmadi.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube bu yerda video ijro etishdan oldin hisobga kirishni talab qiladi (bot tekshiruvi).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google kodni qabul qilmadi ({1}). Mana yangisi.",
+  "YouTube refused the search ({1}).": "YouTube qidiruvni rad etdi ({1}).",
+  "Error log": "Xatolar jurnali",
+  "More detail": "Batafsil",
+  "This video plays only at normal speed": "Bu video faqat oddiy tezlikda ijro qilinadi"
 }

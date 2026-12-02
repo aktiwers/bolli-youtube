@@ -10,8 +10,9 @@ import { h, setShown, setSrc, setText } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { takesPointer } from '../core/pointer.js';
+import { dropped, problem, problemOf, quiet } from '../core/problems.js';
 import { View } from '../core/view.js';
-import { ACTIVATE, DeviceCode, deviceCode, keepAccount, signedIn } from '../api/signin.js';
+import { ACTIVATE, DeviceCode, deviceCode, keepAccount, Refused, signedIn, Tokens } from '../api/signin.js';
 import { Identity } from '../api/youtube.js';
 import { drawQr } from '../ui/qr.js';
 
@@ -22,6 +23,8 @@ var QR_SIZE = 330;
 export class SignInView implements View {
     el: HTMLElement;
     private qr: HTMLCanvasElement;
+    /** The address the QR code holds */
+    private scanned = 'https://' + ACTIVATE;
     private code: HTMLElement;
     private said: HTMLElement;
     private current: DeviceCode | null = null;
@@ -47,7 +50,7 @@ export class SignInView implements View {
         var right = this.el.appendChild(h('div', 'by-signin-right')) as HTMLElement;
         this.qr = right.appendChild(h('canvas', 'by-signin-qr')) as HTMLCanvasElement;
         // If the QR library fails to load, the address and code still show
-        drawQr(this.qr, 'https://' + ACTIVATE, QR_SIZE).then(null, function () { return undefined; });
+        drawQr(this.qr, 'https://' + ACTIVATE, QR_SIZE).then(null, quiet('signin', 'the QR code was not drawn', 'warn'));
         right.appendChild(h('div', 'by-signin-small', tr('Scan QR code or go to')));
         right.appendChild(h('div', 'by-signin-big', ACTIVATE));
         right.appendChild(h('div', 'by-signin-small', tr('Enter the code')));
@@ -96,22 +99,31 @@ export class SignInView implements View {
         return code !== KEY.BACK && code !== KEY.LEFT;
     }
 
-    /** Gets a new code from Google, shows it, then polls */
-    private newCode(): void {
+    /** Gets a new code from Google, shows it, then polls (say: why a new one, shown with it) */
+    private newCode(say?: string): void {
         var self = this;
         clearTimeout(this.timer);
         this.current = null;
         this.asking = true;
         setText(this.code, '');
-        setText(this.said, '');
+        setText(this.said, say || '');
         deviceCode().then(function (c) {
             self.asking = false;
             self.current = c;
             setText(self.code, c.user);
+            // The QR code leads to where Google says the code is entered (its own page, in the phone's browser). The
+            // short address beside it is YouTube's: a phone's YouTube app takes YouTube's links, and one that has no
+            // screen for this one showed nothing (seen 2026-11-30: the code had to be typed into a browser by hand)
+            if (c.url && c.url !== self.scanned) {
+                self.scanned = c.url;
+                drawQr(self.qr, c.url, QR_SIZE).then(null, quiet('signin', 'the QR code was not drawn', 'warn'));
+            }
             if (self.shown) {
                 self.wait();
             }
-        }, function () {
+        }, function (e: unknown) {
+            // (what the viewer met, with what Google or the line answered)
+            dropped('signin', 'Google gave no code', e, 'err');
             self.asking = false;
             setText(self.said, tr('Google gave no code. Press OK to try again.'));
         });
@@ -139,24 +151,35 @@ export class SignInView implements View {
                 if (self.current !== c) {
                     return;
                 }
+                var refused = (got as Refused).refused;
                 if (got === 'waiting' || got === 'slower') {
                     // Google asked to slow down: five seconds more between polls
                     c.every += got === 'slower' ? 5000 : 0;
                     if (self.shown) {
                         self.wait();
                     }
-                } else if (got) {
+                } else if (refused) {
+                    // Google ended the code: said with the new one (a new code in silence, after the phone said
+                    // "linked", told nobody what Google had answered)
+                    // (a code that ran out while nobody entered it is no failure; the others are what the viewer met)
+                    problem(refused === 'expired_token' ? 'warn' : 'err', 'signin', 'Google answered ' + refused + ': a new code',
+                        'OAuth error ' + refused + ((got as Refused).description ? ' · ' + (got as Refused).description : ''));
+                    if (self.shown) {
+                        self.newCode(tr('Google did not accept the code ({1}). Here is a new one.', refused));
+                    }
+                } else {
                     // Stored even if Back was pressed meanwhile (Google returns a code's sign-in only once)
                     self.current = null;
                     setText(self.said, tr('Signing in …'));
-                    keepAccount(got).then(self.done, function () {
-                        setText(self.said, tr('YouTube did not take the sign-in. Press OK to try again.'));
+                    keepAccount(got as Tokens).then(self.done, function (e: { status?: number }) {
+                        // (what the viewer met: an error; with YouTube's status, where it answered)
+                        problemOf('err', 'signin', 'the sign-in was not taken, the account not named', e);
+                        setText(self.said, tr('YouTube did not take the sign-in. Press OK to try again.') + (e && e.status ? ' (' + e.status + ')' : ''));
                     });
-                } else if (self.shown) {
-                    self.newCode();
                 }
-            }, function () {
+            }, function (e: unknown) {
                 // No answer: poll again
+                dropped('signin', 'the sign-in code\'s poll got no answer', e, 'warn');
                 if (self.shown && self.current === c) {
                     self.wait();
                 }

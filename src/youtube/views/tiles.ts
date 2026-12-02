@@ -313,7 +313,9 @@ function lengthOf(id: string): Promise<string> {
                     return;
                 }
                 looking++;
-                streams(id).then(function (s) {
+                // (a lookup: a video made for kids, refused to the guest's client, names its length in the refusal,
+                // and no other client is asked for it)
+                streams(id, false, 'lookup').then(function (s) {
                     var longest = 0;
                     s.videos.forEach(function (f) { longest = Math.max(longest, f.duration); });
                     resolve(s.live ? 'LIVE' : longest ? clock(longest) : '');

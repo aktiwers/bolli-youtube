@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Бейне ойнатқыш AndroidX Media3 және OkHttp арқылы (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans және VT323 қаріптері (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "YouTube не Google жасамаған",
-  "Last problems:": "Соңғы ақаулар:",
   "Link TV & phone": "Теледидар мен телефонды байланыстыру",
   "Account & phone": "Аккаунт және телефон",
   "Subtitles: more languages": "Субтитрлер: басқа тілдер",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "бейненің өз дыбыс деңгейі",
   "this device cannot decode HDR video": "бұл құрылғы HDR бейнесін декодтай алмайды",
   "needs Android's video player, which is off": "Android бейне ойнатқышы қажет, ал ол өшірулі",
-  "not available in this version of the app": "қолданбаның бұл нұсқасында қолжетімсіз"
+  "not available in this version of the app": "қолданбаның бұл нұсқасында қолжетімсіз",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Соңғы кезде не дұрыс болмады. Ақау туралы хабарлау үшін осы бетті суретке түсіріңіз: онда аккаунт деректері көрсетілмейді.",
+  "Nothing has gone wrong since the app started.": "Қолданба ашылғаннан бері ешқандай ақау болған жоқ.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube мұнда бейне ойнату үшін аккаунтқа кіруді талап етеді (бот тексеруі).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google кодты қабылдамады ({1}). Міне, жаңасы.",
+  "YouTube refused the search ({1}).": "YouTube іздеуден бас тартты ({1}).",
+  "Error log": "Қателер журналы",
+  "More detail": "Толығырақ",
+  "This video plays only at normal speed": "Бұл бейне тек қалыпты жылдамдықта ойнатылады"
 }

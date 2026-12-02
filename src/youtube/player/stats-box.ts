@@ -2,10 +2,13 @@
 // in a box at the top left, rewritten at most once a second during playback. Styled by themes/<id>.css (by-stats).
 // On Android also the display's mode and the frames the player showed each second, to tell a TV that plays a 60 fps
 // video unevenly why, and which player plays: Android's own (the app's video layer) or the web view's.
+// Also the one question to the TV behind the box's range line where no box shows: whether its picture is in SDR
+// while a format in HDR plays (noteFlat).
 
 import { h } from '../core/dom.js';
 import { Bridge, lunaCall } from '../core/luna.js';
-import { Format, hdrOf, screenRangesName } from '../api/streams.js';
+import { problem } from '../core/problems.js';
+import { Format, hdrOf, kindOf, screenRangesName, sourceMime } from '../api/streams.js';
 import { bufferedEnd } from './engine.js';
 import { bufferedOf, timeOf } from './pace.js';
 import { android } from '../core/platform.js';
@@ -57,6 +60,51 @@ export function rangeName(f: Format | null): string {
  * hdr; seen 2026-11-25: any app may ask, and be told of changes) */
 var TV_SETTINGS = 'luna://com.webos.settingsservice/getSystemSettings';
 
+/** The TV's picture in the settings service's reply (data): its range (sdr, hdr, sdrALLM...; '' not told) and its
+ * picture mode ('' not told) */
+function tvPicture(data: { [key: string]: unknown } | null | undefined): { range: string; mode: string } {
+    var settings = data && data.settings as { pictureMode?: string } | undefined;
+    var dimension = data && data.dimension as { dynamicRange?: string } | undefined;
+    return { range: dimension && dimension.dynamicRange || '', mode: settings && settings.pictureMode || '' };
+}
+
+/** A format's codec and itag as the box names it: "vp09.02.51.10.01.09.16.09.00 (337)"; '-' none */
+function codecName(f: Format | null): string {
+    return f ? (/codecs="([^"]+)"/.exec(f.mime) || ['', '?'])[1] + ' (' + f.itag + ')' : '-';
+}
+
+/** A format's size and frame rate with what YouTube names it besides (its upscaled copy, its Premium one): "2160p60" */
+function resName(f: Format | null): string {
+    return f ? f.height + 'p' + (f.fps || '') + (f.upscaled ? ', Super resolution' : '') + (f.premium ? ', Premium' : '') : '-';
+}
+
+/** The call noteFlat's answer is awaited on (held until it comes: a bridge let go is dropped with its reply; null:
+ * none, also outside an LG TV). An answer to a call before it is no longer taken */
+var flatCall: Bridge | null = null;
+
+/** A video (id) has shown its picture in an HDR format (f) for a few seconds: the TV is asked once what range its
+ * picture is in (the box's own source, without listening: a local call with one answer, no request). Where it says
+ * SDR, the TV decodes the format and shows it flat, which nothing else tells the app: noted for the Error log as a
+ * warning, with the format and the name its Media Source was given it under; what plays is not changed. Nothing where
+ * no answer comes (not an LG TV), none about the range, or the player has gone on to something else meanwhile
+ * (still) */
+export function noteFlat(id: string, f: Format, still: () => boolean): void {
+    var call = flatCall = lunaCall(TV_SETTINGS, { category: 'picture', keys: ['pictureMode'] }, function (message, data) {
+        if (flatCall !== call) {
+            return;
+        }
+        flatCall = null;
+        var tv = tvPicture(data);
+        // (sdr, and sdrALLM with the TV's game mode on)
+        if (/^sdr/i.test(tv.range) && still()) {
+            var given = sourceMime(f.mime);
+            problem('warn', 'player', id + ': an HDR format plays, and the TV\'s picture is in SDR',
+                'the TV says ' + tv.range + (tv.mode ? ' (' + tv.mode + ')' : '') + ' · ' + kindOf(f.mime) + ' ' + resName(f) + ' (' + f.itag + ')' +
+                ' · the Media Source was given it as ' + (/codecs="([^".]+)/.exec(given) || ['', '?'])[1] + (/; eotf=/.test(given) ? ' with eotf' : ' without eotf'));
+        }
+    });
+}
+
 /** The range line: the playing format's range and, where the TV tells it (tv: its range and picture mode, '' not
  * told), what the TV's picture is in: "Range: HDR10 (PQ) / TV: HDR (hdrStandard)"; on Android the HDR ranges the
  * screen shows where they were asked (screen): "Range: HDR10 (PQ) / Screen: HDR10, HLG" */
@@ -85,6 +133,8 @@ export interface StatsOf {
     boost: boolean;
     /** The streams are the signed-in ones (SABR), else a guest's */
     sabr: boolean;
+    /** Copy-protected, through the device's own keys (drm-engine.ts) */
+    drm?: boolean;
     /** Android's own player plays it: its video decoder ('' none made yet); null: the page's player does */
     decoder: string | null;
 }
@@ -142,11 +192,9 @@ export class StatsBox {
         this.listening = on;
         if (on) {
             this.tvCall = lunaCall(TV_SETTINGS, { category: 'picture', keys: ['pictureMode'], subscribe: true }, function (message, data) {
-                var settings = data && data.settings as { pictureMode?: string } | undefined;
-                var dimension = data && data.dimension as { dynamicRange?: string } | undefined;
-                var range = dimension && dimension.dynamicRange || '';
-                if (self.el && range) {
-                    self.tv = range.toUpperCase() + (settings && settings.pictureMode ? ' (' + settings.pictureMode + ')' : '');
+                var tv = tvPicture(data);
+                if (self.el && tv.range) {
+                    self.tv = tv.range.toUpperCase() + (tv.mode ? ' (' + tv.mode + ')' : '');
                 }
             });
         }
@@ -179,11 +227,6 @@ export class StatsBox {
     private write(): void {
         var v = this.v as CountedVideo;
         var s = this.of();
-        var codec = function (f: Format | null): string { return f ? (/codecs="([^"]+)"/.exec(f.mime) || ['', '?'])[1] + ' (' + f.itag + ')' : '-'; };
-        // (with what YouTube names the format besides: its upscaled copy, its Premium one)
-        var res = function (f: Format | null): string {
-            return f ? f.height + 'p' + (f.fps || '') + (f.upscaled ? ', Super resolution' : '') + (f.premium ? ', Premium' : '') : '-';
-        };
         var kbps = function (f: Format | null): number { return f ? Math.round(f.bitrate / 1000) : 0; };
         var now = Date.now();
         // (not written for a while: a pause, during which nothing writes it, or the box was closed)
@@ -196,10 +239,10 @@ export class StatsBox {
             this.dropped = this.decoded = 0;
         }
         var lines = [
-            'Video ID: ' + s.id + ' (' + (s.sabr ? 'signed in, SABR' : 'as a guest') + ')',
+            'Video ID: ' + s.id + ' (' + (s.drm ? 'signed in, copy-protected' : s.sabr ? 'signed in, SABR' : 'as a guest') + ')',
             'App UI / Frames: ' + window.innerWidth + 'x' + window.innerHeight + ' / ' + (n[0] - this.dropped) + ' dropped of ' + (n[1] - this.decoded),
-            'Current / Optimal Res: ' + v.videoWidth + 'x' + v.videoHeight + ' (' + res(s.video) + ') / ' + res(s.best),
-            'Codecs: ' + codec(s.video) + ' / ' + codec(s.audio),
+            'Current / Optimal Res: ' + v.videoWidth + 'x' + v.videoHeight + ' (' + resName(s.video) + ') / ' + resName(s.best),
+            'Codecs: ' + codecName(s.video) + ' / ' + codecName(s.audio),
             rangeLine(s.video, this.tv, screenRangesName()),
             'Bitrate: ' + kbps(s.video) + ' kbps / ' + kbps(s.audio) + ' kbps',
             'Buffer Health: ' + (bufferedEnd(bufferedOf(v), timeOf(v)) - timeOf(v)).toFixed(2) + ' s',

@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Bideo-erreproduzitzailea AndroidX Media3 eta OkHttp-rekin (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans eta VT323 letra-tipoak (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Ez dute YouTube-k ez Google-k egina",
-  "Last problems:": "Azken arazoak:",
   "Link TV & phone": "Lotu telebista eta telefonoa",
   "Account & phone": "Kontua eta telefonoa",
   "Subtitles: more languages": "Azpitituluak: hizkuntza gehiago",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "bideoaren berezko bolumena",
   "this device cannot decode HDR video": "gailu honek ezin du HDR bideorik deskodetu",
   "needs Android's video player, which is off": "Android-en bideo-erreproduzigailua behar du, eta desaktibatuta dago",
-  "not available in this version of the app": "ez dago erabilgarri aplikazioaren bertsio honetan"
+  "not available in this version of the app": "ez dago erabilgarri aplikazioaren bertsio honetan",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Azkenaldian gaizki joan dena. Arazo baten berri emateko, atera orri honi argazki bat: ez du kontuaren xehetasunik erakusten.",
+  "Nothing has gone wrong since the app started.": "Aplikazioa abiarazi denetik ez da ezer gaizki joan.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube-k saioa hasita duen kontu bat eskatzen du hemen bideoak erreproduzitu aurretik (bot-egiaztapena).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google-k ez du kodea onartu ({1}). Hona hemen beste bat.",
+  "YouTube refused the search ({1}).": "YouTube-k bilaketa baztertu du ({1}).",
+  "Error log": "Errore-erregistroa",
+  "More detail": "Xehetasun gehiago",
+  "This video plays only at normal speed": "Bideo hau abiadura normalean soilik erreproduzitzen da"
 }

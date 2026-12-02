@@ -297,7 +297,8 @@ function askNext(): void {
 
 function ask(job: { id: string; length: number }): void {
     asking++;
-    getJson<BrandingReply>(BRANDING + encodeURIComponent(job.id), TIMEOUT_MS).then(null, function (e: HttpError) {
+    // (asked once more where no answer came at all: a connection gone stale since the last tiles, core/http.ts)
+    getJson<BrandingReply>(BRANDING + encodeURIComponent(job.id), TIMEOUT_MS, undefined, true).then(null, function (e: HttpError) {
         // Nothing submitted: 404, with the random frame's time; anything else keeps YouTube's
         return e.status === 404 ? errorBody<BrandingReply>(e) : null;
     }).then(function (reply) {

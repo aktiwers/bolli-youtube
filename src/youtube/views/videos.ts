@@ -28,6 +28,7 @@ import { icon } from '../ui/icons.js';
 import { metrics, RowSpacing, word } from '../ui/theme.js';
 import { listButtons, ListStage, shuffle } from './list-stage.js';
 import { brandedRows, copied, gridLines, Paging, rowH, VideoTiles, withoutVideo } from './tiles.js';
+import { dropped } from '../core/problems.js';
 
 /** The loading sign fills at its theme pace (~1.2 s, about when Home's rows usually arrive) */
 var LOADING_FILL = 1;
@@ -1400,6 +1401,7 @@ export class FeedView implements View {
                 this.draw(kept.rows);
             }
         } catch (e) {
+            dropped('rows', 'kept rows were not drawn', e, 'warn');
             // Cached rows that fail to draw must not block the fetch
             kept = null;
             this.paging.set([], '');
@@ -1521,12 +1523,16 @@ export class FeedView implements View {
                     self.renewIfOld();
                 }
             }
-        }).then(null, function () {
+        }).then(null, function (e: unknown) {
             // (also a throw while drawing: it fails as a fetch would, so OK or the retry tries again; not one after the
             // rows were drawn)
             if (gen !== self.gen) {
                 return;
             }
+            // What the viewer meets: a screen that did not load (an error, kept over a start of the app: someone
+            // whose every screen stays empty starts it anew before they look). Rows shown from before that were
+            // only not renewed are what the app works around. A mistake of the code's own is told as that
+            dropped('rows', self.stale ? 'a screen\'s rows were not renewed (those shown stay)' : 'a screen did not load', e, self.stale ? 'warn' : 'err');
             self.loading = false;
             self.settled = true;
             if (self.loader) {

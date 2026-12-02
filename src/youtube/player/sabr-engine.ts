@@ -310,16 +310,29 @@ function keyframes(startMs: number, endMs: number): number[] {
 /** Where a jump from `from` (s; -1: a start) past a part skipped up to t (s) lands by the video segment there (its
  * start and end, ms; last: the video's last one, no keyframe follows): KEYFRAME_IN into the segment if t is at most
  * that far into it; else by engine.ts landingBetween its keyframe and the next one's (load: the format's
- * decodeLoad) */
-function startFrom(startMs: number, endMs: number, last: boolean, t: number, load: number, from: number): number {
+ * decodeLoad). covered: a start whose stretch before t the player plays through hidden (Engine.past); in a video
+ * too heavy for it (PAST_LOAD_MAX) a landing between keyframes, on t itself, stays on the keyframe before */
+function startFrom(startMs: number, endMs: number, last: boolean, t: number, load: number, from: number, covered?: boolean): number {
     var start = startMs / 1000;
-    return t <= start + KEYFRAME_IN ? start + KEYFRAME_IN : landingBetween(start, last ? -1 : endMs / 1000, t, load, from);
+    var to = t <= start + KEYFRAME_IN ? start + KEYFRAME_IN : landingBetween(start, last ? -1 : endMs / 1000, t, load, from);
+    return covered && load > PAST_LOAD_MAX && to === t ? start + KEYFRAME_IN : to;
 }
 
 /** How heavy a format is for the TV's decoder (engine.ts decodeLoad) */
 function heavy(f: Format): number {
     return decodeLoad(f.width, f.height, f.fps);
 }
+
+/** A start past a part to skip (Engine.past) lands between keyframes only in a video no heavier than this
+ * (decodeLoad): up to it the TV decodes to the place far sooner than it plays there, above it no sooner, the clock
+ * running on meanwhile. On the 2017 TV, 2026-12-01, a part ending 4.3 s after a keyframe, the picture after the
+ * start: 1.7 s at 1080p and 60 fps (load 0.25), 3.0 s at 1440p and 60 fps (0.44), against about 5 s played through
+ * hidden; at 2160p and 60 fps (1) 7.2 s, the first 2.2 s after the part not shown. 2160p at 50 fps (0.69) was not
+ * measured and stays with the heavy ones. */
+var PAST_LOAD_MAX = 0.5;
+/** A video segment that ends this near the format's length (s) is its last one: told so at a start's first header,
+ * before the answer has said how many there are (Track.last), so that no landing is put on a keyframe after it */
+var LAST_END_S = 0.5;
 
 /** Parts as one array (one part: itself) */
 function joined(parts: Uint8Array[]): Uint8Array {
@@ -369,7 +382,8 @@ export class SabrEngine implements Engine {
      * jump to where no segment is known, moved to the video keyframe there once its first segment header arrives (the
      * TV decodes from the keyframe anyway, at ~2.3x: landing on it saves that); snapFrom: the jump's origin (-1: a
      * resume start), a forward jump snapping only to a keyframe still ahead of it; snapPast: a jump past a skipped
-     * part, landing by the segment the answer brings there (startFrom) */
+     * part, or a start told to pick its place (near, past), landing by the segment the answer brings there
+     * (startFrom) */
     private pending = -1;
     /** The video format a switch in place is still to be made to (switchVideo; null: none), and whether from where
      * what is loaded ends */
@@ -424,6 +438,12 @@ export class SabrEngine implements Engine {
      * not the sooner way on, not on the keyframe before (up to a segment, ~5 s, seen again: 2026-11-27 at a speed
      * picked, 5.1 and 6.0 s back) */
     near = false;
+    /** A start at or just after the end of a part to skip (Engine.past): it lands by the segment there as a jump past
+     * the part does (startFrom), not on the keyframe before with the part's tail ahead of its picture; but for a
+     * landing between keyframes in a heavy video (PAST_LOAD_MAX), which stays on the keyframe before. Where it is the
+     * next segment's keyframe, the segment its first answer brought is let go and that one asked for (header). It
+     * is the start's alone: a jump made later in the video lands as any jump */
+    past = false;
 
     /** onFail: 'expired', 'protection', 'sabr', 'network', 'media' */
     private onFail: (why: string) => void;
@@ -452,7 +472,7 @@ export class SabrEngine implements Engine {
             this.pending = startAt;
             this.snap = true;
             this.snapFrom = -1;
-            this.snapPast = this.near;
+            this.snapPast = this.near || this.past;
         } else {
             this.openWindow(0);
         }
@@ -1228,7 +1248,8 @@ export class SabrEngine implements Engine {
     }
 
     /** A segment header arrived: a resume start or a jump lands on the first video segment there (its keyframe); a
-     * forward jump only on one still ahead of where it came from. A resume start opens its window there. stream: the
+     * forward jump only on one still ahead of where it came from; a jump past a part, and a start told near or past,
+     * by startFrom, which may be the next segment's keyframe. A resume start opens its window there. stream: the
      * track whose answer, read as it comes, brought it: its segment may go into the buffer by its parts (parts). */
     private header(h: SabrSegment, stream?: Track | null): void {
         this.tell('header', h);
@@ -1238,23 +1259,24 @@ export class SabrEngine implements Engine {
         if (snapped) {
             var start = h.startMs / 1000;
             var end = (h.startMs + h.durationMs) / 1000;
-            var last = track.last > 0 && h.num >= track.last;
+            var length = track.format.duration;
+            var last = track.last > 0 && h.num >= track.last || length > 0 && end >= length - LAST_END_S;
             if (this.snapPast && this.pending >= 0) {
-                this.pending = startFrom(h.startMs, h.startMs + h.durationMs, last, this.pending, heavy(track.format), this.snapFrom);
+                // (a start past a part, not a jump made later in a video that began as one: its lead-in is the
+                // player's to hide, and its first answer's segment is of no use where it lands in the next one, a
+                // whole segment to load before its picture, 25 MB of a 4K one)
+                var pastStart = this.past && this.snapFrom < 0;
+                this.pending = startFrom(h.startMs, h.startMs + h.durationMs, last, this.pending, heavy(track.format), this.snapFrom, pastStart);
+                if (pastStart && this.pending >= end && this.beyond(track, this.pending)) {
+                    return;
+                }
             } else if (this.snapFrom >= 0 && this.pending >= 0 && start <= this.pending && this.pending < end) {
                 // A jump: on the nearer of this segment's keyframe and the next one's (keyframes); the next one's is
                 // asked for in this one's place, and landed on at its header
                 var to = jumpTarget(keyframes(h.startMs, last ? -1 : h.startMs + h.durationMs), this.pending, this.snapFrom);
                 this.pending = to;
-                if (to > end) {
-                    // (this answer's segment is not the one to land in: let go. The next one's is asked for, unless
-                    // it is there already, a jump back to just before what is buffered: no header would come for
-                    // that, and the jump would never be made)
-                    track.restart();
-                    if (!track.covers(to)) {
-                        this.pump();
-                        return;
-                    }
+                if (to > end && this.beyond(track, to)) {
+                    return;
                 }
             } else if (this.snapFrom < 0 && this.pending >= 0 && start <= this.pending && this.pending - start < 10) {
                 this.pending = start + KEYFRAME_IN;
@@ -1270,6 +1292,18 @@ export class SabrEngine implements Engine {
             this.settle();
             this.pump();
         }
+    }
+
+    /** The answer's segment is not the one a seek lands in (to: past its end): let go, and the next one's asked for,
+     * unless that is there already (a jump back to just before what is buffered: no header would come for it, and
+     * the jump would never be made). True where the landing waits for that header */
+    private beyond(track: Track, to: number): boolean {
+        track.restart();
+        if (track.covers(to)) {
+            return false;
+        }
+        this.pump();
+        return true;
     }
 
     /** The picture's segment whose header an answer read as it comes just brought is to go into the buffer by its

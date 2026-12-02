@@ -1,7 +1,7 @@
 // Tests on a TV (window.__bolli.fakeNet, debug.ts): the player's requests answered as a line that is down, or a YouTube
 // that fails or refuses, would answer them. Nothing is replaced or wrapped: each request asks here as it is made, and
 // is a real one unless a mode is set, so fakeNet('') is all it takes to have every request real again. A video's
-// media requests (dash.ts, live-engine.ts, sabr-engine.ts: fakedRequest), its streams requests by both methods
+// media requests (dash.ts, live-engine.ts, sabr-engine.ts, drm-engine.ts: fakedRequest), its streams requests by both methods
 // (api/streams.ts: fakedStreams) and the line's probe (player/networks.ts: fakedProbe) ask; the app's other requests
 // (its screens, the sign-in) never do.
 

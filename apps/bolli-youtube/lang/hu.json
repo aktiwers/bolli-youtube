@@ -750,7 +750,6 @@
   "YouTube has not been answering properly for a while.": "A YouTube egy ideje nem válaszol rendesen.",
   "The connection has been down for a while.": "A kapcsolat egy ideje megszakadt.",
   "Bolli's player could not play this video.": "Bolli lejátszója nem tudta lejátszani ezt a videót.",
-  "Last problems:": "Legutóbbi problémák:",
   "Same as background": "Mint a háttér",
   "YouTube's": "A YouTube-é",
   "White": "Fehér",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "olyan hangosan, amilyen maga a videó",
   "this device cannot decode HDR video": "ez az eszköz nem tud HDR-videót dekódolni",
   "needs Android's video player, which is off": "az Android videólejátszója kell hozzá, ami ki van kapcsolva",
-  "not available in this version of the app": "az alkalmazás ezen verziójában nem érhető el"
+  "not available in this version of the app": "az alkalmazás ezen verziójában nem érhető el",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Mi ment félre az utóbbi időben. Hiba bejelentéséhez fényképezd le ezt az oldalt: nem látszanak rajta fiókadatok.",
+  "Nothing has gone wrong since the app started.": "Az alkalmazás indulása óta semmi sem ment félre.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "A YouTube bejelentkezett fiókot kér, mielőtt itt videót játszana le (botellenőrzés).",
+  "Google did not accept the code ({1}). Here is a new one.": "A Google nem fogadta el a kódot ({1}). Itt egy új.",
+  "YouTube refused the search ({1}).": "A YouTube elutasította a keresést ({1}).",
+  "Error log": "Hibanapló",
+  "More detail": "Több részlet",
+  "This video plays only at normal speed": "Ez a videó csak normál sebességgel játszható le"
 }

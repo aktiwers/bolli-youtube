@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Pemain video dengan AndroidX Media3 dan OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Fon Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans dan VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Tidak dibuat oleh YouTube atau Google",
-  "Last problems:": "Masalah terakhir:",
   "Link TV & phone": "Paut TV & telefon",
   "Account & phone": "Akaun & telefon",
   "Subtitles: more languages": "Sari kata: lagi bahasa",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "sekuat video itu sendiri",
   "this device cannot decode HDR video": "peranti ini tidak dapat menyahkod video HDR",
   "needs Android's video player, which is off": "memerlukan pemain video Android, yang dimatikan",
-  "not available in this version of the app": "tidak tersedia dalam versi apl ini"
+  "not available in this version of the app": "tidak tersedia dalam versi apl ini",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Apa yang tidak kena baru-baru ini. Ambil gambar halaman ini untuk melaporkan masalah: ia tidak menunjukkan butiran akaun.",
+  "Nothing has gone wrong since the app started.": "Tiada apa-apa yang tidak kena sejak apl bermula.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube mahukan akaun yang log masuk sebelum memainkan video di sini (semakan bot).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google tidak menerima kod ({1}). Ini kod baharu.",
+  "YouTube refused the search ({1}).": "YouTube menolak carian ({1}).",
+  "Error log": "Log ralat",
+  "More detail": "Butiran lanjut",
+  "This video plays only at normal speed": "Video ini dimainkan pada kelajuan biasa sahaja"
 }

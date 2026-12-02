@@ -15,6 +15,7 @@
 
 import { h, LAYOUT_WIDTH, setPicture, setText, toggleClass, translate } from '../core/dom.js';
 import { holding, takesPointer } from '../core/pointer.js';
+import { dropped } from '../core/problems.js';
 
 export interface TileItem {
     id: string;
@@ -249,6 +250,7 @@ export class TileRow {
             try {
                 this.made = make();
             } catch (e) {
+                dropped('rows', 'a row\'s tiles were not made', e, 'warn');
                 // (stored rows an older build kept may not make tiles: the row stays empty until fresh rows replace
                 // it; thrown on, it would stop the key that reached the row)
                 this.made = [];

@@ -3,18 +3,37 @@
 // (UMP) with the player response; asked with no media here (the engine fetches that). A way innertube sends a request
 // (onesie: youtube.ts Via), so its renewal of a refused token and its retry with fresh client details apply. The key
 // and the request's address come from YouTube's TV config (onesieHotConfig: a client key, its copy encrypted for the
-// server, renewed within 6 hours), the server from Google's redirector (kept SERVER_MS); both are dropped when a request
-// through them fails. The inner request carries the sign-in as its Authorization header and a user agent of its own
-// (api/streams.ts: a request from the page cannot set one). AES-128-CTR in plain JS (api/aes.ts: this TV's Web Crypto
-// has none), HMAC-SHA256 by Web Crypto (in plain JS on webOS TV 2.x's engine, which has none: api/sha256.ts).
+// server, for 6 hours), else from its Android app's config (the same server's key, for 72 hours: a webOS 2 TV's TV
+// config came without one, GitHub issue 12), the server from Google's redirector (kept SERVER_MS); both are kept over
+// the app's starts (KEPT_KEY: a start asks neither while they last) and dropped when a request through them fails. The
+// inner request carries the sign-in as its Authorization header and a user agent of its own (api/streams.ts: a
+// request from the page cannot set one). AES-128-CTR in plain JS (api/aes.ts: this TV's Web Crypto has none),
+// HMAC-SHA256 by Web Crypto (in plain JS on webOS TV 2.x's engine, which has none: api/sha256.ts).
 
+import { problem } from '../core/problems.js';
+import { forget, load, save } from '../core/store.js';
 import { aesCtr } from './aes.js';
 import { hmacSigner } from './sha256.js';
-import { base64Bytes, bytes, fields, num, umpParts, Writer } from './sabr.js';
-import { answer, Via, youtubePage } from './youtube.js';
+import { base64, base64Bytes, bytes, fields, num, umpParts, Writer } from './sabr.js';
+import { answer, noAnswer, Via, youtubePage } from './youtube.js';
 
 /** YouTube's TV config (its app asks it at each start), whose living-room player config holds the hot config */
 var CONFIG_PATH = '/tv_config?action_get_config=true&client=lb4&theme=cl';
+/** The player config whose hot config is taken first (any other's serves: one key for every player) */
+var LIVING_ROOM = 'WEB_PLAYER_CONTEXT_CONFIG_ID_LIVING_ROOM_WATCH';
+/** YouTube's Android app's config, asked where the TV config has no key: its hot config (protobuf) holds media's
+ * (MEDIA_HOT), whose Onesie part (ONESIE_HOT) has the client key (1), its copy for the server (2) and its life (3, s).
+ * Seen 2026-12-01: the same server key's id as the TV config's, 72 hours; an Onesie request with it and no stream
+ * config answered as with the TV's */
+var ANDROID_CONFIG = '/youtubei/v1/config?prettyPrint=false';
+var ANDROID = { clientName: 'ANDROID', clientVersion: '21.26.364', androidSdkVersion: 30, osName: 'Android', osVersion: '11', hl: 'en' };
+var ANDROID_NAME = '3';
+var MEDIA_HOT = 138536474;
+var ONESIE_HOT = 146311580;
+/** The request's address as YouTube's TV config names it (2026-12-01), for a key from the Android config */
+var TV_BASE = '/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&msp=1&odepv=1&epbp=1';
+/** Where the key and the server are kept over the app's starts (the TV's: the same whoever watches) */
+var KEPT_KEY = 'youtube.onesie';
 /** The inner request's address, as YouTube's TV player names it */
 var PLAYER_URL = 'https://youtubei.googleapis.com/youtubei/v1/player';
 /** The key is taken anew this long before it expires (ms; at most half its life) */
@@ -37,15 +56,35 @@ interface HotConfig {
     baseUrl: string;
 }
 
+/** A hot config as kept (KEPT_KEY): the client key, its copy for the server and the stream config (base64), the
+ * request's address, and until when it is used (ms); the server the redirector named for it, and when */
+export interface Kept {
+    key: string;
+    encrypted: string;
+    ustreamer: string;
+    baseUrl: string;
+    until: number;
+    server?: string;
+    serverAt?: number;
+}
+
 var hot: Promise<HotConfig> | null = null;
 var hotUntil = 0;
-var server: { base: string; url: Promise<string>; at: number } | null = null;
+/** The video server in use: for which request address, its address once named (got), and when it was asked */
+interface Server {
+    base: string;
+    url: Promise<string>;
+    at: number;
+    got?: string;
+}
+var server: Server | null = null;
 
 /** Drops the kept hot config and server (a restart of YouTube's page, as its app's restart asks them again) */
 export function forgetOnesie(): void {
     hot = null;
     hotUntil = 0;
     server = null;
+    forget(KEPT_KEY);
 }
 
 /** The hot config and the server ready (asked beside what else a start needs) */
@@ -58,48 +97,170 @@ export function onesie(as: { [field: string]: string }): Via {
     return { as: as, send: function (w, path, json, headers) { return ask(w, json, headers, as); } };
 }
 
-/** The hot config (kept until shortly before its key expires; a failed ask again next time, one without a key after
- * NO_KEY_MS) */
+/** The hot config: the one kept while its key lasts (over the app's starts too; a damaged one forgotten), else asked
+ * (anyKey). Asked anew next time where that failed for its line or a server error; where the configs answered without
+ * one (no key, refused, unreadable), after NO_KEY_MS. An ask overtaken by another (forgetOnesie) changes nothing when it
+ * settles */
 function hotConfig(): Promise<HotConfig> {
     if (!hot || Date.now() > hotUntil) {
+        var kept = load<Kept>(KEPT_KEY);
+        var made = kept && Date.now() < kept.until ? madeOf(kept) : null;
+        if (kept && made) {
+            hotUntil = kept.until;
+            hot = Promise.resolve(made);
+            if (kept.server && !server) {
+                server = { base: kept.baseUrl, url: Promise.resolve(kept.server), at: kept.serverAt || 0, got: kept.server };
+            }
+            return hot;
+        }
+        if (kept) {
+            forget(KEPT_KEY);
+        }
+        // (Infinity: being asked)
         hotUntil = Infinity;
-        var asked = hot = youtubePage().then(function (w) {
-            return answer(w, 'GET', CONFIG_PATH, null, {});
-        }).then(function (r) {
-            if (r.status !== 200) {
-                throw new Error('TV config: HTTP ' + r.status);
+        var asked = hot = youtubePage().then(anyKey).then(function (k) {
+            if (hot === asked) {
+                hotUntil = k.until;
+                // (a new key for the same address keeps the server in use: the next start asks no redirector)
+                if (server && server.base === k.baseUrl && server.got) {
+                    k.server = server.got;
+                    k.serverAt = server.at;
+                }
+                save(KEPT_KEY, k);
             }
-            var config = JSON.parse(r.text.replace(/^\)\]\}'\s*/, ''));
-            var watch = config.webPlayerContextConfig && config.webPlayerContextConfig.WEB_PLAYER_CONTEXT_CONFIG_ID_LIVING_ROOM_WATCH;
-            var h = watch && watch.onesieHotConfig;
-            var key = h && h.clientKey ? base64Bytes(h.clientKey) : null;
-            if (!key || key.length !== 32 || !h.encryptedClientKey || !h.baseUrl) {
-                hotUntil = Date.now() + NO_KEY_MS;
-                throw new Error('no Onesie key');
-            }
-            var life = (+h.keyExpiresInSeconds || 21600) * 1000;
-            hotUntil = Date.now() + life - Math.min(KEY_MARGIN_MS, life / 2);
-            return {
-                aesKey: key.subarray(0, 16),
-                sign: hmacSigner(key.subarray(16, 32)),
-                encryptedKey: base64Bytes(h.encryptedClientKey),
-                ustreamer: base64Bytes(h.onesieUstreamerConfig || ''),
-                baseUrl: h.baseUrl
-            };
+            return madeOf(k) as HotConfig;
         });
-        asked.then(null, function () {
-            // (a config without a key stays refused until hotUntil)
-            if (hot === asked && hotUntil === Infinity) {
-                hot = null;
-                hotUntil = 0;
+        asked.then(null, function (e: Error & { noKey?: boolean }) {
+            if (hot === asked) {
+                hot = e.noKey ? hot : null;
+                hotUntil = e.noKey ? Date.now() + NO_KEY_MS : 0;
             }
         });
     }
     return hot;
 }
 
-/** The video server for this TV's network, kept (SERVER_MS) or as Google's redirector names it (YouTube's player
- * asks it when it has none kept): its address with the redirector's ms and mm */
+/** The TV config's key, else the Android config's where the TV config answered without one; rejects with noKey where
+ * both answered without one (passing: not where either had no answer or a server error) */
+function anyKey(w: Window): Promise<Kept> {
+    return tvKey(w).then(null, function (tv: Error) {
+        if (passing(tv)) {
+            throw new Error('no Onesie key (TV config: ' + tv.message + ')');
+        }
+        return androidKey(w).then(function (k) {
+            problem('info', 'streams', 'Onesie: YouTube\'s TV config gave no key (' + tv.message + '): its Android config\'s is used');
+            return k;
+        }, function (android: Error) {
+            var none = new Error('no Onesie key (TV config: ' + tv.message + '; Android config: ' + android.message + ')') as Error & { noKey: boolean };
+            none.noKey = !passing(android);
+            throw none;
+        });
+    });
+}
+
+/** A config's failure that may pass: no answer, or a server error */
+function passing(e: Error): boolean {
+    return /^HTTP 5/.test(e.message) || noAnswer(e);
+}
+
+/** A config's answer without a key */
+var NO_KEY = 'no key';
+
+/** The TV config's hot config */
+function tvKey(w: Window): Promise<Kept> {
+    return answer(w, 'GET', CONFIG_PATH, null, {}).then(read(tvConfigKey));
+}
+
+/** The Android config's hot config */
+function androidKey(w: Window): Promise<Kept> {
+    return answer(w, 'POST', ANDROID_CONFIG, JSON.stringify({ context: { client: ANDROID } }),
+        { 'Content-Type': 'application/json', 'X-YouTube-Client-Name': ANDROID_NAME, 'X-YouTube-Client-Version': ANDROID.clientVersion }).then(read(androidConfigKey));
+}
+
+/** A config's reply read by parse ('HTTP <status>' where it is not 200) */
+function read(parse: (text: string) => Kept): (r: { status: number; text: string }) => Kept {
+    return function (r) {
+        if (r.status !== 200) {
+            throw new Error('HTTP ' + r.status);
+        }
+        return parse(r.text);
+    };
+}
+
+/** For tests on a TV (debug.ts): what each source gives through the page, its key's life left (h) or why none; keep:
+ * that source's key kept in place of any (the app's next start uses it) */
+export function keySources(keep?: string): Promise<{ [source: string]: string }> {
+    var out: { [source: string]: string } = {};
+    var told = function (source: string, asked: Promise<Kept>): Promise<void> {
+        return asked.then(function (k) {
+            out[source] = 'key, ' + Math.round((k.until - Date.now()) / 360000) / 10 + ' h';
+            if (keep === source) {
+                save(KEPT_KEY, k);
+            }
+        }, function (e: Error) {
+            out[source] = e.message;
+        });
+    };
+    return youtubePage().then(function (w) {
+        return Promise.all([told('tv', tvKey(w)), told('android', androidKey(w))]);
+    }).then(function () { return out; });
+}
+
+/** The hot config in the TV config's text: the living-room player's, else any other player's; throws NO_KEY */
+export function tvConfigKey(text: string): Kept {
+    var players = (JSON.parse(text.replace(/^\)\]\}'\s*/, '')) || {}).webPlayerContextConfig || {};
+    var names = [LIVING_ROOM].concat(Object.keys(players));
+    for (var i = 0; i < names.length; i++) {
+        var h = players[names[i]] && players[names[i]].onesieHotConfig;
+        var k = h && keptOf(h.clientKey, h.encryptedClientKey, h.onesieUstreamerConfig || '', h.baseUrl || '', +h.keyExpiresInSeconds);
+        if (k) {
+            return k;
+        }
+    }
+    throw new Error(NO_KEY);
+}
+
+/** The hot config in the Android config's text (no stream config; the TV config's request address); throws NO_KEY */
+export function androidConfigKey(text: string): Kept {
+    var group = ((JSON.parse(text) || {}).responseContext || {}).globalConfigGroup || {};
+    var media = group.bytesSerializedHotConfigGroup ? bytes(fields(base64Bytes(group.bytesSerializedHotConfigGroup)), MEDIA_HOT) : null;
+    var h = media ? bytes(fields(media), ONESIE_HOT) : null;
+    var f = h ? fields(h) : {};
+    var key = bytes(f, 1);
+    var encrypted = bytes(f, 2);
+    var k = key && encrypted ? keptOf(base64(key), base64(encrypted), '', TV_BASE, num(f, 3)) : null;
+    if (!k) {
+        throw new Error(NO_KEY);
+    }
+    return k;
+}
+
+/** A hot config to keep (null: no usable key in it): used until shortly before its key expires (life: s, 6 hours
+ * where not named) */
+function keptOf(key: string, encrypted: string, ustreamer: string, baseUrl: string, life: number): Kept | null {
+    if (!key || !encrypted || !baseUrl || base64Bytes(key).length !== 32) {
+        return null;
+    }
+    var ms = (life || 21600) * 1000;
+    return { key: key, encrypted: encrypted, ustreamer: ustreamer, baseUrl: baseUrl, until: Date.now() + ms - Math.min(KEY_MARGIN_MS, ms / 2) };
+}
+
+/** The hot config a kept one makes (null: not usable, as a damaged record) */
+function madeOf(k: Kept): HotConfig | null {
+    try {
+        var key = base64Bytes(k.key);
+        if (key.length !== 32 || !k.encrypted || !k.baseUrl) {
+            return null;
+        }
+        return { aesKey: key.subarray(0, 16), sign: hmacSigner(key.subarray(16, 32)), encryptedKey: base64Bytes(k.encrypted), ustreamer: base64Bytes(k.ustreamer || ''), baseUrl: k.baseUrl };
+    } catch (e) {
+        return null;
+    }
+}
+
+/** The video server for this TV's network, kept (SERVER_MS, over the app's starts too, with the hot config it was
+ * asked for) or as Google's redirector names it (YouTube's player asks it when it has none kept): its address with
+ * the redirector's ms and mm */
 function serverFor(baseUrl: string): Promise<string> {
     if (!server || server.base !== baseUrl || Date.now() - server.at > SERVER_MS) {
         var asked = youtubePage().then(function (w) {
@@ -119,20 +280,40 @@ function serverFor(baseUrl: string): Promise<string> {
             });
             return 'https://' + host + baseUrl.replace(/([?&])(oad|ovd|oaad|oavd)=[^&]*/g, '$1$2=0') + extra;
         });
-        server = { base: baseUrl, url: asked, at: Date.now() };
-        asked.then(null, function () { drop(asked); });
+        var at = Date.now();
+        var now: Server = server = { base: baseUrl, url: asked, at: at };
+        asked.then(function (url) {
+            if (server !== now) {
+                return;
+            }
+            now.got = url;
+            var k = load<Kept>(KEPT_KEY);
+            if (k && k.baseUrl === baseUrl) {
+                k.server = url;
+                k.serverAt = at;
+                save(KEPT_KEY, k);
+            }
+        }, function () { drop(asked); });
     }
     return server.url;
 }
 
-/** Forgets the server (and the hot config: its key may be the cause) a request through them failed with */
+/** Forgets the server (and the hot config: its key may be the cause) a request through them failed with, kept ones
+ * too */
 function drop(used: Promise<string>, config?: boolean): void {
-    if (server && server.url === used) {
-        server = null;
-        if (config) {
-            hot = null;
-            hotUntil = 0;
-        }
+    if (!server || server.url !== used) {
+        return;
+    }
+    if (config) {
+        forgetOnesie();
+        return;
+    }
+    server = null;
+    var k = load<Kept>(KEPT_KEY);
+    if (k && k.server) {
+        delete k.server;
+        delete k.serverAt;
+        save(KEPT_KEY, k);
     }
 }
 
@@ -186,9 +367,10 @@ function ask(w: Window, json: string, headers: { [name: string]: string }, as: {
                 }
                 return textOf(res.body);
             }).then(null, function (e: Error & { status?: number }) {
-                // (YouTube's own refusal through them is no reason to drop them)
+                // (YouTube's own refusal through them is no reason to drop them; the media server refusing the request,
+                // or a reply not made with the key, drops the key too: a kept one would be used for hours)
                 if (!e.status) {
-                    drop(used, /proxy|player response/.test(e.message));
+                    drop(used, /proxy|player response|^HTTP 4/.test(e.message));
                 }
                 throw e;
             });

@@ -11,6 +11,7 @@ import { HttpError, parse, postJson, postText } from '../core/http.js';
 import { language } from '../core/i18n.js';
 import { mark } from '../core/perf.js';
 import { oldEngine } from '../core/platform.js';
+import { problem, problemOf } from '../core/problems.js';
 import { load, save } from '../core/store.js';
 
 /** A small youtube.com page that may be framed (/tv may not) */
@@ -103,6 +104,8 @@ export function youtubePage(): Promise<Window> {
             pageWindow = w;
             renewAhead(w);
         }, function () {
+            // (told: every request goes out from this page, and fails with it)
+            problem('warn', 'request', 'youtube.com did not load in the app\'s hidden page: nothing can be asked of YouTube until it does');
             if (page === made) {
                 page = null;
             }
@@ -232,7 +235,9 @@ export function tvPage(): Promise<TvPage> {
             clientKept = false;
             return { html: html, context: details.context, apiKey: details.apiKey, oauth: details.oauth };
         });
-        tv.then(null, function () {
+        tv.then(null, function (e: unknown) {
+            // (told: the app's client details come from this page, and every request is made with them)
+            problemOf('warn', 'request', 'YouTube\'s TV page (the app\'s client details)', e);
             tv = null;
         });
     }
@@ -326,7 +331,7 @@ export function innertubeToken(token: string, endpoint: string, body: { [key: st
 /** POST to Google's OAuth service from youtube.com, as YouTube's TV app sends it: with one of its OAuth clients (an
  * account's clientIdName: 0, used by new sign-ins, or 1; from the /tv page if the cache lacks it), plus its secret
  * when secret. Resolves to the status and the JSON reply (null: not JSON). */
-export function oauth(path: string, fields: { [key: string]: string }, secret: boolean, which?: number): Promise<{ status: number; reply: any }> {
+export function oauth(path: string, fields: { [key: string]: string }, secret: boolean, which?: number): Promise<{ status: number; reply: any; text: string }> {
     var n = which === 1 ? 1 : 0;
     return Promise.all<any>([youtubePage(), tvClient().then(function (t) { return t.oauth[n] ? t : tvPage(); })]).then(function (got) {
         var client = (got[1] as Client).oauth[n];
@@ -347,7 +352,7 @@ export function oauth(path: string, fields: { [key: string]: string }, secret: b
             } catch (e) {
                 // Not JSON: reply stays null
             }
-            return { status: r.status, reply: reply };
+            return { status: r.status, reply: reply, text: r.text };
         });
     });
 }
@@ -414,18 +419,27 @@ function ask(endpoint: string, body: { [key: string]: unknown }, signedIn: () =>
                     var token = sign.token;
                     return signedIn().then(function (fresh) {
                         if (!fresh || fresh.token === token) {
-                            throw e;
+                            throw failedFor(endpoint, true, e);
                         }
                         return ask(endpoint, body, signedIn, true, via);
                     }, function () {
                         // (no sign-in: the refusal is the reason)
-                        throw e;
+                        throw failedFor(endpoint, true, e);
                     });
                 }
-                throw e;
+                throw failedFor(endpoint, !!sign, e);
             });
         });
     });
+}
+
+/** A request that failed for good (not one asked again above), noted for a report of a problem: which, as whom, and
+ * what YouTube answered. Not as an error: its caller may work around it (the other way to a video's streams), and
+ * what the viewer meets is noted where it is shown. e back (told of: failures.ts noteFailed does not note it once
+ * more, as a live chat's poll failing would be two lines each time) */
+function failedFor(endpoint: string, signedIn: boolean, e: unknown): unknown {
+    problemOf('warn', 'request', endpoint + (signedIn ? ' (signed in)' : ' (guest)'), e);
+    return e;
 }
 
 /** Sends a YouTube stats report (a play, watch time) as its TV app does: POST to youtube.com (path from /api/),
@@ -436,6 +450,8 @@ export function report(path: string): Promise<boolean> {
             var w = got[0] as Window;
             var sign = got[1] as { token: string; channel: string } | null;
             return sign ? send(w, 'POST', path, null, authHeaders(t, sign)).then(function () { return true; }, function (e) {
+                // (told: its callers drop it, and a video is then missing from History or resumes from the wrong place)
+                problemOf('warn', 'request', 'a report to History', e);
                 // (the next request renews it)
                 refusedToken(sign as { token: string }, e);
                 throw e;
@@ -576,6 +592,11 @@ function renewFailed(w: Window, refresh: string, refused: boolean, unanswered: b
     // The token still holds for a while: an early renewal is tried again meanwhile
     var holding = signInEnds(w) - TOKEN_MARGIN_MS - now > RETRY_AHEAD_MS;
     failed[refresh] = now + renewWait(refused, unanswered, holding);
+    // (told: nothing said so anywhere. Of whichever account it was: the one in use, or another on this TV whose
+    // names and pictures are renewed beside it)
+    problem(refused ? 'err' : unanswered ? 'info' : 'warn', 'signin', refused ? 'Google refused to renew an account\'s sign-in for good: that account has to sign in again' :
+        'an account\'s sign-in was not renewed (' + (unanswered ? 'no answer' : 'refused for now') + '): tried again in ' + Math.round(renewWait(refused, unanswered, holding) / 1000) + ' s',
+        refused ? 'OAuth error invalid_grant' : unanswered ? 'no answer' : 'OAuth: not 200 or no access_token');
     if (!refused && holding) {
         clearTimeout(aheadTimer);
         aheadTimer = setTimeout(function () { renewAhead(w); }, RETRY_AHEAD_MS) as unknown as number;
@@ -617,7 +638,7 @@ function keepToken(w: Window, last: { [field: string]: any }, token: string, lif
     entry.accessTokenDiscountedExpiration = now + life - RENEW_EARLY_MS;
     entry.accessTokenServerExpiration = now + life;
     kept.data[key] = entry;
-    w.localStorage.setItem(TOKENS_KEY, JSON.stringify(kept));
+    write(w, TOKENS_KEY, JSON.stringify(kept));
 }
 
 /** The TV app's OAuth clients from the /tv page; one its script no longer shows as expected stays as found before
@@ -927,7 +948,17 @@ export function forgetAccount(google: string): Promise<void> {
 
 /** Writes a value to youtube.com's storage, wrapped in {data: …} as YouTube does */
 function keep(w: Window, key: string, value: unknown): void {
-    w.localStorage.setItem(key, JSON.stringify({ data: value }));
+    write(w, key, JSON.stringify({ data: value }));
+}
+
+/** A write to youtube.com's storage (an account, its sign-in: at a sign-in, a change of account, a renewal). A storage
+ * that takes the write and does not have it when read back is told in the Error log: the sign-in then looks done
+ * and is gone at the next look, with no request failed */
+function write(w: Window, key: string, value: string): void {
+    w.localStorage.setItem(key, value);
+    if (w.localStorage.getItem(key) !== value) {
+        problem('err', 'storage', 'youtube.com\'s storage on this TV did not keep what was written to it (' + key.replace(/^.*::/, '') + '): an account or its sign-in is lost');
+    }
 }
 
 /** Reads a value from youtube.com's storage, unwrapping {data: …} */
@@ -936,6 +967,9 @@ function stored(w: Window, key: string): unknown {
         var v = JSON.parse(w.localStorage.getItem(key) || 'null');
         return v && v.data !== undefined ? v.data : v;
     } catch (e) {
+        // (read as nothing there, as before: the app is a guest's then, and the log says why. The error's name
+        // alone: a newer browser's message for a value it cannot read quotes some of the value, an account's)
+        problem('err', 'storage', 'youtube.com\'s storage on this TV could not be read (' + key.replace(/^.*::/, '') + '): ' + ((e && (e as Error).name) || 'failed'));
         return null;
     }
 }
@@ -1025,8 +1059,10 @@ function fromPage(url: string, body: unknown, headers: { [name: string]: string 
 function send(w: Window, method: string, url: string, body: string | null, headers: { [name: string]: string }): Promise<string> {
     return answer(w, method, url, body, headers).then(function (r) {
         if (r.status < 200 || r.status >= 300) {
-            var refusal = new Error('YouTube answered ' + r.status) as Error & { status: number };
+            var refusal = new Error('YouTube answered ' + r.status) as Error & { status: number; body: string };
             refusal.status = r.status;
+            // (the start of what it said: its own sentence is in it, for a report of a problem)
+            refusal.body = r.text.slice(0, 300);
             throw refusal;
         }
         return r.text;

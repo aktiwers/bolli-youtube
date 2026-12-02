@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Kicheza video pamoja na AndroidX Media3 na OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Fonti za Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans na VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Haijatengenezwa na YouTube wala Google",
-  "Last problems:": "Matatizo ya mwisho:",
   "Link TV & phone": "Unganisha TV na simu",
   "Account & phone": "Akaunti na simu",
   "Subtitles: more languages": "Manukuu: lugha zaidi",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "sauti ya video yenyewe",
   "this device cannot decode HDR video": "kifaa hiki hakiwezi kusimbua video ya HDR",
   "needs Android's video player, which is off": "kinahitaji kichezaji video cha Android, ambacho kimezimwa",
-  "not available in this version of the app": "haipatikani katika toleo hili la programu"
+  "not available in this version of the app": "haipatikani katika toleo hili la programu",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Kilichoharibika hivi karibuni. Piga picha ukurasa huu ili kuripoti tatizo: hauonyeshi maelezo ya akaunti.",
+  "Nothing has gone wrong since the app started.": "Hakuna kilichoharibika tangu programu ianze.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube inataka akaunti iliyoingia kabla ya kucheza video hapa (ukaguzi wa bot).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google haikukubali msimbo ({1}). Huu hapa msimbo mpya.",
+  "YouTube refused the search ({1}).": "YouTube ilikataa utafutaji ({1}).",
+  "Error log": "Kumbukumbu ya hitilafu",
+  "More detail": "Maelezo zaidi",
+  "This video plays only at normal speed": "Video hii hucheza kwa kasi ya kawaida pekee"
 }

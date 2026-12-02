@@ -101,11 +101,14 @@ function uint(view: DataView, at: number, size: number): number {
 /** A WebM file's start (s): its first Cluster's Timecode by the TimecodeScale of its Info (a live segment, which
  * carries its own header); NaN if not found */
 function webmStart(data: ArrayBuffer): number {
-    var view = new DataView(data);
+    return webmTimecode(new DataView(data));
+}
+
+function webmTimecode(view: DataView): number {
     var SEGMENT = 0x18538067, INFO = 0x1549A966, SCALE = 0x2AD7B1, CLUSTER = 0x1F43B675, TIMECODE = 0xE7;
     var scale = 1000000;
     var at = 0;
-    while (at < data.byteLength) {
+    while (at < view.byteLength) {
         var id = vint(view, at, true);
         var size = id ? vint(view, at + id.length, false) : null;
         if (!id || !size) {
@@ -205,6 +208,75 @@ export function segmentStart(data: ArrayBuffer): number {
     // (a full box: version first)
     var time = view.getUint8(tfdt + 8) === 1 ? u64(view, tfdt + 12) : view.getUint32(tfdt + 12);
     return time / scale;
+}
+
+/** A numbered piece's start (s; NaN: not found), for a format whose init is apart (player/drm-engine.ts): a WebM's
+ * cluster's timecode, an MP4 fragment's decode time in scale (its init's trackScale) */
+export function pieceStart(data: Uint8Array, scale: number): number {
+    var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    if (data.byteLength >= 4 && view.getUint32(0) === 0x1F43B675) {
+        return webmTimecode(view);
+    }
+    var tfdt = boxPath(view, ['moof', 'traf', 'tfdt']);
+    if (!scale || tfdt < 0) {
+        return NaN;
+    }
+    return (view.getUint8(tfdt + 8) === 1 ? u64(view, tfdt + 12) : view.getUint32(tfdt + 12)) / scale;
+}
+
+/** Whether bytes begin a WebM (its EBML header) */
+export function isWebm(bytes: Uint8Array): boolean {
+    return bytes.length >= 4 && bytes[0] === 0x1A && bytes[1] === 0x45 && bytes[2] === 0xDF && bytes[3] === 0xA3;
+}
+
+/** Every pssh box in an MP4 init's moov, together, as a key system's 'encrypted' event gives them (player/keys.ts;
+ * null: none) */
+export function psshBoxes(init: Uint8Array): Uint8Array | null {
+    var view = new DataView(init.buffer, init.byteOffset, init.byteLength);
+    var moov = findBox(view, 0, init.byteLength, 'moov');
+    if (!moov) {
+        return null;
+    }
+    var found: Uint8Array[] = [];
+    var size = 0;
+    var end = Math.min(init.byteLength, moov.at + moov.size);
+    for (var box = findBox(view, moov.at + 8, end, 'pssh'); box; box = findBox(view, box.at + box.size, end, 'pssh')) {
+        found.push(init.subarray(box.at, box.at + box.size));
+        size += box.size;
+    }
+    if (!found.length) {
+        return null;
+    }
+    var all = new Uint8Array(size);
+    var to = 0;
+    found.forEach(function (one) {
+        all.set(one, to);
+        to += one.length;
+    });
+    return all;
+}
+
+/** A WebM init's key ids, as a key system names the keys of its blocks: each ContentEncKeyID (EBML id 0x47E2) within a
+ * ContentEncryption (0x5035) just before it */
+export function webmKeyIds(init: Uint8Array): Uint8Array[] {
+    var view = new DataView(init.buffer, init.byteOffset, init.byteLength);
+    var ids: Uint8Array[] = [];
+    var encryption = -1;
+    for (var at = 0; at + 3 < init.length; at++) {
+        if (init[at] === 0x50 && init[at + 1] === 0x35) {
+            encryption = at;
+        }
+        if (init[at] !== 0x47 || init[at + 1] !== 0xE2 || encryption < 0 || at - encryption > 16) {
+            continue;
+        }
+        var size = vint(view, at + 2, false);
+        var from = size ? at + 2 + size.length : 0;
+        if (size && size.value > 0 && size.value <= 64 && from + size.value <= init.length) {
+            ids.push(init.subarray(from, from + size.value));
+            at = from + size.value - 1;
+        }
+    }
+    return ids;
 }
 
 /** An MP4's track timescale (moov > trak > mdia > mdhd), from its init section on (0: none, as a WebM's) */

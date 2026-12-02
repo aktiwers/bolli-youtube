@@ -3,17 +3,46 @@
 // the pipeline handed over (what its buffers still held) and emptied, and the
 // picture starting to move (what was buffered then). Read in DevTools as
 // __bolli.playLog: entries [ms since the app started, what, details], the last
-// LOG_MAX. A few entries per start.
-
-import { load, save } from '../core/store.js';
+// LOG_MAX. A few entries per start. Settings › About › Latest problems shows it too, cleaned, around what went wrong
+// (views/problems-page.ts; a video the player gave up on is noted there: core/problems.ts).
 
 var LOG_MAX = 150;
 
-/** Recent videos the player gave up on, with what it did and why (localStorage bolli.v1.youtube.problems; Settings ›
- * About shows the last PROBLEMS_SHOWN) */
-var PROBLEMS = 'youtube.problems';
-var PROBLEMS_KEPT = 10;
-export var PROBLEMS_SHOWN = 3;
+/** What Android's own player's script notes when it fails a video, and when it is given up for a while
+ * (android/native.ts): failures the app works around, told of here alone (warned) */
+export var NATIVE_FAILED = 'native failed';
+export var NATIVE_OFF = 'native off';
+
+/** An entry as it happened: when (ms), what, its details */
+export interface Entry {
+    at: number;
+    what: string;
+    detail: string;
+}
+
+/** The log's entries, newest first (for the Error log's page) */
+export function entries(): Entry[] {
+    var b = (window as any).__bolli;
+    var log: (string | number)[][] = b && b.playLog || [];
+    var out: Entry[] = [];
+    for (var i = log.length - 1; i >= 0; i--) {
+        out.push({ at: b.start + (log[i][0] as number), what: String(log[i][1]), detail: String(log[i][2] || '') });
+    }
+    return out;
+}
+
+/** Whether an entry of this name is a failure the app worked around */
+export function warned(what: string): boolean {
+    return what === NATIVE_FAILED || what === NATIVE_OFF;
+}
+
+/** The log emptied (the Error log's Clear) */
+export function forgetLog(): void {
+    var b = (window as any).__bolli;
+    if (b && b.playLog) {
+        b.playLog.length = 0;
+    }
+}
 
 /** Adds an entry: what happened, and its details */
 export function note(what: string, detail?: string): void {
@@ -36,25 +65,4 @@ export function ranges(b: TimeRanges, digits?: number): string {
         out.push(b.start(i).toFixed(d) + '-' + b.end(i).toFixed(d));
     }
     return out.join(' ') || '-';
-}
-
-/** A video the player gave up on (what: what it did, and why), newest first */
-export interface Problem {
-    id: string;
-    title: string;
-    why: string;
-    at: string;
-}
-
-/** The videos the player gave up on lately, newest first (Settings › About) */
-export function problems(): Problem[] {
-    var kept = load<Problem[]>(PROBLEMS);
-    return Array.isArray(kept) ? kept : [];
-}
-
-/** Records a video the player gave up on (for a report of a problem) */
-export function noteProblem(id: string, title: string, why: string): void {
-    var list = problems();
-    list.unshift({ id: id, title: title, why: why, at: new Date().toISOString() });
-    save(PROBLEMS, list.slice(0, PROBLEMS_KEPT));
 }

@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Videospilleren med AndroidX Media3 og OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Skrifttypene Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans og VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Ikke laget av YouTube eller Google",
-  "Last problems:": "Siste problemer:",
   "Link TV & phone": "Koble sammen TV og telefon",
   "Account & phone": "Konto og telefon",
   "Subtitles: more languages": "Undertekster: flere språk",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "så høyt som videoen selv",
   "this device cannot decode HDR video": "denne enheten kan ikke dekode HDR-video",
   "needs Android's video player, which is off": "krever Androids videoavspiller, som er slått av",
-  "not available in this version of the app": "ikke tilgjengelig i denne versjonen av appen"
+  "not available in this version of the app": "ikke tilgjengelig i denne versjonen av appen",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Hva som har gått galt i det siste. Ta et bilde av denne siden for å melde fra om et problem: den viser ingen kontoopplysninger.",
+  "Nothing has gone wrong since the app started.": "Ingenting har gått galt siden appen startet.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube vil ha en pålogget konto før den spiller av videoer her (botsjekken).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google godtok ikke koden ({1}). Her er en ny.",
+  "YouTube refused the search ({1}).": "YouTube avviste søket ({1}).",
+  "Error log": "Feillogg",
+  "More detail": "Flere detaljer",
+  "This video plays only at normal speed": "Denne videoen kan bare spilles av i normal hastighet"
 }

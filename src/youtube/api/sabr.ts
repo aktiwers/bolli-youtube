@@ -322,6 +322,15 @@ function text(data: Uint8Array | null): string {
     }
 }
 
+/** Encodes bytes as base64 */
+export function base64(bytes: Uint8Array): string {
+    var text = '';
+    for (var i = 0; i < bytes.length; i++) {
+        text += String.fromCharCode(bytes[i]);
+    }
+    return btoa(text);
+}
+
 /** Decodes base64 (or base64url) to bytes */
 export function base64Bytes(s: string): Uint8Array {
     s = s.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');

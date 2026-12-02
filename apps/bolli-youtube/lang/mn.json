@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Видео тоглуулагч AndroidX Media3 болон OkHttp-тэй (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans ба VT323 фонтууд (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "YouTube эсвэл Google хийгээгүй",
-  "Last problems:": "Сүүлийн асуудлууд:",
   "Link TV & phone": "ТВ ба утас холбох",
   "Account & phone": "Бүртгэл ба утас",
   "Subtitles: more languages": "Хадмал орчуулга: бусад хэл",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "видеоны өөрийн дууны түвшин",
   "this device cannot decode HDR video": "энэ төхөөрөмж HDR видеог задалж чадахгүй",
   "needs Android's video player, which is off": "Android-ийн видео тоглуулагч хэрэгтэй, гэвч унтраалттай байна",
-  "not available in this version of the app": "аппын энэ хувилбарт байхгүй"
+  "not available in this version of the app": "аппын энэ хувилбарт байхгүй",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Сүүлд гарсан асуудлууд. Асуудал мэдэгдэхийн тулд энэ хуудасны зургийг авна уу: энд бүртгэлийн мэдээлэл харагдахгүй.",
+  "Nothing has gone wrong since the app started.": "Апп эхэлснээс хойш ямар ч асуудал гараагүй.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube энд видео тоглуулахын өмнө нэвтэрсэн бүртгэл шаардаж байна (бот шалгалт).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google кодыг хүлээж авсангүй ({1}). Шинэ код энд байна.",
+  "YouTube refused the search ({1}).": "YouTube хайлтаас татгалзлаа ({1}).",
+  "Error log": "Алдааны лог",
+  "More detail": "Дэлгэрэнгүй",
+  "This video plays only at normal speed": "Энэ видео зөвхөн хэвийн хурдаар тоглоно"
 }

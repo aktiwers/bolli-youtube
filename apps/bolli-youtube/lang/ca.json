@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "El reproductor de vídeo amb AndroidX Media3 i OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Els tipus de lletra Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans i VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "No l'han fet ni YouTube ni Google",
-  "Last problems:": "Últims problemes:",
   "Link TV & phone": "Enllaça el televisor i el telèfon",
   "Account & phone": "Compte i telèfon",
   "Subtitles: more languages": "Subtítols: més idiomes",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "amb el volum del mateix vídeo",
   "this device cannot decode HDR video": "aquest dispositiu no pot descodificar vídeo HDR",
   "needs Android's video player, which is off": "necessita el reproductor de vídeo d'Android, que està desactivat",
-  "not available in this version of the app": "no disponible en aquesta versió de l'aplicació"
+  "not available in this version of the app": "no disponible en aquesta versió de l'aplicació",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Què ha fallat últimament. Fes una foto d'aquesta pàgina per informar d'un problema: no mostra cap dada del compte.",
+  "Nothing has gone wrong since the app started.": "No ha fallat res des que s'ha obert l'aplicació.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube vol un compte amb la sessió iniciada abans de reproduir vídeos aquí (la comprovació de bots).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google no ha acceptat el codi ({1}). Aquí en tens un de nou.",
+  "YouTube refused the search ({1}).": "YouTube ha rebutjat la cerca ({1}).",
+  "Error log": "Registre d'errors",
+  "More detail": "Més detalls",
+  "This video plays only at normal speed": "Aquest vídeo només es reprodueix a velocitat normal"
 }

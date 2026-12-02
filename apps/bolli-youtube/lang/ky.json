@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Видео ойноткуч AndroidX Media3 жана OkHttp менен (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans жана VT323 арибтери (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "YouTube же Google тарабынан жасалган эмес",
-  "Last problems:": "Акыркы көйгөйлөр:",
   "Link TV & phone": "Сыналгы менен телефонду байланыштыруу",
   "Account & phone": "Аккаунт жана телефон",
   "Subtitles: more languages": "Коштомо жазуулар: дагы тилдер",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "видеонун өз үн катуулугу",
   "this device cannot decode HDR video": "бул түзмөк HDR видеону декоддой албайт",
   "needs Android's video player, which is off": "Android видео ойноткучу керек, бирок ал өчүк",
-  "not available in this version of the app": "колдонмонун бул версиясында жеткиликсиз"
+  "not available in this version of the app": "колдонмонун бул версиясында жеткиликсиз",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Акыркы убакта эмне туура эмес болду. Көйгөй тууралуу билдирүү үчүн бул беттин сүрөтүн тартыңыз: анда аккаунттун маалыматтары көрсөтүлбөйт.",
+  "Nothing has gone wrong since the app started.": "Колдонмо ачылгандан бери эч кандай көйгөй болгон жок.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube бул жерде видео ойнотуудан мурун аккаунтка кирүүнү талап кылат (бот текшерүүсү).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google кодду кабыл алган жок ({1}). Мына, жаңысы.",
+  "YouTube refused the search ({1}).": "YouTube издөөнү четке какты ({1}).",
+  "Error log": "Каталар журналы",
+  "More detail": "Кененирээк",
+  "This video plays only at normal speed": "Бул видео кадимки ылдамдыкта гана ойнотулат"
 }

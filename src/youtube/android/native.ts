@@ -18,8 +18,8 @@
 
 import { LAYOUT_HEIGHT, LAYOUT_WIDTH, toggleClass } from '../core/dom.js';
 import { Format, kindOf, Live, Sabr, Streams } from '../api/streams.js';
-import { jumpTarget, LivePlays, NativeHook } from '../player/engine.js';
-import { note } from '../player/play-log.js';
+import { jumpTarget, Licence, LivePlays, NativeHook } from '../player/engine.js';
+import { NATIVE_FAILED, NATIVE_OFF, note } from '../player/play-log.js';
 
 /** The shell's player (NativeVideo.java: its Bridge). Every frame of the web view can call it, youtube.com's too, so
  * what takes an address to fetch takes the key with it that the shell hands the app's own page alone (hello) */
@@ -30,7 +30,9 @@ export interface VideoShell {
      * volume, video and audio (the formats it may play: Sent), v and a (which of them first), and for the account's
      * streams sabr (their address, config and client: the shell asks YouTube's server for them as the page's own
      * engine does, player/sabr-engine.ts); for a live stream live (its segments' length, its window and whether it
-     * has ended: the shell plays it from behind its head as player/live-engine.ts does) */
+     * has ended: the shell plays it from behind its head as player/live-engine.ts does); for a copy-protected video drm
+     * (its playback's id, the client version and how long ago its reply came: the shell asks its numbered pieces as
+     * player/drm-engine.ts does, its key system's requests handed to the page: BolliNative.licence) */
     load(json: string): void;
     /** Plays, pauses, goes to t (s; in a live stream to the start of the segment t lies in, within its window and up
      * to its head). n: the count of these asked so far, told back in the reports made after it ran */
@@ -54,6 +56,9 @@ export interface VideoShell {
     hold(s: number): void;
     /** The live stream playing has ended (the player asked YouTube): it plays out what it has and ends */
     over(): void;
+    /** The answer to the shell's licence request n (BolliNative.licence): base64, '' where it was refused. An APK's
+     * shell from before it has none, and plays nothing copy-protected (Hook.drm) */
+    licensed(n: number, licence: string, key: string): void;
     /** The video let go (its decoders kept for the next one) */
     stop(): void;
     /** The video and the decoders let go: the web view's own player is to play */
@@ -70,8 +75,9 @@ interface Sent {
     fps: number;
     bitrate: number;
     length: number;
-    init: number[];
-    index: number[];
+    /** (none for a protected format: its init piece names its pieces) */
+    init?: number[];
+    index?: number[];
     itag?: number;
     lmt?: string;
     xtags?: string;
@@ -108,8 +114,8 @@ export interface Report {
     starts?: number[];
     /** The video decoder the shell's player holds, as the device names it (once a load, and as one is made) */
     dec?: string;
-    /** It failed and stands: 'expired', 'network', 'media', 'stream', or 'player' (the shell's player itself), and
-     * what the player said */
+    /** It failed and stands: 'expired', 'network', 'media', 'stream', 'protection' (its key system: the licence
+     * refused, or the device's keys), or 'player' (the shell's player itself), and what the player said */
     err?: string;
     text?: string;
     /** A request was refused for its address while it plays on what is loaded: new addresses are wanted (once) */
@@ -279,6 +285,12 @@ function sent(f: Format): Sent {
         init: [f.init.start, f.init.end], index: [f.index.start, f.index.end] };
 }
 
+/** A copy-protected format as sent: its address, what it is (its pieces named by its init piece, which the shell
+ * reads: Otf.java) */
+function sentProtected(f: Format): Sent {
+    return { url: f.url, mime: f.mime, width: f.width, height: f.height, fps: f.fps, bitrate: f.bitrate, length: 0 };
+}
+
 /** A format that comes by SABR as sent: no address, its names there */
 function sentBySabr(f: Format): Sent {
     var out = sent(f);
@@ -412,7 +424,8 @@ export class NativeEngine implements LivePlays {
     private placed = '';
     private shadowed: string[] = [];
 
-    constructor(private el: HTMLVideoElement, private shell: VideoShell, private s: Streams, private onFail: (why: string) => void) {
+    constructor(private el: HTMLVideoElement, private shell: VideoShell, private s: Streams, private onFail: (why: string) => void,
+        private ask?: Licence) {
         var self = this;
         this.ranges = {
             length: 0,
@@ -430,8 +443,11 @@ export class NativeEngine implements LivePlays {
         var el = this.el;
         var kind = kindOf(video.mime);
         var sabr = this.s.sabr;
-        this.videos = having(this.s.videos.filter(function (f) { return kindOf(f.mime) === kind; }), video);
-        this.audios = having(audiosOf(this.s, audio.mime), audio);
+        var drm = this.s.drm;
+        // (a protected video's formats each have their own pieces, which the shell learns from their init pieces: the
+        // one playing alone is sent, another quality is a new start, as on webOS)
+        this.videos = drm ? [video] : having(this.s.videos.filter(function (f) { return kindOf(f.mime) === kind; }), video);
+        this.audios = drm ? [audio] : having(audiosOf(this.s, audio.mime), audio);
         this.v = indexOf(this.videos, video);
         this.a = indexOf(this.audios, audio);
         // (what the element was set to: the sound, the speed)
@@ -451,10 +467,11 @@ export class NativeEngine implements LivePlays {
         clearTimeout(leaving);
         leaving = 0;
         this.shadow();
-        var as = sabr ? sentBySabr : sent;
+        var as = drm ? sentProtected : sabr ? sentBySabr : sent;
         this.shell.load(JSON.stringify({ key: key, g: ++loads, at: startAt, length: this.length, rate: this.rate, volume: this.muted ? 0 : this.sound,
             video: this.videos.map(as), audio: this.audios.map(as), v: this.v, a: this.a,
             sabr: sabr ? { url: sabr.url, config: sabr.config, client: sabr.client } : undefined,
+            drm: drm ? { cpn: drm.cpn, cver: drm.cver, ago: Math.max(0, Date.now() - drm.at) } : undefined,
             live: this.s.live ? { segment: this.s.live.segment, dvr: this.s.live.dvr, over: this.over } : undefined }));
         // The picture's place follows the element's style, and its player's (hidden with it, or put in a box)
         var self = this;
@@ -546,7 +563,7 @@ export class NativeEngine implements LivePlays {
         if (this.moved) {
             missed = 0;
         } else if ((this.late || this.overdue()) && ++missed >= (gaveUp ? 1 : MISSES)) {
-            note('native off', missed + (missed > 1 ? ' starts in a row' : ' start') + ' showed no picture: ' + giveUp(false));
+            note(NATIVE_OFF, missed + (missed > 1 ? ' starts in a row' : ' start') + ' showed no picture: ' + giveUp(false));
             missed = 0;
         }
         var shell = this.shell;
@@ -581,6 +598,22 @@ export class NativeEngine implements LivePlays {
 
     switches(f: Format): boolean {
         return indexOf(this.videos, f) >= 0;
+    }
+
+    /** The shell's key system's request n (base64) asked of YouTube's licence service as the account (session: the
+     * video's id there), its answer handed back (base64; '' refused); false where nothing protected plays here */
+    licence(n: number, session: string, request: string): boolean {
+        var drm = this.s.drm;
+        var shell = this.shell;
+        if (!drm || !this.ask) {
+            return false;
+        }
+        this.ask(drm, session, request).then(function (got) {
+            shell.licensed(n, got, key);
+        }, function () {
+            shell.licensed(n, '', key);
+        });
+        return true;
     }
 
     switchVideo(f: Format, ahead?: number, soon?: boolean, after?: boolean): void {
@@ -743,13 +776,13 @@ export class NativeEngine implements LivePlays {
     }
 
     private failed(why: string, text: string): void {
-        note('native failed', why + (text ? ': ' + text : ''));
+        note(NATIVE_FAILED, why + (text ? ': ' + text : ''));
         this.stand();
         // The shell's player itself (not the line, an address, a file or a decoder, which the page's ladder answers as
         // its own engines'): the web view's plays the videos from here on, this one started anew where it stood
         // (the account's streams alone where it was those it could not read)
         if (why === 'player') {
-            note('native off', (this.s.sabr ? 'the account\'s streams: ' : '') + giveUp(!!this.s.sabr));
+            note(NATIVE_OFF, (this.s.sabr ? 'the account\'s streams: ' : '') + giveUp(!!this.s.sabr));
             why = 'stalled';
         }
         this.onFail(why);
@@ -939,6 +972,13 @@ interface Hook extends NativeHook {
     take(r: Report): void;
     /** The shell's answer to hello: its key */
     unlock(k: string): void;
+    /** The shell plays copy-protected videos now (its key system's requests come to licence): an APK's shell that
+     * has the way, its player not given up for a while (api/streams.ts drmHere: else such a video's streams are not
+     * taken, and it goes to YouTube's player as before) */
+    readonly drm: boolean;
+    /** The shell's key system asks for a licence for load g (its request n, base64; session: the video's id at the
+     * licence service): answered by shell.licensed, '' where no engine of that load plays a protected video */
+    licence(g: number, n: number, session: string, request: string): void;
 }
 
 /** A video's length as its formats tell it (s; 0: none does) */
@@ -965,11 +1005,16 @@ export function install(): void {
     }
     // (a page that starts anew, the app's restart: what the page before it left in the shell's player is let go)
     shell.stop();
+    var licensing = typeof shell.licensed === 'function';
+    /** The shell's player takes videos now: switched on, the page given its key, not given up for a while */
+    var usable = function (now: number): boolean {
+        return hook.on && !!key && now >= brokenUntil;
+    };
     var hook: Hook = w.BolliNative = {
         on: true,
-        engine: function (video, s, failed) {
+        engine: function (video, s, failed, licence) {
             if (s && hook.plays(s)) {
-                return new NativeEngine(video, shell, s, failed);
+                return new NativeEngine(video, shell, s, failed, licence);
             }
             // The web view's own player is to play
             hook.free();
@@ -984,10 +1029,19 @@ export function install(): void {
             }
         },
         // (a video's own formats, a guest's or the account's, and a live stream's, whatever they are played for; not
-        // a video whose formats tell no length: the shell's player would end it at once)
+        // a video whose formats tell no length: the shell's player would end it at once; a copy-protected one where
+        // the shell has a key system's way)
         plays: function (s) {
             var now = Date.now();
-            return hook.on && !!key && now >= brokenUntil && !(s.sabr && now < plainUntil) && (!!s.live || toldLength(s) > 0);
+            return usable(now) && !(s.sabr && now < plainUntil) && (!s.drm || licensing) && (!!s.live || toldLength(s) > 0);
+        },
+        get drm() {
+            return licensing && usable(Date.now());
+        },
+        licence: function (g, n, session, request) {
+            if (!(active && g === loads && active.licence(n, session, request))) {
+                shell.licensed(n, '', key);
+            }
         },
         take: function (r) {
             // (the engine playing is the last one loaded: a report of a load before it is dropped)

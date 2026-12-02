@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Ang video player ay may AndroidX Media3 at OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Ang mga font na Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans at VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Hindi gawa ng YouTube o Google",
-  "Last problems:": "Mga huling problema:",
   "Link TV & phone": "I-link ang TV at phone",
   "Account & phone": "Account at phone",
   "Subtitles: more languages": "Mga Subtitle: higit pang wika",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "kasinlakas ng mismong video",
   "this device cannot decode HDR video": "hindi ma-decode ng device na ito ang HDR na video",
   "needs Android's video player, which is off": "kailangan ang video player ng Android, na naka-off",
-  "not available in this version of the app": "hindi available sa bersyong ito ng app"
+  "not available in this version of the app": "hindi available sa bersyong ito ng app",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Ano ang nagkaproblema kamakailan. Kunan ng litrato ang page na ito para mag-report ng problema: walang ipinapakitang detalye ng account.",
+  "Nothing has gone wrong since the app started.": "Walang nagkaproblema mula nang magsimula ang app.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "Gusto ng YouTube ng naka-sign in na account bago ito mag-play ng mga video dito (ang bot check nito).",
+  "Google did not accept the code ({1}). Here is a new one.": "Hindi tinanggap ng Google ang code ({1}). Narito ang bago.",
+  "YouTube refused the search ({1}).": "Tinanggihan ng YouTube ang paghahanap ({1}).",
+  "Error log": "Log ng error",
+  "More detail": "Higit pang detalye",
+  "This video plays only at normal speed": "Sa normal na bilis lang nagpe-play ang video na ito"
 }

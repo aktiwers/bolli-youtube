@@ -750,7 +750,6 @@
   "YouTube has not been answering properly for a while.": "YouTube antwoordt al een tijdje niet goed.",
   "The connection has been down for a while.": "De verbinding is al een tijdje weg.",
   "Bolli's player could not play this video.": "De speler van Bolli kon deze video niet afspelen.",
-  "Last problems:": "Laatste problemen:",
   "Same as background": "Zoals de achtergrond",
   "YouTube's": "Die van YouTube",
   "White": "Wit",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "zo hard als de video zelf",
   "this device cannot decode HDR video": "dit apparaat kan geen HDR-video decoderen",
   "needs Android's video player, which is off": "vereist de videospeler van Android, die uit staat",
-  "not available in this version of the app": "niet beschikbaar in deze versie van de app"
+  "not available in this version of the app": "niet beschikbaar in deze versie van de app",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Wat er onlangs misging. Maak een foto van deze pagina om een probleem te melden: er staan geen accountgegevens op.",
+  "Nothing has gone wrong since the app started.": "Er is niets misgegaan sinds de app is gestart.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube wil een ingelogd account voordat het hier video's afspeelt (de botcontrole).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google heeft de code niet geaccepteerd ({1}). Hier is een nieuwe.",
+  "YouTube refused the search ({1}).": "YouTube heeft de zoekopdracht geweigerd ({1}).",
+  "Error log": "Foutenlogboek",
+  "More detail": "Meer details",
+  "This video plays only at normal speed": "Deze video speelt alleen op normale snelheid"
 }

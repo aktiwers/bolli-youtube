@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Pemutar video dengan AndroidX Media3 dan OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Font Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans, dan VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Tidak dibuat oleh YouTube atau Google",
-  "Last problems:": "Masalah terakhir:",
   "Link TV & phone": "Tautkan TV & ponsel",
   "Account & phone": "Akun & ponsel",
   "Subtitles: more languages": "Subtitle: bahasa lainnya",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "sekeras video aslinya",
   "this device cannot decode HDR video": "perangkat ini tidak dapat mendekode video HDR",
   "needs Android's video player, which is off": "memerlukan pemutar video Android, yang sedang nonaktif",
-  "not available in this version of the app": "tidak tersedia di versi aplikasi ini"
+  "not available in this version of the app": "tidak tersedia di versi aplikasi ini",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Apa yang salah belakangan ini. Foto halaman ini untuk melaporkan masalah: halaman ini tidak menampilkan detail akun.",
+  "Nothing has gone wrong since the app started.": "Tidak ada yang salah sejak aplikasi dimulai.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube meminta akun yang sudah login sebelum memutar video di sini (pemeriksaan bot).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google tidak menerima kode ({1}). Ini kode baru.",
+  "YouTube refused the search ({1}).": "YouTube menolak penelusuran ({1}).",
+  "Error log": "Log kesalahan",
+  "More detail": "Lebih detail",
+  "This video plays only at normal speed": "Video ini hanya diputar pada kecepatan normal"
 }

@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Videomängija kasutab AndroidX Media3 ja OkHttp-d (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Fondid Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans ja VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Pole YouTube'i ega Google'i tehtud",
-  "Last problems:": "Viimased probleemid:",
   "Link TV & phone": "Linkige teler ja telefon",
   "Account & phone": "Konto ja telefon",
   "Subtitles: more languages": "Subtiitrid: rohkem keeli",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "nii valjult kui video ise",
   "this device cannot decode HDR video": "see seade ei suuda HDR-videot dekodeerida",
   "needs Android's video player, which is off": "vajab Androidi videopleierit, mis on välja lülitatud",
-  "not available in this version of the app": "rakenduse selles versioonis pole saadaval"
+  "not available in this version of the app": "rakenduse selles versioonis pole saadaval",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Mis on viimasel ajal valesti läinud. Probleemist teatamiseks pildistage see leht: see ei näita konto andmeid.",
+  "Nothing has gone wrong since the app started.": "Rakenduse käivitamisest saadik pole midagi valesti läinud.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube nõuab enne siin videote esitamist sisselogitud kontot (botikontroll).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google ei võtnud koodi vastu ({1}). Siin on uus.",
+  "YouTube refused the search ({1}).": "YouTube keeldus otsingust ({1}).",
+  "Error log": "Vealogi",
+  "More detail": "Rohkem üksikasju",
+  "This video plays only at normal speed": "Seda videot saab esitada ainult tavakiirusel"
 }

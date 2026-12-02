@@ -750,7 +750,6 @@
   "YouTube has not been answering properly for a while.": "YouTube уже какое-то время отвечает с ошибками.",
   "The connection has been down for a while.": "Соединения нет уже какое-то время.",
   "Bolli's player could not play this video.": "Плеер Bolli не смог воспроизвести это видео.",
-  "Last problems:": "Последние проблемы:",
   "Same as background": "Как фон",
   "YouTube's": "Как в YouTube",
   "White": "Белый",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "с громкостью самого видео",
   "this device cannot decode HDR video": "это устройство не может декодировать видео HDR",
   "needs Android's video player, which is off": "нужен видеоплеер Android, а он выключен",
-  "not available in this version of the app": "недоступно в этой версии приложения"
+  "not available in this version of the app": "недоступно в этой версии приложения",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Что пошло не так за последнее время. Чтобы сообщить о проблеме, сфотографируйте эту страницу: на ней нет данных аккаунта.",
+  "Nothing has gone wrong since the app started.": "С момента запуска приложения ошибок не было.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube требует войти в аккаунт, прежде чем воспроизводить здесь видео (проверка на бота).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google не принял код ({1}). Вот новый.",
+  "YouTube refused the search ({1}).": "YouTube отклонил поиск ({1}).",
+  "Error log": "Журнал ошибок",
+  "More detail": "Подробнее",
+  "This video plays only at normal speed": "Это видео воспроизводится только с обычной скоростью"
 }

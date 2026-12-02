@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Video atskaņotājs ar AndroidX Media3 un OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Fonti Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans un VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Nav izstrādājis YouTube vai Google",
-  "Last problems:": "Pēdējās problēmas:",
   "Link TV & phone": "Savienot TV un tālruni",
   "Account & phone": "Konts un tālrunis",
   "Subtitles: more languages": "Subtitri: vairāk valodu",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "tik skaļi, cik pats videoklips",
   "this device cannot decode HDR video": "šī ierīce nevar dekodēt HDR video",
   "needs Android's video player, which is off": "nepieciešams Android video atskaņotājs, kas ir izslēgts",
-  "not available in this version of the app": "nav pieejams šajā lietotnes versijā"
+  "not available in this version of the app": "nav pieejams šajā lietotnes versijā",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Kas nesen nogāja greizi. Lai ziņotu par problēmu, nofotografējiet šo lapu: tajā nav redzami konta dati.",
+  "Nothing has gone wrong since the app started.": "Kopš lietotnes palaišanas nekas nav nogājis greizi.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube pieprasa pierakstītu kontu, pirms šeit atskaņo videoklipus (botu pārbaude).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google nepieņēma kodu ({1}). Lūk, jauns.",
+  "YouTube refused the search ({1}).": "YouTube noraidīja meklēšanu ({1}).",
+  "Error log": "Kļūdu žurnāls",
+  "More detail": "Vairāk detaļu",
+  "This video plays only at normal speed": "Šis videoklips tiek atskaņots tikai parastajā ātrumā"
 }

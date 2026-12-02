@@ -1,6 +1,8 @@
 // Minimal JSON (and bytes: getBytes) over XMLHttpRequest (Chrome 38 has no fetch). Parsed with the
 // browser's own JSON.parse: this app loads no polyfills.
 
+import { problemOf } from './problems.js';
+
 export interface HttpError {
     status: number;
     url: string;
@@ -9,9 +11,27 @@ export interface HttpError {
     body: string;
 }
 
-/** An empty body gives null (some APIs answer "nothing" that way) */
-export function getJson<T>(url: string, timeoutMs?: number, headers?: { [name: string]: string }): Promise<T> {
-    return send('GET', url, null, headers, timeoutMs).then(function (text) {
+/** The services whose 404 says "nothing here", which is no failure: SponsorBlock without segments for a video (at
+ * ajay.app, or its other host), DeArrow without a title or picture submitted for it */
+var NOTHING = /^https?:\/\/(?:[\w.-]*ajay\.app|sponsorblock\.inf\.re)\//;
+/** The addresses asked only to learn whether the line answers (player/networks.ts): one not answering is what is
+ * measured, said once by the page's head ("the line is down") and not at every probe */
+var PROBE = /\/generate_204$/;
+
+/** A request that failed, noted where it was sent (the Error log: its site and path, its status and what came, or
+ * that nothing came), whatever its caller does about it: as what the app may work around, the line's as less. Not
+ * what is no failure: a request the app let go itself (ABORTED), a service's "nothing here" (NOTHING). e back */
+function failedAt(e: HttpError): HttpError {
+    if (e.message !== ABORTED && !(e.status === 404 && NOTHING.test(e.url)) && !PROBE.test(e.url)) {
+        problemOf(e.status ? 'warn' : 'info', 'request', e.url, e);
+    }
+    return e;
+}
+
+/** An empty body gives null (some APIs answer "nothing" that way). again: sent once more where no answer came at all
+ * (send) */
+export function getJson<T>(url: string, timeoutMs?: number, headers?: { [name: string]: string }, again?: boolean): Promise<T> {
+    return send('GET', url, null, headers, timeoutMs, undefined, again).then(function (text) {
         return parse<T>(text, url);
     });
 }
@@ -74,7 +94,7 @@ export function getBytes(url: string, timeoutMs: number, maxBytes: number): Prom
     return new Promise<ArrayBuffer>(function (resolve, reject) {
         var xhr = new XMLHttpRequest();
         var tooBig = function () {
-            reject({ status: 0, url: url, message: 'too big', body: '' } as HttpError);
+            reject(failedAt({ status: 0, url: url, message: 'too big', body: '' }));
         };
         xhr.open('GET', url, true);
         xhr.timeout = timeoutMs;
@@ -88,7 +108,7 @@ export function getBytes(url: string, timeoutMs: number, maxBytes: number): Prom
         xhr.onload = function () {
             var data = xhr.response as ArrayBuffer | null;
             if (xhr.status < 200 || xhr.status >= 300 || !data) {
-                reject({ status: xhr.status, url: url, message: 'HTTP ' + xhr.status, body: '' } as HttpError);
+                reject(failedAt({ status: xhr.status, url: url, message: 'HTTP ' + xhr.status, body: '' }));
             } else if (data.byteLength > maxBytes) {
                 tooBig();
             } else {
@@ -96,10 +116,10 @@ export function getBytes(url: string, timeoutMs: number, maxBytes: number): Prom
             }
         };
         xhr.onerror = function () {
-            reject({ status: 0, url: url, message: 'network error', body: '' } as HttpError);
+            reject(failedAt({ status: 0, url: url, message: 'network error', body: '' }));
         };
         xhr.ontimeout = function () {
-            reject({ status: 0, url: url, message: 'timeout', body: '' } as HttpError);
+            reject(failedAt({ status: 0, url: url, message: 'timeout', body: '' }));
         };
         xhr.send(null);
     });
@@ -122,11 +142,19 @@ export function parse<T>(text: string, url: string): T {
     try {
         return JSON.parse(text) as T;
     } catch (e) {
-        throw { status: 200, url: url, message: 'invalid JSON', body: '' } as HttpError;
+        throw failedAt({ status: 200, url: url, message: 'invalid JSON', body: '' });
     }
 }
 
-function send(method: string, url: string, body: string | null, headers?: { [name: string]: string }, timeoutMs?: number, as?: string): Promise<string> {
+/** A request that got no answer at all, sent once more where its caller asks for it (again) before it counts as
+ * failed. The TV's connections to a server go stale while they lie idle, and its engine learns of a dead one only as
+ * a request goes out on it: on the 2017 TV (2026-12-01), after 31 idle minutes five of eight requests sent at once to
+ * one server failed within 70 ms, and the same eight were answered 1.5 s later. Once, so nothing asks without an
+ * end; only for a network error (a time-out reached the server, which did not answer in time; an abort is the app's
+ * own). What the second try brings is the request's answer or failure: a first try mended so is no failure and is
+ * not noted. Asked for by the callers whose request is safe to repeat and has no other way round (api/dearrow.ts);
+ * not the rule for all: the version check and the pictures have ways of their own for a request that got nowhere */
+function send(method: string, url: string, body: string | null, headers?: { [name: string]: string }, timeoutMs?: number, as?: string, again?: boolean): Promise<string> {
     return new Promise<string>(function (resolve, reject) {
         var xhr = new XMLHttpRequest();
         // (no longer on its way: not one abortSent finds)
@@ -137,7 +165,7 @@ function send(method: string, url: string, body: string | null, headers?: { [nam
         };
         var unanswered = function (message: string): void {
             over();
-            reject({ status: 0, url: url, message: message, body: '' } as HttpError);
+            reject(failedAt({ status: 0, url: url, message: message, body: '' }));
         };
         xhr.open(method, url, true);
         xhr.timeout = timeoutMs || 10000;
@@ -149,10 +177,17 @@ function send(method: string, url: string, body: string | null, headers?: { [nam
             if (xhr.status >= 200 && xhr.status < 300) {
                 resolve(xhr.responseText);
             } else {
-                reject({ status: xhr.status, url: url, message: 'HTTP ' + xhr.status, body: xhr.responseText } as HttpError);
+                reject(failedAt({ status: xhr.status, url: url, message: 'HTTP ' + xhr.status, body: xhr.responseText }));
             }
         };
-        xhr.onerror = function () { unanswered('network error'); };
+        xhr.onerror = function () {
+            if (again) {
+                over();
+                resolve(send(method, url, body, headers, timeoutMs, as));
+                return;
+            }
+            unanswered('network error');
+        };
         xhr.ontimeout = function () { unanswered('timeout'); };
         xhr.onabort = function () { unanswered(ABORTED); };
         if (as) {

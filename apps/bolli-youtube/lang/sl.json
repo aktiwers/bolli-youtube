@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Predvajalnik videa z AndroidX Media3 in OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Pisave Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans in VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Ne izdelujeta je YouTube ali Google",
-  "Last problems:": "Zadnje težave:",
   "Link TV & phone": "Povezava TV in telefona",
   "Account & phone": "Račun in telefon",
   "Subtitles: more languages": "Podnapisi: več jezikov",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "glasno kot sam videoposnetek",
   "this device cannot decode HDR video": "ta naprava ne more dekodirati videoposnetkov HDR",
   "needs Android's video player, which is off": "potrebuje Androidov predvajalnik videoposnetkov, ki je izklopljen",
-  "not available in this version of the app": "ni na voljo v tej različici aplikacije"
+  "not available in this version of the app": "ni na voljo v tej različici aplikacije",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Kaj je šlo v zadnjem času narobe. Če želite prijaviti težavo, fotografirajte to stran: na njej ni podatkov o računu.",
+  "Nothing has gone wrong since the app started.": "Od zagona aplikacije ni šlo nič narobe.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube tukaj pred predvajanjem videoposnetkov zahteva prijavljen račun (preverjanje botov).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google ni sprejel kode ({1}). Tukaj je nova.",
+  "YouTube refused the search ({1}).": "YouTube je zavrnil iskanje ({1}).",
+  "Error log": "Dnevnik napak",
+  "More detail": "Več podrobnosti",
+  "This video plays only at normal speed": "Ta videoposnetek se predvaja samo pri običajni hitrosti"
 }

@@ -16,6 +16,7 @@ import { screenAgain, takeScreenHdr } from './api/streams.js';
 import { language, setLanguage, tr } from './core/i18n.js';
 import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, ownPress, setActive, setHoldOk } from './core/keys.js';
 import { initPerf, mark, noteKey } from './core/perf.js';
+import { dropped, watchScripts } from './core/problems.js';
 import { android, exitApp, ignorePointer } from './core/platform.js';
 import { initPointer, Layer, takesPointer } from './core/pointer.js';
 import { initScreenSaver } from './core/screensaver.js';
@@ -74,6 +75,8 @@ import { LibraryView } from './views/library.js';
 document.documentElement.setAttribute('data-version', '__BOLLI_VERSION__');
 
 initPerf();
+// (a script's own failure from here on is noted: Settings › About › Latest problems)
+watchScripts();
 mark('start');
 var root = document.getElementById('app') as HTMLElement;
 var stage = h('div', 'bd-stage');
@@ -1354,7 +1357,8 @@ function openAccounts(): void {
             useGuest().then(function () {
                 forgetRows();
                 switched();
-            }, function () {
+            }, function (e: unknown) {
+                dropped('account', 'could not switch to a guest', e, 'err');
                 switchDone();
                 toast(tr('Could not switch the account. Try again.'), undefined, PROBLEM);
             });
@@ -1400,7 +1404,8 @@ function signedIn(identity: Identity): void {
 /** Uses identity's account (the app starts over on it); if youtube.com's page fails, says so (orElse: then runs it) */
 function useAccount(identity: Identity, orElse?: () => void): void {
     switching = true;
-    useIdentity(identity).then(switched, function () {
+    useIdentity(identity).then(switched, function (e: unknown) {
+        dropped('account', 'could not switch the account', e, 'err');
         switchDone();
         toast(tr('Could not switch the account. Try again.'), undefined, PROBLEM);
         if (orElse) {
@@ -1448,7 +1453,8 @@ function openOwnChannel(p: Profile): void {
         } else {
             toast(tr('This account has no channel.'));
         }
-    }, function () {
+    }, function (e: unknown) {
+        dropped('account', 'the account\'s channel did not come', e, 'err');
         toast(tr('YouTube did not answer. Try again.'), undefined, PROBLEM);
     });
 }
@@ -1479,7 +1485,8 @@ function askSignOut(p: Profile): void {
     }, cannotSignOut);
 }
 
-function cannotSignOut(): void {
+function cannotSignOut(e: unknown): void {
+    dropped('account', 'could not sign out', e, 'err');
     toast(tr('Could not sign out. Try again.'), undefined, PROBLEM);
 }
 
@@ -1500,7 +1507,8 @@ function pressNudge(command: any, view: FeedView): void {
                 toast(said, 'check');
             }
             done();
-        }, function () {
+        }, function (e: unknown) {
+            dropped('request', 'YouTube did not take a menu\'s command', e, 'err');
             toast(tr('YouTube did not take that. Try again.'), undefined, PROBLEM);
         });
     };
@@ -2166,7 +2174,8 @@ function leaveFor(open: () => void, page: string): void {
 }
 
 /** A request for a page failed: said in a toast */
-function loadFailed(): void {
+function loadFailed(e: unknown): void {
+    dropped('page', 'a page did not load', e, 'err');
     toast(tr('Could not load this page. Try again.'), undefined, PROBLEM);
 }
 
@@ -2869,8 +2878,10 @@ var SCREEN_HDR = 'tv.model.supportHDR';
 // its warm-up video holds the TV's video decoder
 whenScreenRests(function () {
     // What the TV says of its own screen (a webOS TV's model configuration; a local call, no request): one that shows
-    // no HDR plays no HDR format, whatever its decoder takes (api/streams.ts takeScreenHdr). No answer, or none about
-    // it (another system, an older TV): the Media Source's word stands, as before.
+    // no HDR plays no HDR format, whatever its decoder takes; one that shows HDR plays it also where its Media Source
+    // does not answer for a video's range, as LG's newer engines' (api/streams.ts takeScreenHdr, which keeps the word
+    // on such an engine for the next run's first video). No answer, or none about it (another system, an older TV):
+    // the Media Source's word stands, as before.
     lunaAsk(TV_CONFIG, { configNames: [SCREEN_HDR] }, 5000).then(function (reply) {
         var shows = reply.configs && (reply.configs as { [name: string]: unknown })[SCREEN_HDR];
         if (typeof shows === 'boolean') {

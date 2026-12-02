@@ -750,7 +750,6 @@
   "YouTube has not been answering properly for a while.": "しばらく前から YouTube が正しく応答していません。",
   "The connection has been down for a while.": "しばらく前から接続が切れています。",
   "Bolli's player could not play this video.": "Bolli のプレーヤーでこの動画を再生できませんでした。",
-  "Last problems:": "最近の問題:",
   "Same as background": "背景と同じ",
   "YouTube's": "YouTube の色",
   "White": "ホワイト",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "動画そのままの音量",
   "this device cannot decode HDR video": "このデバイスはHDR動画をデコードできません",
   "needs Android's video player, which is off": "Android の動画プレーヤーが必要ですが、オフになっています",
-  "not available in this version of the app": "このバージョンのアプリでは利用できません"
+  "not available in this version of the app": "このバージョンのアプリでは利用できません",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "最近発生した問題です。問題を報告するには、このページを写真に撮ってください。アカウント情報は表示されません。",
+  "Nothing has gone wrong since the app started.": "アプリの起動後、問題は発生していません。",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "ここで動画を再生するには、YouTube がログイン済みのアカウントを求めています（ボット確認）。",
+  "Google did not accept the code ({1}). Here is a new one.": "Google がコードを受け付けませんでした（{1}）。新しいコードはこちらです。",
+  "YouTube refused the search ({1}).": "YouTube が検索を拒否しました（{1}）。",
+  "Error log": "エラーログ",
+  "More detail": "詳細を表示",
+  "This video plays only at normal speed": "この動画は標準の速度でのみ再生できます"
 }

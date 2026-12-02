@@ -750,7 +750,6 @@
   "YouTube has not been answering properly for a while.": "YouTube har ikke svaret ordentligt i et stykke tid.",
   "The connection has been down for a while.": "Forbindelsen har været nede i et stykke tid.",
   "Bolli's player could not play this video.": "Bollis afspiller kunne ikke afspille denne video.",
-  "Last problems:": "Seneste problemer:",
   "Same as background": "Samme som baggrund",
   "YouTube's": "YouTubes",
   "White": "Hvid",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "så højt som videoen selv",
   "this device cannot decode HDR video": "denne enhed kan ikke afkode HDR-video",
   "needs Android's video player, which is off": "kræver Androids videoafspiller, som er slået fra",
-  "not available in this version of the app": "ikke tilgængelig i denne version af appen"
+  "not available in this version of the app": "ikke tilgængelig i denne version af appen",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Hvad der er gået galt for nylig. Tag et billede af denne side for at rapportere et problem: den viser ingen kontooplysninger.",
+  "Nothing has gone wrong since the app started.": "Intet er gået galt, siden appen startede.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube vil have en konto, der er logget ind, før den afspiller videoer her (bottjek).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google godtog ikke koden ({1}). Her er en ny.",
+  "YouTube refused the search ({1}).": "YouTube afviste søgningen ({1}).",
+  "Error log": "Fejllog",
+  "More detail": "Flere detaljer",
+  "This video plays only at normal speed": "Denne video kan kun afspilles med normal hastighed"
 }

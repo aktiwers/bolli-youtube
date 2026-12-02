@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Video plejer sa AndroidX Media3 i OkHttp-om (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Fontovi Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans i VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Nije napravio YouTube ni Google",
-  "Last problems:": "Poslednji problemi:",
   "Link TV & phone": "Poveži TV i telefon",
   "Account & phone": "Nalog i telefon",
   "Subtitles: more languages": "Titlovi: još jezika",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "glasno koliko i sam video",
   "this device cannot decode HDR video": "ovaj uređaj ne može da dekodira HDR video",
   "needs Android's video player, which is off": "potreban je Android video plejer, koji je isključen",
-  "not available in this version of the app": "nije dostupno u ovoj verziji aplikacije"
+  "not available in this version of the app": "nije dostupno u ovoj verziji aplikacije",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Šta je nedavno pošlo naopako. Da biste prijavili problem, fotografišite ovu stranicu: na njoj nema podataka o nalogu.",
+  "Nothing has gone wrong since the app started.": "Ništa nije pošlo naopako otkako je aplikacija pokrenuta.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube traži prijavljeni nalog pre nego što ovde pusti video snimke (provera botova).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google nije prihvatio kôd ({1}). Evo novog.",
+  "YouTube refused the search ({1}).": "YouTube je odbio pretragu ({1}).",
+  "Error log": "Dnevnik grešaka",
+  "More detail": "Više detalja",
+  "This video plays only at normal speed": "Ovaj video snimak se pušta samo normalnom brzinom"
 }

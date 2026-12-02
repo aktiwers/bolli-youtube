@@ -12,6 +12,7 @@
 // yt-cast-receiver's; without it the phone pairs, then gives up: seen on your
 // TV 2026-11-14).
 
+import { dropped, quiet } from '../core/problems.js';
 import { load, save } from '../core/store.js';
 import { answer, jsonEnd, randomText, uuid, youtubePage } from './youtube.js';
 
@@ -209,7 +210,7 @@ export class Lounge {
         this.pairing = '';
         request('POST', PAIRING + 'register_pairing_code', form({
             access_type: 'permanent', app: APP, pairing_code: code, screen_id: k.screenId, screen_name: NAME, device_id: k.deviceId
-        })).then(null, function () { return undefined; });
+        })).then(null, quiet('phone', 'a phone\'s pairing code was not registered', 'warn'));
     }
 
     // ---- the channel
@@ -304,7 +305,10 @@ export class Lounge {
         return this.reopen();
     }
 
-    /** Opens the back channel: the phones' commands, read as the response grows */
+    /** Opens the back channel: the phones' commands, read as the response grows. Where it cannot be opened (the hidden
+     * youtube.com page is gone and does not load anew), that is a failure as any other of it, tried again after its
+     * wait (retry): the watchdog starts with the channel, so nothing else would open one, and the phones' commands
+     * would go unheard for the rest of the run */
     private listen(): void {
         var gen = this.gen;
         var self = this;
@@ -339,6 +343,12 @@ export class Lounge {
             };
             xhr.send();
             self.arm();
+        }).then(null, function (e) {
+            if (gen === self.gen) {
+                dropped('phone', 'the phone link\'s back channel was not opened', e, 'warn');
+                self.dropBack();
+                self.retry(false);
+            }
         });
     }
 

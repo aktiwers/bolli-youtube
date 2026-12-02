@@ -750,7 +750,6 @@
   "YouTube has not been answering properly for a while.": "한동안 YouTube가 제대로 응답하지 않고 있습니다.",
   "The connection has been down for a while.": "한동안 연결이 끊겨 있습니다.",
   "Bolli's player could not play this video.": "Bolli 플레이어로 이 동영상을 재생하지 못했습니다.",
-  "Last problems:": "최근 문제:",
   "Same as background": "배경과 같게",
   "YouTube's": "YouTube 기본",
   "White": "흰색",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "동영상 원래 음량",
   "this device cannot decode HDR video": "이 기기는 HDR 동영상을 디코딩할 수 없습니다",
   "needs Android's video player, which is off": "Android 동영상 플레이어가 필요하지만 꺼져 있습니다",
-  "not available in this version of the app": "이 버전의 앱에서는 사용할 수 없습니다"
+  "not available in this version of the app": "이 버전의 앱에서는 사용할 수 없습니다",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "최근 발생한 문제입니다. 문제를 신고하려면 이 페이지를 사진으로 찍으세요. 계정 정보는 표시되지 않습니다.",
+  "Nothing has gone wrong since the app started.": "앱이 시작된 후 발생한 문제가 없습니다.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube에서 여기서 동영상을 재생하려면 로그인된 계정이 필요합니다(봇 확인).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google에서 코드를 받아들이지 않았습니다({1}). 새 코드입니다.",
+  "YouTube refused the search ({1}).": "YouTube에서 검색을 거부했습니다({1}).",
+  "Error log": "오류 로그",
+  "More detail": "자세히 보기",
+  "This video plays only at normal speed": "이 동영상은 보통 속도로만 재생할 수 있습니다"
 }

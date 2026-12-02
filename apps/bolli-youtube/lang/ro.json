@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Playerul video cu AndroidX Media3 și OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Fonturile Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans și VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Nu este creată de YouTube sau Google",
-  "Last problems:": "Ultimele probleme:",
   "Link TV & phone": "Conectează TV și telefon",
   "Account & phone": "Cont și telefon",
   "Subtitles: more languages": "Subtitrări: mai multe limbi",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "la volumul videoclipului",
   "this device cannot decode HDR video": "acest dispozitiv nu poate decoda video HDR",
   "needs Android's video player, which is off": "necesită playerul video Android, care este dezactivat",
-  "not available in this version of the app": "nu este disponibil în această versiune a aplicației"
+  "not available in this version of the app": "nu este disponibil în această versiune a aplicației",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Ce nu a mers în ultima vreme. Fotografiază această pagină ca să raportezi o problemă: nu arată date despre cont.",
+  "Nothing has gone wrong since the app started.": "Nimic nu a mers prost de la pornirea aplicației.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube cere un cont conectat înainte să redea videoclipuri aici (verificarea anti-bot).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google nu a acceptat codul ({1}). Iată unul nou.",
+  "YouTube refused the search ({1}).": "YouTube a refuzat căutarea ({1}).",
+  "Error log": "Jurnal de erori",
+  "More detail": "Mai multe detalii",
+  "This video plays only at normal speed": "Acest videoclip se redă doar la viteză normală"
 }

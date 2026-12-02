@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Prehrávač videa s AndroidX Media3 a OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Písma Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans a VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Nevytvorené službou YouTube ani spoločnosťou Google",
-  "Last problems:": "Posledné problémy:",
   "Link TV & phone": "Prepojiť TV a telefón",
   "Account & phone": "Účet a telefón",
   "Subtitles: more languages": "Titulky: ďalšie jazyky",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "hlasitosť samotného videa",
   "this device cannot decode HDR video": "toto zariadenie nedokáže dekódovať video HDR",
   "needs Android's video player, which is off": "vyžaduje prehrávač videa Androidu, ktorý je vypnutý",
-  "not available in this version of the app": "v tejto verzii aplikácie nie je k dispozícii"
+  "not available in this version of the app": "v tejto verzii aplikácie nie je k dispozícii",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Čo sa v poslednom čase pokazilo. Ak chcete nahlásiť problém, odfoťte túto stránku: nie sú na nej žiadne údaje o účte.",
+  "Nothing has gone wrong since the app started.": "Od spustenia aplikácie sa nič nepokazilo.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube tu pred prehrávaním videí vyžaduje prihlásený účet (kontrola botov).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google kód neprijal ({1}). Tu je nový.",
+  "YouTube refused the search ({1}).": "YouTube vyhľadávanie odmietol ({1}).",
+  "Error log": "Záznam chýb",
+  "More detail": "Viac podrobností",
+  "This video plays only at normal speed": "Toto video sa prehráva iba normálnou rýchlosťou"
 }

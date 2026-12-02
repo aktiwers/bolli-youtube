@@ -681,6 +681,34 @@ html, body { background: #0f0f0f; }
 .by-shortcut-line { margin-bottom: 8px; }
 .by-shortcut-prompt .by-settings-picture { width: 120px; height: 120px; }
 .by-shortcut-warn { color: #ffcf6b; }
+/* Settings › About › Latest problems: the app's own notes of what went wrong, for a photo of the screen, in Settings'
+   look and the chosen font. One column in the middle of the screen: the title, the device's facts, a hint, two of
+   Settings' buttons (smaller, side by side), then the lines, a thin rule between them: each its time, level and part
+   small and grey above what happened (a failure's level white and bold; the player's own steps around one all grey
+   and smaller) */
+.by-settings-log { background: #0f0f0f; }
+.by-settings-log .by-settings-title { left: 160px; }
+.by-settings-log-facts { left: 160px; top: 94px; width: 960px; font-size: 17px; line-height: 24px; color: #aaa; }
+.by-settings-log-hint { left: 160px; top: 122px; width: 960px; font-size: 17px; line-height: 24px; color: #aaa; }
+.by-settings-log-buttons { left: 160px; top: 164px; }
+.by-settings-log-button { display: inline-block; width: auto; height: 46px; margin: 0 12px 0 0; padding: 0 28px; border-radius: 23px;
+                          line-height: 46px; font-size: 18px; }
+.by-settings-log-button--switch { padding-right: 56px; }
+.by-settings-log-button .by-check { right: 20px; }
+.by-settings-log-box { left: 160px; width: 960px; top: 232px; bottom: 48px; }
+.by-settings-log-line { padding: 10px 0 12px; border-top: 1px solid #303030; }
+.by-settings-log-head { font-size: 15px; line-height: 20px; color: #aaa; }
+.by-settings-log-level { margin: 0 14px; font-weight: 700; color: #f1f1f1; }
+.by-settings-log-text { margin-top: 3px; font-size: 18px; line-height: 26px; color: #f1f1f1; }
+.by-settings-log-raw { margin-top: 2px; font-size: 14px; line-height: 19px; color: #aaa; }
+.by-settings-log-line--info { padding: 6px 0 8px; }
+.by-settings-log-line--now .by-settings-log-head { font-weight: 700; color: #f1f1f1; }
+.by-settings-log-empty--after { padding-top: 24px; border-top: 1px solid #303030; }
+.by-settings-log-line--info .by-settings-log-level { font-weight: 400; color: #aaa; }
+.by-settings-log-line--info .by-settings-log-text { font-size: 16px; line-height: 22px; color: #aaa; }
+.by-settings-log-run { padding: 14px 0 12px; border-top: 1px solid #303030; font-size: 16px; line-height: 22px; color: #aaa; }
+.by-settings-log-empty { padding-top: 40px; font-size: 20px; line-height: 28px; color: #aaa; }
+.by-settings-log-foot { right: 160px; bottom: 14px; font-size: 16px; line-height: 22px; color: #aaa; }
 
 /* "Who's watching?", as YouTube's: a big plain title, large round pictures, the
    focused one ringed in white and a little larger, its name white; Add account a grey circle with a plus (white when
@@ -979,8 +1007,9 @@ html, body { background: #0f0f0f; }
 .by-watch-bar { margin-top: 10px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .3); }
 .by-watch-loaded, .by-osd-loaded { background: rgba(255, 255, 255, .45); }
 .by-osd-loaded { border-radius: 3px; }
-.by-watch-played { background: #f1f1f1; }
-.by-watch--bar .by-watch-played { background: #f00; }
+/* (the played part in the chosen colour always, not white until the bar has the focus as on YouTube: asked for in
+   issue 9 and chosen 2026-12-01; the knob alone tells that the bar has the focus) */
+.by-watch-played { background: #f00; }
 .by-watch-knob { top: -5px; width: 16px; height: 16px; margin-left: -8px; border-radius: 8px; background: #f00; }
 .by-watch-marker { top: -5px; width: 16px; height: 16px; margin-left: -8px; border-radius: 8px; background: rgba(255, 0, 0, .6); }
 .by-watch-buttons { margin-top: 22px; height: 64px; }

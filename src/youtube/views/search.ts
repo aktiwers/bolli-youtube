@@ -15,6 +15,7 @@ import { tr } from '../core/i18n.js';
 import { ASK_MS, digit, KEY, ownPress } from '../core/keys.js';
 import { takesPointer, toPart } from '../core/pointer.js';
 import { listen } from '../core/platform.js';
+import { problemOf } from '../core/problems.js';
 import { View } from '../core/view.js';
 import { Keyboard } from '../ui/keyboard.js';
 import { RowStack } from '../ui/row-stack.js';
@@ -476,9 +477,12 @@ export class SearchView implements View {
                 self.at = 'rows';
             }
             self.mark();
-        }, function () {
+        }, function (e: { status?: number }) {
+            // (what the viewer met: an error, without the words searched)
+            problemOf('err', 'search', 'the search failed', e);
             if (asked === self.searchAsked) {
-                setText(self.status, tr('YouTube did not answer. Try again in a moment.'));
+                // (a refusal is said as one, with its status: "did not answer" read as the line's fault)
+                setText(self.status, e && e.status ? tr('YouTube refused the search ({1}).', e.status) : tr('YouTube did not answer. Try again in a moment.'));
             }
         });
     }

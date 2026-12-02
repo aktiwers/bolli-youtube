@@ -889,7 +889,6 @@
   "The video player with AndroidX Media3 and OkHttp (Apache License 2.0)": "Die videospeler met AndroidX Media3 en OkHttp (Apache License 2.0)",
   "The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)": "Die lettertipes Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans en VT323 (SIL Open Font License 1.1)",
   "Not made by YouTube or Google": "Nie deur YouTube of Google gemaak nie",
-  "Last problems:": "Laaste probleme:",
   "Link TV & phone": "Koppel TV en foon",
   "Account & phone": "Rekening en foon",
   "Subtitles: more languages": "Onderskrifte: meer tale",
@@ -1055,5 +1054,13 @@
   "as loud as the video is": "so hard as die video self",
   "this device cannot decode HDR video": "hierdie toestel kan nie HDR-video dekodeer nie",
   "needs Android's video player, which is off": "benodig Android se videospeler, wat af is",
-  "not available in this version of the app": "nie beskikbaar in hierdie weergawe van die app nie"
+  "not available in this version of the app": "nie beskikbaar in hierdie weergawe van die app nie",
+  "What went wrong lately. Photograph this page to report a problem: it shows no account details.": "Wat onlangs verkeerd geloop het. Neem 'n foto van hierdie bladsy om 'n probleem aan te meld: dit wys geen rekeningbesonderhede nie.",
+  "Nothing has gone wrong since the app started.": "Niks het verkeerd geloop sedert die program begin het nie.",
+  "YouTube wants a signed-in account before it plays videos here (its bot check).": "YouTube wil 'n aangemelde rekening hê voordat dit hier video's speel (sy botkontrole).",
+  "Google did not accept the code ({1}). Here is a new one.": "Google het nie die kode aanvaar nie ({1}). Hier is 'n nuwe een.",
+  "YouTube refused the search ({1}).": "YouTube het die soektog geweier ({1}).",
+  "Error log": "Foutlog",
+  "More detail": "Meer besonderhede",
+  "This video plays only at normal speed": "Hierdie video speel net teen normale spoed"
 }
