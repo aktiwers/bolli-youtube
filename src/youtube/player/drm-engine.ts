@@ -22,8 +22,9 @@
 // (engine.ts jumpTarget), else on the place itself; a start on the keyframe before its place; a jump past a skipped
 // part on the place itself. A start from the beginning tells the TV the video ends WINDOW_S in until its picture moves
 // (engine.ts windowFrom: this TV starts at once within 10 s of an end, as dash.ts's start): no more than the first
-// pieces fed, cut at the window's end (appendWindowEnd), and the piece cut appended again, past the window's end, once
-// it plays. With quick jumps (Settings: Engine.quick) a jump to a place not buffered does the same: both buffers
+// pieces fed, cut at the window's end (appendWindowEnd), pieces past its end held, and the piece cut appended again
+// once it plays (the sound's past the window's end; the picture's whole from its keyframe, where that lies CUT_AHEAD_S
+// ahead of the playhead: its frames past the window's end hang on it). With quick jumps (Settings: Engine.quick) a jump to a place not buffered does the same: both buffers
 // emptied at the jump, the window told from its landing once known, lifted as the picture moves there. A small hole
 // before the playhead is hopped over (engine.ts hopHole, as dash.ts). The pipeline is kept for the next video as the
 // other engines' (pipeline.ts), the keys staying on the video with it. Fails as 'expired' (403: the addresses expired,
@@ -62,6 +63,8 @@ var MEDIA = 21;
 var FAR_S = 120;
 /** A jump's piece found not to hold its place is asked anew at most this many times */
 var HOPS = 3;
+/** The picture's piece a window cut goes in again whole where it begins at least this far ahead of the playhead (s) */
+var CUT_AHEAD_S = 1;
 /** Pieces fetched ahead (prefetchDrm) are taken by a start this long after, and let go then (ms) */
 var EARLY_MS = 60000;
 
@@ -277,12 +280,13 @@ class Track {
     scale = 0;
     pieceS = 0;
     done = false;
-    /** The piece appended while a window cut it (appended again once the window lifts), and the buffer to be emptied (a
-     * quick jump) */
+    /** The last piece appended within a window (appended again once it lifts, where the window cut it: lift), and the
+     * buffer to be emptied (a quick jump) */
     cut: Uint8Array | null = null;
     clear = false;
-    /** The cut piece goes in again from here (s; 0: none): only its frames past the window's end (as dash.ts's), none
-     * under the playhead replaced (that made the TV stumble 1.7 s, 2026-12-01) */
+    /** The cut piece goes in again from here (s; 0: none): the sound's only past the window's end (as dash.ts's), none
+     * under the playhead replaced (that made the TV stumble 1.7 s, 2026-12-01); the picture's from its own start, its
+     * keyframe, where that lies ahead of the playhead (lift) */
     cutFrom = 0;
     /** A jump's place (s) and the piece asked for it (-1: none): checked by its own start once it comes */
     aim = -1;
@@ -530,8 +534,7 @@ export class DrmEngine implements Engine {
                 t.next = 2;
             }
             var measuring = this.startAt >= 0 && !t.pieceS && t.next === 2;
-            var short = this.window > 0 && t.aim < 0 && !!t.sb && bufferedEnd(t.sb.buffered, this.landing ? this.landing.to : this.video.currentTime, 1) >= this.window - 0.1;
-            if (t.busy || t.waiting.length || t.done || t.next >= 2 && !measuring && (!t.pieceS || this.startAt >= 0 || short)) {
+            if (t.busy || t.waiting.length || t.done || t.next >= 2 && !measuring && (!t.pieceS || this.startAt >= 0 || this.windowFull(t))) {
                 continue;
             }
             var ahead = this.ahead(t);
@@ -541,6 +544,11 @@ export class DrmEngine implements Engine {
                 this.fetch(t);
             }
         }
+    }
+
+    /** Whether a window is up and the track buffered up to its end (a landing's piece aside) */
+    private windowFull(t: Track): boolean {
+        return this.window > 0 && t.aim < 0 && !!t.sb && this.now() + this.ahead(t) >= this.window - 0.1;
     }
 
     private fetch(t: Track): void {
@@ -603,7 +611,8 @@ export class DrmEngine implements Engine {
         });
     }
 
-    /** Appends the track's next fetched piece once its buffer is free (the window's end gone with the window) */
+    /** Appends the track's next fetched piece once its buffer is free (the window's end gone with the window); within a
+     * window, not a piece past its end (held until the lift) */
     private feed(t: Track): void {
         if (!t.sb || t.sb.updating) {
             return;
@@ -620,16 +629,25 @@ export class DrmEngine implements Engine {
                 return;
             }
         }
-        if (!t.waiting.length) {
+        // (A piece past the window's end, fetched while the piece crossing it was going in, waits for the lift: appended,
+        // it went in cut to nothing and took that piece's place as the one appended again at the lift, whose part past
+        // the window's end was then never in: a hole from 9.5 s to the next piece's start, where the picture stood,
+        // 2026-12-02. Not where a jump's landing is not held by the track yet: land then asks it the piece holding it)
+        if (!t.waiting.length || t.next >= 2 && this.windowFull(t) && (!this.landing || this.holds(t, this.landing.to))) {
             return;
         }
         try {
+            var from = t.cutFrom;
+            t.cutFrom = 0;
+            // (the window's start put back first: an end set at or below a start left from the last re-append throws, a
+            // quick jump back just after a lift failing as 'media')
+            if (t.sb.appendWindowStart !== 0) {
+                t.sb.appendWindowStart = 0;
+            }
             if ((this.window || Infinity) !== t.sb.appendWindowEnd) {
                 t.sb.appendWindowEnd = this.window || Infinity;
             }
-            var from = t.cutFrom;
-            t.cutFrom = 0;
-            if (t.sb.appendWindowStart !== from) {
+            if (from) {
                 t.sb.appendWindowStart = from;
             }
             if (this.window && t.next >= 2) {
@@ -645,7 +663,8 @@ export class DrmEngine implements Engine {
         }
     }
 
-    /** The picture moves: the window lifted, the video's length told, the piece it cut appended again past its end */
+    /** The picture moves: the window lifted, the video's length told, the piece it cut appended again (the sound's past
+     * its end, the picture's from its keyframe where that lies ahead: cutFrom) */
     private lift(): void {
         if (!this.window || !this.pipe) {
             return;
@@ -655,11 +674,18 @@ export class DrmEngine implements Engine {
         setLengthSoon(this.pipe, this.length);
         var self = this;
         this.tracks.forEach(function (t) {
-            // (only one the window cut: its buffer reaches the window's end; the picture's first piece ends before it)
-            var b = t.sb && t.sb.buffered;
-            if (t.cut && b && b.length && b.end(b.length - 1) >= window - 0.1) {
+            // (only one the window cut: its buffer reaches the window's end, or the piece is still going in, cut at it as
+            // it ends (the picture moving before the append was done: a hole, 2026-12-02); the picture's first piece
+            // ends before it)
+            var sb = t.sb as SourceBuffer;
+            if (t.cut && (sb.updating || sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) >= window - 0.1)) {
                 t.waiting.unshift(t.cut);
-                t.cutFrom = window;
+                // (the picture's frames past the window's end hang on the piece's keyframe at its start: from the
+                // window's end alone they were dropped up to the next piece's, a hole where the picture stood (9.5 to
+                // 11.3 s, 2026-12-02). The piece whole where it begins ahead of the playhead, nothing under it replaced;
+                // from a hair before its start, so its keyframe is in whatever the piece's first time stamp says)
+                var own = t === self.tracks[0] ? pieceStart(t.cut, t.scale) : NaN;
+                t.cutFrom = own > self.video.currentTime + CUT_AHEAD_S ? Math.max(0.01, own - 0.05) : window;
             }
             t.cut = null;
             self.feed(t);
@@ -891,8 +917,13 @@ export class DrmEngine implements Engine {
 
     /** Seconds buffered ahead of the playhead in the track (of a jump's place while it lands) */
     private ahead(t: Track): number {
-        var now = this.landing ? this.landing.to : this.video.currentTime;
+        var now = this.now();
         return t.sb ? bufferedEnd(t.sb.buffered, now, 1) - now : 0;
+    }
+
+    /** Where the tracks are measured from: a jump's landing while it is under way, else the playhead */
+    private now(): number {
+        return this.landing ? this.landing.to : this.video.currentTime;
     }
 
     private holds(t: Track, at: number): boolean {
