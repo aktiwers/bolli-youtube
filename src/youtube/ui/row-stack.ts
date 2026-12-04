@@ -96,11 +96,26 @@ export class RowStack {
         }
     }
 
+    /** The rows placed anew (their extra heights changed: views/videos.ts respace) */
+    relayOut(): void {
+        this.layOut(0);
+    }
+
     /** Shows the focused row in its bigShape, extra px taller; the rows below shift down by that much */
     setBig(extra: number): void {
         this.bigExtra = extra;
         this.layOut(0);
         this.mark();
+    }
+
+    /** The rows drawn by their distance from the focused one (in sight, or coming into it): from drawnFrom up to, not
+     * including, drawnTo (mark; views/tiles.ts Paging.fill) */
+    get drawnFrom(): number {
+        return Math.max(0, this.index - DRAWN_ABOVE - this.more);
+    }
+
+    get drawnTo(): number {
+        return Math.min(this.rows.length, this.index + DRAWN_BELOW + this.more + 1);
     }
 
     get row(): TileRow | null {
@@ -281,10 +296,12 @@ export class RowStack {
      * gaining and losing the focus mark change class. */
     private mark(): void {
         var held = false;
+        var from = this.drawnFrom;
+        var to = this.drawnTo;
         for (var i = 0; i < this.rows.length; i++) {
             var row = this.rows[i];
             var d = i - this.index;
-            var drawn = d >= -DRAWN_ABOVE - this.more && d <= DRAWN_BELOW + this.more;
+            var drawn = i >= from && i < to;
             var hidden = row.el.style.display === 'none';
             // Off screen after the slide: drawn once it ends (it still loads now)
             var waits = drawn && hidden && this.sliding && this.focusTop !== undefined && this.focusTop + d * this.rowH >= LAYOUT_HEIGHT;

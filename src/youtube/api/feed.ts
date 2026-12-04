@@ -31,6 +31,9 @@ var CHARTS = /^PL4fGSI1pDJn/;
 export interface Video {
     /** The video id (watch?v=); for a page, its browseId plus params */
     id: string;
+    /** The width its tile was last made at, where not YouTube's 352 (Settings › Theme › Tile size: views/tiles.ts; its
+     * picture's file for that width: thumbnail) */
+    px?: number;
     title: string;
     channel: string;
     /** "10:35"; '' for live or unknown; for a page, its count ("274 videos") */
@@ -510,9 +513,10 @@ export function videoOf(id: string): Video {
 /** A video's thumbnail at the size set in Settings: 640x480, 480x360 (both 4:3, the 16:9 picture cropped from the
  * middle) or 320x180, which looks blurry on the 528 px tiles of a 1920 px screen. JPEG rather than WebP: twice the
  * bytes, but the TV decodes it faster (26 vs 38 ms), and each screen decodes its pictures again. Memory with Home
- * browsed: ~88 / 91 / 105 MB (320 / 480 / 640). */
-export function thumbnail(id: string): string {
-    return 'https://i.ytimg.com/vi/' + id + '/' + thumbnailSize().file + '.jpg';
+ * browsed: ~88 / 91 / 105 MB (320 / 480 / 640). px: the tile's width at the 1280 layout (Settings › Theme › Tile size;
+ * omitted: YouTube's 352) */
+export function thumbnail(id: string, px?: number): string {
+    return 'https://i.ytimg.com/vi/' + id + '/' + thumbnailSize(px).file + '.jpg';
 }
 
 /** A video's thumbnail at each size Settings offer: its file, the width of its 16:9 part */
@@ -520,20 +524,23 @@ var THUMBNAILS: { [size: string]: { file: string; width: number } } = {
     sharpest: { file: 'sddefault', width: 640 }, sharp: { file: 'hqdefault', width: 480 }, standard: { file: 'mqdefault', width: 320 }
 };
 
-/** The size set in Settings, at most what fills a tile: Sharpest on an HD or Full HD TV's 1280 px window (352 px tiles)
- * is the 480 px picture, which fills them already (44% fewer pixels to decode and keep) */
-function thumbnailSize(): { file: string; width: number } {
+/** The size set in Settings, at most what fills a tile px wide (at the 1280 layout; omitted: 352): the smallest picture
+ * that fills it, none larger than the size set. Sharpest on an HD or Full HD TV's 1280 px window (352 px tiles, and up
+ * to 480 px ones) is the 480 px picture, which fills them already (44% fewer pixels to decode and keep), a wider tile
+ * there the 640 px one; a tile of 320 px or less (Settings › Theme › Tile size) the 320 px one whatever is set */
+function thumbnailSize(px?: number): { file: string; width: number } {
     var size = THUMBNAILS[prefs().pictures] || THUMBNAILS.standard;
-    return size === THUMBNAILS.sharpest && tilePx() <= THUMBNAILS.sharp.width ? THUMBNAILS.sharp : size;
+    var wide = tilePx(px);
+    return wide <= THUMBNAILS.standard.width ? THUMBNAILS.standard : size === THUMBNAILS.sharpest && wide <= THUMBNAILS.sharp.width ? THUMBNAILS.sharp : size;
 }
 
 /** A page tile's picture and its fallback: YouTube's, or where that is a video's thumbnail narrower than the size set
  * in Settings (imageOf: a show's on Home, 320x180 on a 720 px wide tile, blurry), that video's at the size set,
  * YouTube's the fallback. Picked here, as the tiles are drawn: rows are parsed off the page too, where Settings are not
  * read */
-export function pagePicture(v: Video): { image: string; fallback: string } {
+export function pagePicture(v: Video, px?: number): { image: string; fallback: string } {
     var of = v.imageOf;
-    return of && thumbnailSize().width > of.width ? { image: thumbnail(of.id), fallback: v.image || '' } : { image: v.image || '', fallback: '' };
+    return of && thumbnailSize(px).width > of.width ? { image: thumbnail(of.id, px), fallback: v.image || '' } : { image: v.image || '', fallback: '' };
 }
 
 /** A video's biggest thumbnail (1280x720; some videos lack it: thumbnail(id) as the fallback) */
@@ -833,8 +840,8 @@ export function setWindowWidth(width: number): void {
 
 /** A tile's width on the screen (px): 352 layout units at the window's scale, 528 on a 1920 px window and 352 on an HD
  * or Full HD TV's 1280 (a smaller picture to decode there) */
-function tilePx(): number {
-    return Math.round(352 * Math.max(1, screenWidth() / 1280));
+function tilePx(px?: number): number {
+    return Math.round((px || 352) * Math.max(1, screenWidth() / 1280));
 }
 
 function screenWidth(): number {

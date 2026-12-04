@@ -33,6 +33,7 @@ import { AccountGroup, AccountSetting, historySettings } from '../api/account-se
 import { Ask } from '../api/feed.js';
 import { FilterScreen } from '../api/filters.js';
 import { ALWAYS, audioLanguages, languageName, offeredLanguages } from '../api/languages.js';
+import { channelChanges, ChannelCaptions, channelList, forgetChannels, setChannel } from '../api/channel-captions.js';
 import { CAPTION_SIZES, Choice, Choices, ChoiceSetting, HIGHEST, prefDefault, prefs, Prefs, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
 import { keyName, shortcutOf, shortcuts } from '../api/shortcuts.js';
 import { PARTS } from '../api/sponsorblock.js';
@@ -56,11 +57,13 @@ import { NOT_PICTURE, TOO_BIG, TOO_LARGE, TOO_LARGE_BY_ADDRESS } from '../ui/pic
 import { PROBLEM, toast } from '../ui/toast.js';
 import { screenOff } from '../ui/screen-off.js';
 import { LOADING_SIGNS } from '../ui/signs.js';
-import { allLooks, applyLookSoon, applyTheme, keepCustom, lookOf, lookPart, lookParts, matchingLook, MINE, SAVED,
-    savedLooks, setLook, setLookPart, subsLayout, themes, tryLook, tryWholeLook } from '../ui/theme.js';
+import { allLooks, applyLookSoon, applyTheme, customLook, keepCustom, lookOf, lookPart, lookParts, matchingLook, MINE, SAVED,
+    savedLooks, setLook, setLookPart, subsLayout, themes, TOPICS, tryLook, tryWholeLook } from '../ui/theme.js';
 import { ColourMode, ColourPage } from './colour-page.js';
 import { IconPage } from './icon-page.js';
 import { TextSizePage } from './text-size-page.js';
+import { TileSizePage } from './tile-size-page.js';
+import { TileScreen } from '../ui/tile-sizes.js';
 import { ProblemsPage, problemsHint, problemsTitle } from './problems-page.js';
 import { ShortcutHost, ShortcutsPage } from './shortcuts.js';
 import { SignPreview, signSays } from './sign-preview.js';
@@ -102,6 +105,10 @@ interface Setting {
     group?: Setting[];
     /** A group's list as shown on the right (built when it first shows, kept with the setting it is on) */
     groupList?: Rows;
+    /** A group whose settings change (Subtitles per channel's channels): made anew as it shows after a change (remade;
+     * stamp: counts the changes, made: the count it was made at, -1 not yet) */
+    remake?: { stamp: () => number; settings: () => Setting[] };
+    made?: number;
     /** Its name in the middle's list where that is not its own (an add-on of one setting: the add-on's) */
     name?: string;
 }
@@ -109,7 +116,7 @@ interface Setting {
 /** The pages of Settings' own, by the names it holds them under, in the order one is looked for before another (the
  * typing page opens over Colours and Filters: it is before them). A page not named here gets no key and is not
  * closed with Settings: one list, so a new page is added once */
-var SUBS = ['languages', 'chat', 'keys', 'log', 'typing', 'colours', 'icons', 'sizes'];
+var SUBS = ['languages', 'chat', 'keys', 'log', 'typing', 'colours', 'icons', 'sizes', 'tileSizes'];
 
 /** A page of Settings' own over it: it takes every key while shown */
 interface SubPage {
@@ -250,6 +257,74 @@ function subtitles(more: (pref: LanguagePref) => void): Setting {
         } else {
             setPref('captions', value as string);
         }
+    });
+}
+
+/** "Follow the default": a channel's own subtitles forgotten */
+var FOLLOW = '=';
+
+/** Subtitles per channel (api/channel-captions.ts): whether a choice in the player is its channel's, then each channel
+ * with subtitles of its own (OK: its choices, Follow the default forgetting it) after Forget all. The channels are
+ * made as the list first shows, and anew as it shows after a change (Setting.remake): opening Settings makes none */
+function subtitlesPerChannel(): Setting {
+    var on = pref(tr('Subtitles per channel'), tr('Whether a subtitle choice in the player is for that video\'s channel only'), pic('language'),
+        'captionsPerChannel', onOff(tr('a choice in the player is remembered for the video\'s channel; Subtitles stays the default for the others'),
+            tr('a choice in the player is for every video after it')));
+    return { label: on.label, summary: on.summary, picture: on.picture, group: [on], made: -1, remake: { stamp: channelChanges, settings: function () {
+        var channels = channelList();
+        return [on].concat(channels.length ? [forgetChannelsSetting()].concat(channels.map(channelSetting)) : [noChannels()]);
+    } } };
+}
+
+/** Subtitles per channel's list with no channel in it: how one comes */
+function noChannels(): Setting {
+    var s = pick(tr('Remembered channels'), tr('The channels with subtitles of their own'), pic('language'), [{ value: NONE, name: tr('No channels remembered'),
+        note: tr('with Subtitles per channel on, turn subtitles on or off in a video: its channel keeps that'), off: true }], function () { return -1; }, function () { return; });
+    s.unset = tr('none yet');
+    return s;
+}
+
+/** Forget all: every channel follows the default again (OK on its one choice; drawn anew: none left). Its line says how
+ * many are remembered (made anew with the list after a change) */
+function forgetChannelsSetting(): Setting {
+    var s = pick(tr('Forget all channels'), tr('Every channel follows the default again'), pic('clear_watch_history'), function () {
+        var n = channelList().length;
+        return [n ? { value: 1, name: tr('Forget them all'), note: tr('Channels remembered: {1}', n) } :
+            { value: NONE, name: tr('No channels remembered'), note: '', off: true }];
+    // (never shown as set: an action)
+    }, function () { return -1; }, forgetChannels);
+    s.unset = tr('Channels remembered: {1}', channelList().length);
+    s.redraw = true;
+    return s;
+}
+
+/** A channel's subtitles: Follow the default (forgets it), else Off or a language, as Subtitles offers them (the one
+ * it has too); the default's own only where it is the channel's (the default changed since), as a choice to forget it
+ * by. What it has is kept here (a choice made here sets it; a change elsewhere makes the rows anew): drawing a long
+ * list's lines reads no list. A change keeps it at its place in the list (place), a forget and a choice in the same
+ * visit too */
+function channelSetting(c: ChannelCaptions, place: number): Setting {
+    var mine: Value = c.captions;
+    // (one kept before its name was known: its id)
+    return pick(c.name || c.id, tr('Subtitles in this channel\'s videos'), pic('language'), function () {
+        var now = prefs().captions;
+        var on = tr('on in this channel\'s videos, translated by YouTube if needed');
+        var list: Choice[] = [{ value: FOLLOW, name: tr('Follow the default'), note: tr('as Subtitles: {1}', now ? languageName(now) : tr('Off')) }];
+        var codes = [''].concat(offeredLanguages());
+        if (mine !== FOLLOW && codes.indexOf(mine as string) < 0) {
+            codes.push(mine as string);
+        }
+        codes.forEach(function (code) {
+            if (code !== now || code === mine) {
+                list.push(code ? { value: code, name: languageName(code), note: on } : { value: '', name: tr('Off'), note: tr('off in this channel\'s videos') });
+            }
+        });
+        return list;
+    }, function () {
+        return mine;
+    }, function (value) {
+        var kept = setChannel(c.id, c.name, value === FOLLOW ? null : value as string, place);
+        mine = kept === null ? FOLLOW : kept;
     });
 }
 
@@ -754,6 +829,8 @@ interface Brand {
     icons(): void;
     /** Opens the text sizes' page (views/text-size-page.ts) */
     sizes(): void;
+    /** Opens the tile sizes' page (views/tile-size-page.ts) */
+    tiles(): void;
     /** Shows the loading sign the focus is on over the app (views/sign-preview.ts); null: none */
     sign(id: string | null): void;
     /** Opens the page to type on under title, nothing typed yet (Settings › Filters › Keywords); taken: told the text
@@ -868,6 +945,13 @@ function textSizeSetting(brand: Brand): Setting {
         tr('Text size'), function () { return tr('press OK to pick them on the app'); });
 }
 
+/** The tiles' sizes (Settings › Theme › Tile size): for all screens and each, on one page over the app, the screen behind
+ * it laid out in them (views/tile-size-page.ts). Its picture drawn for the app, as Most replayed's */
+function tileSizeSetting(brand: Brand): Setting {
+    return pageSetting(tr('Tile size'), tr('How wide the video tiles are and whether the focused row grows, picked on the app'), 'homebig.png',
+        function () { brand.tiles(); }, tr('Tile size'), function () { return tr('press OK to pick them on the app'); });
+}
+
 /** The icons (Settings › Theme › Icons): the sidebar's and the rest of the app's on one page over the app
  * (views/icon-page.ts) */
 function iconsPageSetting(brand: Brand): Setting {
@@ -954,7 +1038,7 @@ function themeSetting(brand: Brand): Setting {
         keepCustom();
         if (value === CUSTOM) {
             if (prefs().customLook) {
-                setLook(prefs().customLook!);
+                setLook(customLook()!);
             }
         } else {
             setLook(lookOf(String(value)).parts);
@@ -966,7 +1050,7 @@ function themeSetting(brand: Brand): Setting {
     setting.compact = true;
     // (Custom: one's own look as kept; saving it: the look set)
     setting.onFocus = onApp(setting.choices!.isSet, function (look) {
-        tryWholeLook(look === null || look === SAVE ? null : look === CUSTOM ? prefs().customLook || null : lookOf(look).parts);
+        tryWholeLook(look === null || look === SAVE ? null : look === CUSTOM ? customLook() : lookOf(look).parts);
     });
     return setting;
 }
@@ -1028,7 +1112,7 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             return themes().map(function (t) { return { value: t.id, name: t.name, note: '' }; });
         }, function (id) { applyTheme(String(id)); }));
     }
-    theme.push(coloursSetting(brand), fontSetting(), textSizeSetting(brand), iconsPageSetting(brand), signSetting(brand),
+    theme.push(coloursSetting(brand), fontSetting(), textSizeSetting(brand), tileSizeSetting(brand), iconsPageSetting(brand), signSetting(brand),
         // (the looks of Theme, each the same for everyone, and the account's own)
         whoSetting());
     // Branding, under its own small heading, where the TV has a home screen entry the app can change (webOS): its logo,
@@ -1077,6 +1161,7 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
         { title: tr('Language & subtitles'), settings: [
             appLanguage(restart),
             subtitles(more),
+            subtitlesPerChannel(),
             pref(tr('Subtitle style'), tr('How YouTube\'s automatic subtitles appear'), pic('language'), 'captionStyle', CAPTION_STYLES),
             pref(tr('Subtitle size'), tr('How big subtitles are in Bolli\'s player'), pic('language'), 'captionSize', CAPTION_SIZES.map(function (size) {
                 return { value: size, name: size + ' %', note: size === 100 ? tr('as YouTube shows them') : '' };
@@ -1115,13 +1200,6 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             // (the sidebar in edit mode, the keys in it: main.ts editSidebar; Back there comes back to this row)
             pageSetting(tr('Edit sidebar'), tr('The sidebar\'s entries in your own order, and the ones you don\'t use hidden'), pic('location'), sidebar,
                 tr('Edit sidebar'), sidebarNote),
-            tr('Home'),
-            // (Home takes it when it shows next; this setting's picture and Most relevant's drawn for the app, as Most
-            // replayed's)
-            pref(tr('Bigger focused row on Home'), tr('The row with the focus has bigger tiles'), 'homebig.png', 'homeBig', [
-                { value: false, name: tr('Off'), note: tr('every row the same size: faster on older TVs') },
-                { value: true, name: tr('On'), note: tr('as YouTube\'s TV app') }
-            ]),
             tr('Subscriptions'),
             // The one in force is ticked: the viewer's choice, else the theme's (the screen takes it when it shows next).
             // Its picture drawn for the app, as Most replayed's
@@ -1326,11 +1404,90 @@ function rowsIn(r: Rows, settings: (Setting | string)[]): void {
             r.list.appendChild(h('div', 'by-settings-group', s));
             return;
         }
-        var el = r.list.appendChild(h('div', 'by-settings-item by-settings-item--two')) as HTMLElement;
-        el.appendChild(h('div', 'by-settings-name', s.name || s.label));
-        r.rows.push({ setting: s, el: el, value: el.appendChild(h('div', 'by-settings-value')) as HTMLElement });
+        r.rows.push(rowFor(r, s));
     });
     r.at = Math.max(0, Math.min(r.at, r.rows.length - 1));
+}
+
+/** A setting's row at the end of a list: its name, and the line for how it is set (drawn when it shows) */
+function rowFor(r: Rows, s: Setting): Row {
+    var el = r.list.appendChild(h('div', 'by-settings-item by-settings-item--two')) as HTMLElement;
+    el.appendChild(h('div', 'by-settings-name', s.name || s.label));
+    return { setting: s, el: el, value: el.appendChild(h('div', 'by-settings-value')) as HTMLElement };
+}
+
+/** A row's line for how its setting is set */
+function drawValue(row: Row): void {
+    var value = valueOf(row.setting);
+    setText(row.value, value);
+    toggleClass(row.el, 'by-settings-item--one', !value);
+}
+
+/** A group's list made anew for its settings (its element kept: in place on the screen): no row made until it shows,
+ * on the setting it was on, or the last (windowIn) */
+function groupIn(g: Rows, settings: Setting[]): void {
+    g.list.innerHTML = '';
+    g.rows = [];
+    g.all = settings;
+    g.from = g.to = 0;
+    g.marked = -1;
+    g.drawnAt = -1;
+    // (measured anew: a list that fitted may not now)
+    g.fits = undefined;
+    g.at = Math.max(0, Math.min(g.at, settings.length - 1));
+}
+
+/** A group's rows within GROUP_WINDOW of the row around (the focus in the list; its first while the list is only shown,
+ * which shows it from its top as the panel does then) shown (a short list's all): made hidden as they first come near (in
+ * order, each where the list puts it), shown as they come in (their lines drawn then, where draw) and hidden as they
+ * leave (display none: those above are scrolled past, and the list moves by the shown rows' places, so it looks the
+ * same). Only the rows whose state changes are touched, as channel-column.ts draws its list: a step shows one and hides
+ * one, whatever the list's length. Measured on the 2017 TV (2026-12-03) with 300 channels (Subtitles per channel), all
+ * made and shown at once: the key that showed the list 163 ms, Back from a channel's choices 122 ms (the list laid out
+ * again 79, its lines 43); made and shown near the focus, 25 and 27 ms */
+function windowIn(g: Rows, around: number, draw: boolean): void {
+    var all = g.all as Setting[];
+    var span = GROUP_WINDOW * 2 + 1;
+    var from = all.length > span ? Math.max(0, Math.min(around - GROUP_WINDOW, all.length - span)) : 0;
+    var to = Math.min(all.length, from + span);
+    while (g.rows.length < to) {
+        var row = rowFor(g, all[g.rows.length]);
+        row.el.style.display = 'none';
+        g.rows.push(row);
+    }
+    var was = g.from as number;
+    var wasTo = g.to as number;
+    for (var i = Math.min(from, was); i < Math.max(to, wasTo); i++) {
+        var shown = i >= from && i < to;
+        if (shown !== (i >= was && i < wasTo)) {
+            g.rows[i].el.style.display = shown ? '' : 'none';
+            if (shown && draw) {
+                drawValue(g.rows[i]);
+            }
+        }
+    }
+    g.from = from;
+    g.to = to;
+}
+
+/** A long group's rows shown either side of the focus (windowIn) */
+var GROUP_WINDOW = 12;
+
+/** A group whose settings change (Setting.remake) made anew after a change, as it shows (drawPanel alone asks: a key
+ * never rebuilds a list, nor is one rebuilt out of sight). Its list's element is kept and its rows put in again, on the
+ * row they were on (or the last) */
+function remade(s: Setting): Setting {
+    if (s.remake) {
+        var stamp = s.remake.stamp();
+        if (stamp !== s.made) {
+            s.made = stamp;
+            s.group = s.remake.settings();
+            if (s.groupList) {
+                groupIn(s.groupList, s.group);
+            }
+        }
+    }
+    return s;
 }
 
 /** A group's list (Setting.group), built the first time it shows on the right; its rows lie in the right side's
@@ -1338,7 +1495,7 @@ function rowsIn(r: Rows, settings: (Setting | string)[]): void {
 function groupRows(s: Setting): Rows {
     if (!s.groupList) {
         s.groupList = { list: h('div', 'by-settings-sublist'), rows: [], at: 0, drawnAt: -1 };
-        rowsIn(s.groupList, s.group || []);
+        groupIn(s.groupList, s.group || []);
     }
     return s.groupList;
 }
@@ -1348,15 +1505,28 @@ function groupRows(s: Setting): Rows {
  * cover them) */
 type Place = 'categories' | 'settings' | 'group' | 'choices';
 
+/** A setting's row in a list: its element and the line for how it is set */
+interface Row {
+    setting: Setting;
+    el: HTMLElement;
+    value: HTMLElement;
+}
+
 /** A list of settings as shown (a category's in the middle, a group's on the right): each setting's row, with the line
  * saying how it is set, the setting it is on (kept while the app runs), the lines' drawing (the view's changes then) */
 interface Rows {
     list: HTMLElement;
-    rows: { setting: Setting; el: HTMLElement; value: HTMLElement }[];
+    rows: Row[];
     at: number;
     drawnAt: number;
     /** A group's list: its lines' drawing (drawnAt) for which it was measured to fit the right side (scrollPanel) */
     fits?: number;
+    /** A group's list (groupIn): its settings, the rows made from them so far (in order, as the focus nears them), the
+     * rows shown (from, to) and the one marked focused (-1: none): windowIn */
+    all?: Setting[];
+    from?: number;
+    to?: number;
+    marked?: number;
 }
 
 /** A category as shown: its row on the left (with how many settings it has), its settings' list in the middle, how far
@@ -1419,6 +1589,8 @@ export class SettingsView implements View {
     private previewing: Setting | null = null;
     /** The screen behind is shown (true) or let be (false) while a setting's choices are shown on the app */
     onPreview: (on: boolean) => void = function () { return undefined; };
+    /** The Tile size page's line shows its screen behind it (main.ts tilesBehind: the screen Home stands for, '' none) */
+    onBehind: (screen: TileScreen | 'all' | '') => TileScreen | 'all' | '' = function (screen) { return screen === 'home' ? '' : screen; };
     /** The sidebar shown open, or no longer, behind a page over the app (Text size's Sidebar: main.ts) */
     onRailOpen: (on: boolean) => void = function () { return undefined; };
     /** The sidebar out of sight, or back, under a page over the whole screen (Live chat settings: main.ts) */
@@ -1438,6 +1610,8 @@ export class SettingsView implements View {
     private icons: IconPage | null = null;
     /** Settings › Theme › Text size (built on first open): over the app; takes the keys while open */
     private sizes: TextSizePage | null = null;
+    /** Settings › Theme › Tile size (built on first open): over the app; takes the keys while open */
+    private tileSizes: TileSizePage | null = null;
     /** Settings › Theme › Loading spinner's preview over the app (built on its first use) */
     private signs: SignPreview | null = null;
     /** The setting told of the choice the focus is on (Setting.onFocus; null: none), and that choice */
@@ -1505,6 +1679,7 @@ export class SettingsView implements View {
             { address: function (take) { self.pictureAddress(take); }, name: function () { self.namePage(); },
                 chosen: function (e) { self.brandChosen(e); }, colours: function (mode) { self.openColours(mode); },
                 saveLook: function () { self.saveLook(); }, icons: function () { self.openIcons(); }, sizes: function () { self.openSizes(); },
+                tiles: function () { self.openTiles(pages); },
                 sign: function (id) { self.previewSign(id); }, type: function (title, taken) { self.typeText(title, taken); } }).forEach(function (c) {
             self.addCategory(c);
         });
@@ -1741,11 +1916,16 @@ export class SettingsView implements View {
         switch (code) {
             case KEY.UP:
             case KEY.DOWN:
-                g.at = step(g.at, g.rows.length, code);
+                // (the row stepped to is made as it is drawn: windowIn)
+                g.at = step(g.at, (g.all as Setting[]).length, code);
                 this.drawButtons();
                 break;
             case KEY.RIGHT:
             case KEY.OK:
+                // (none made yet: the list not drawn, nothing focused to open)
+                if (!g.rows[g.at]) {
+                    break;
+                }
                 var s = g.rows[g.at].setting;
                 if (s.open) {
                     s.open();
@@ -2029,7 +2209,16 @@ export class SettingsView implements View {
         this.sizes.open(this.overApp());
     }
 
-    /** A page of its own over the app (Colours, Icons, Text size): Settings' own parts hidden, the screen behind in view as for the
+    /** Settings › Theme › Tile size: its page at the right over the app, as Text size (pages: the sidebar's screens, the
+     * topic screens named as it names them) */
+    private openTiles(pages: StartPage[]): void {
+        var self = this;
+        var topics = pages.filter(function (p) { return TOPICS.indexOf(p.id) >= 0; }).map(function (p) { return p.label; }).join(', ');
+        this.tileSizes = this.tileSizes || new TileSizePage(this.el, function (screen) { return self.onBehind(screen); });
+        this.tileSizes.open(topics, this.overApp());
+    }
+
+    /** A page of its own over the app (Colours, Icons, Text size, Tile size): Settings' own parts hidden, the screen behind in view as for the
      * Theme settings (onPreview); the returned function, at its close, puts Settings back (closed by a key: onKey draws
      * Settings anew; by Settings hiding: nothing to draw) */
     private overApp(): () => void {
@@ -2183,11 +2372,15 @@ export class SettingsView implements View {
             return;
         }
         r.drawnAt = this.changes;
-        r.rows.forEach(function (row) {
-            var value = valueOf(row.setting);
-            setText(row.value, value);
-            toggleClass(row.el, 'by-settings-item--one', !value);
-        });
+        if (!r.all) {
+            r.rows.forEach(drawValue);
+            return;
+        }
+        // (a group's: its window's rows, made and shown first; the others drawn as they come in)
+        windowIn(r, this.place === 'group' ? r.at : 0, false);
+        for (var i = r.from as number; i < (r.to as number); i++) {
+            drawValue(r.rows[i]);
+        }
     }
 
     /** Draws the right side in the next frame, for the setting focused then */
@@ -2256,7 +2449,7 @@ export class SettingsView implements View {
         // A group: its list in place of the buttons (built once, put in only when not there already; its lines drawn
         // again only after a change). A grid's tiles stay while its choices are the same: their pictures are not built
         // and decoded again
-        var g = s.group ? groupRows(s) : null;
+        var g = s.group ? groupRows(remade(s)) : null;
         var tiles = this.tilesKey(s);
         if (g ? g.list.parentNode !== this.buttonsBox : !tiles || tiles !== this.tilesOf) {
             this.tilesOf = tiles;
@@ -2290,9 +2483,19 @@ export class SettingsView implements View {
         var s = this.setting();
         var g = this.openGroup();
         if (g) {
-            var inList = this.place === 'group';
-            for (var r = 0; r < g.rows.length; r++) {
-                toggleClass(g.rows[r].el, 'by-settings-item--focused', inList && r === g.at);
+            // (only the rows whose focus changes: the one marked before and the one now)
+            var mark = this.place === 'group' ? g.at : -1;
+            windowIn(g, Math.max(0, mark), true);
+            if (g.marked !== mark) {
+                var had = g.rows[g.marked as number];
+                if (had) {
+                    toggleClass(had.el, 'by-settings-item--focused', false);
+                }
+                // (an empty group has no row to mark)
+                if (g.rows[mark]) {
+                    toggleClass(g.rows[mark].el, 'by-settings-item--focused', true);
+                }
+                g.marked = mark;
             }
             setText(this.note, '');
             this.scrollPanel();

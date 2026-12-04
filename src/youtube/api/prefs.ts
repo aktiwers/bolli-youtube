@@ -10,6 +10,8 @@
 // preload: prepare the focused tile's video (player/preload.ts).
 // history: report watched videos to YouTube (api/stats.ts).
 // captions: subtitle language turned on by default ('' none).
+// captionsPerChannel: a subtitle choice in the player is the video's channel's, not every next video's
+// (api/channel-captions.ts; off: as before, the choice is the default's).
 // audioLanguage: the audio a start plays where a video has dubs: '' its own, else its dub in that language (a code)
 // where it has one (api/streams.ts startTrack).
 // startSign: the sign while a video starts in the app's player: 'off' none, 'channel' its channel's picture filling up,
@@ -32,17 +34,20 @@
 // the background also 'lines', 'dots': ui/theme.ts styleCss). colourRecent: the colours set lately in Settings › Theme › Colours, the last first (views/colour-page.ts).
 // textSizes: each kind of text's size in px, by kind (Settings › Theme › Text size: ui/text-sizes.ts; one not named: the
 // stylesheet's own). The old textSize 'large' is read as the sizes Large drew.
-// progressBar, signColour, signColour2, signColour3, playerPanels: the player's colours (Settings › Theme › Colours):
-// the bars' ('' YouTube's red, 'highlight'), the loading sign's first to third ('' its own, 'highlight'), the panels' over
+// progressBar, progressLoaded, signColour, signColour2, signColour3, playerPanels: the player's colours (Settings › Theme ›
+// Colours): the bars' ('' YouTube's red, 'highlight'), their buffered part's ('' YouTube's see-through white, 'progress':
+// the bars' own, see-through), the loading sign's first to third ('' its own, 'highlight'), the panels' over
 // a video ('' YouTube's greys, 'background'), else #rrggbb (ui/theme.ts SAME).
 // subsLayout: where Subscriptions shows its channels: 'side' (a column at the left, as YouTube's TV app), 'top' (round
 // pictures in a row over the videos, as YouTube's phone app; views/subscriptions.ts), or '' (as the theme has it:
 // ui/theme.ts subsLayout gives the one in force).
 // subsRelevant: Subscriptions shows YouTube's own pick of the list ("Most relevant") in a row over it; false: the
 // list alone (views/subscriptions.ts).
-// homeBig: Home's focused row has bigger tiles, as YouTube's TV app (where the theme has them); off by default: each
-// Up or Down then lays two whole rows anew, which halves Home's frames on the TV (2026-11-14: 1.04-1.17 s lost in a
-// walk of 16 keys against 0.47-0.79 s without).
+// tileSizes: the tiles' widths and how wide the focused row's grow, for all screens and per screen (Settings › Theme ›
+// Tile size, a part of the look: ui/tile-sizes.ts, as a short string; '' the default: every tile 352 px, none grows).
+// A focused row that grows has each Up or Down lay two whole rows anew, which halves Home's frames on the TV
+// (2026-11-14: 1.04-1.17 s lost in a walk of 16 keys against 0.47-0.79 s without). Was homeBig (Home's focused row big,
+// on or off): its on became Home's growing to 480 px; bigTiles (a list of screens, on test builds only) is dropped.
 // logo: the account's own logo, by its id (ui/logo.ts LOGOS; 'none': no logo), chosen in Settings › Theme › Logo.
 // lookLogo, lookSign: the logo and the loading sign of the look chosen in Settings › Theme › Theme, shown on top of the
 // account's own and never written over them ('' the look names none: the account's own shows; ui/theme.ts setLook).
@@ -109,6 +114,7 @@ export interface Prefs {
     /** The sidebar's entries hidden, by id (Settings too: then in the logo's menu) */
     railHidden: string[];
     captions: string;
+    captionsPerChannel: boolean;
     /** The audio a start plays where a video has dubs: '' its own (the original), else its dub in the language of that
      * code; the original where it has none such (api/streams.ts startTrack) */
     audioLanguage: string;
@@ -237,6 +243,8 @@ export interface Prefs {
     buttonsStyle: string;
     /** The player's bars, #rrggbb ('' YouTube's red; 'highlight': the highlight's) */
     progressBar: string;
+    /** The bars' buffered part, #rrggbb ('' YouTube's see-through white; 'progress': the bars' colour, see-through) */
+    progressLoaded: string;
     /** The loading sign's first (its main), second and third colour, #rrggbb ('' the sign's own; 'highlight') */
     signColour: string;
     signColour2: string;
@@ -252,8 +260,8 @@ export interface Prefs {
     /** Subscriptions shows YouTube's own pick of the list ("Most relevant") in a row over it; false: the list alone
      * (views/subscriptions.ts) */
     subsRelevant: boolean;
-    /** Home's focused row has bigger tiles (main.ts homeBig) */
-    homeBig: boolean;
+    /** The tiles' sizes, as kept (Settings › Theme › Tile size: ui/tile-sizes.ts; '' the default) */
+    tileSizes: string;
     /** The account's own logo: a logo's id in ui/logo.ts LOGOS (one no longer listed: the first), the account's
      * picture, a custom one, or none (drawn where the look chosen names none: lookLogo) */
     logo: string;
@@ -428,10 +436,10 @@ export var CAPTION_SIZES = (function (): number[] {
 /** What the top of a channel's page may show (Settings › Screens › Channel banner) */
 var BANNERS = ['video', 'cover', 'black'];
 
-var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], captions: '', audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
+var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], captions: '', captionsPerChannel: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
     listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', videoClock: 'off', chaptersPause: false, jumpOn: 'press', quickJumps: true, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
-    progressBar: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', homeBig: false, subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '',
+    progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '',
     dearrowOptions: ['thumbnails', 'frames', 'tidy'], keyboardRecent: [], colourRecent: [], shortcuts: SHORTCUTS,
     screenOff: 'iris', castWakes: false, screenWake: 'any', versionCheck: 'notify',
     filterShorter: 0, filterLonger: 0, hideHome: [], hideSubs: [], hideSearch: [], hideChannel: [], hideLater: [], hideRelated: [], homeRows: [], hiddenRows: [],
@@ -529,6 +537,16 @@ export function prefs(): Prefs {
     delete stored.textSize;
     if (!stored.textSizes || typeof stored.textSizes !== 'object' || stored.textSizes instanceof Array) {
         delete stored.textSizes;
+    }
+    // Home's bigger focused row, on or off: on is Home's focused row growing to YouTube's 480 px, its text as the other
+    // rows' as it was (ui/tile-sizes.ts), where no sizes are set since. The screens' list of test builds (bigTiles) is dropped
+    if (stored.homeBig === true && stored.tileSizes === undefined) {
+        stored.tileSizes = 'h352g480b';
+    }
+    delete stored.homeBig;
+    delete stored.bigTiles;
+    if (typeof stored.tileSizes !== 'string') {
+        delete stored.tileSizes;
     }
     var read: { [name: string]: unknown } = {};
     for (name in DEFAULTS) {
@@ -635,10 +653,11 @@ export function ownerIs(account: string, language: string): { language: string }
 }
 
 /** What else each account has of its own besides its settings, kept under ownKey: its recent searches
- * (api/suggest.ts), the video it closed last (main.ts playLast), the channels it looked at (api/looked.ts). The
+ * (api/suggest.ts), the video it closed last (main.ts playLast), the channels it looked at (api/looked.ts), its
+ * subtitles per channel (api/channel-captions.ts). The
  * first account takes the TV's from before (ownerIs). tests/youtube-own-tripwire checks that every key the app stores
  * is here or reviewed as the TV's */
-export var OWN_KEYS = ['youtube.recentSearches', 'youtube.lastVideo', 'youtube.looked'];
+export var OWN_KEYS = ['youtube.recentSearches', 'youtube.lastVideo', 'youtube.looked', 'youtube.channelCaptions'];
 
 /** The TV's OWN_KEYS from before become account's own (where it has none of its own yet) */
 function takeOwn(account: string): void {

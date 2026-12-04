@@ -14,21 +14,37 @@ import { POSTER, SIZE_DEFAULTS, SIZE_RULES } from './sizes.gen.js';
 export type TextSizes = { [kind: string]: number };
 
 /** The kinds, in the page's order (their rules: tools/text_sizes.mjs KINDS) */
-export var TEXT_KINDS = ['titles', 'details', 'rows', 'sidebar', 'menus', 'headers', 'player', 'watch'];
+export var TEXT_KINDS = ['titles', 'details', 'rows', 'sidebar', 'menus', 'headers', 'player', 'watch', 'clock'];
 
 /** The sizes a kind may have (px) */
 export var SMALLEST = 12;
+/** The least the text by a screen's tiles is scaled down to (Settings › Theme › Tile size: ui/theme.ts makeTiles,
+ * tileTextRules), each read across a room: the line under a tile's title (its channel, views and age), its chips' text
+ * (4K, CC, New: their padding and height scaled with it), and the length and LIVE on its picture */
+export var DETAILS_SMALLEST = 12;
+export var CHIPS_SMALLEST = 12;
+export var LABELS_SMALLEST = 12;
 export var LARGEST = 48;
+
+/** A kind's largest where it is less than LARGEST: the clock's, as what is placed under its pill clears it to this (the
+ * player's volume and Stats for nerds at 64 px from the top; its pill 16 px from the top, its text and 8 px of padding) */
+var KIND_LARGEST: { [kind: string]: number } = { clock: 32 };
+
+/** A kind's largest size (px) */
+export function largestOf(kind: string): number {
+    return KIND_LARGEST[kind] || LARGEST;
+}
 
 /** A kind's default size (px): what the stylesheet draws it in */
 export function defaultSize(kind: string): number {
     return SIZE_DEFAULTS[kind];
 }
 
-/** kind's size in sizes: a whole px from SMALLEST to LARGEST, its default where sizes names none (or no number) */
+/** kind's size in sizes: a whole px from SMALLEST to its largest (largestOf), its default where sizes names none (or no
+ * number) */
 export function sizeIn(sizes: TextSizes | null | undefined, kind: string): number {
     var v = sizes ? sizes[kind] : undefined;
-    return typeof v === 'number' && v === v ? Math.max(SMALLEST, Math.min(LARGEST, Math.round(v))) : SIZE_DEFAULTS[kind];
+    return typeof v === 'number' && v === v ? Math.max(SMALLEST, Math.min(largestOf(kind), Math.round(v))) : SIZE_DEFAULTS[kind];
 }
 
 /** sizes as kept: the kinds not at their default only, each as sizeIn reads it (a new object) */
@@ -48,12 +64,13 @@ export function sameSizes(a: TextSizes | null | undefined, b: TextSizes | null |
     return TEXT_KINDS.every(function (kind) { return sizeIn(a, kind) === sizeIn(b, kind); });
 }
 
-/** kind's rules at px, as CSS ('' at its default: the stylesheet's own). Each rule [selector, font size, its own line
- * height (0: none, or a box's), max height, a box's line height (tools/text_sizes.mjs: the box grows by what its text
- * grows, never below it), a height (the box's, or whole lines of the text's own)] */
-export function kindRules(kind: string, px: number): string {
+/** kind's rules at px, as CSS ('' at its default: the stylesheet's own; always: its rules even there, as a screen's tiles
+ * write theirs over those set: ui/theme.ts tileTextRules). Each rule [selector, font size, its own line height (0: none,
+ * or a box's), max height, a box's line height (tools/text_sizes.mjs: the box grows by what its text grows, never below
+ * it), a height (the box's, or whole lines of the text's own)] */
+export function kindRules(kind: string, px: number, always?: boolean): string {
     var d = SIZE_DEFAULTS[kind];
-    if (px === d) {
+    if (px === d && !always) {
         return '';
     }
     var k = px / d;
@@ -88,16 +105,29 @@ export function tileSpace(sizes: TextSizes, listTile: number): { under: number; 
     return { under: under(sizes) - under({}), beside: beside(sizes) - beside({}), head: lineOf(sizes, 'rows', '.bd-row-title') - lineOf({}, 'rows', '.bd-row-title') };
 }
 
+/** The height of a playlist page's line's text beside its picture at sizes: two lines of title and two under it (px) */
+export function besideText(sizes: TextSizes): number {
+    return 2 * lineOf(sizes, 'titles', '.bd-page--list .bd-tile-title') + 2 * lineOf(sizes, 'details', '.bd-page--list .bd-tile-line');
+}
+
+/** A tile's title line and the line under it at sizes (px: the stylesheet's own scaled), for the room under tiles that
+ * show their title alone or no text (Settings › Theme › Tile size: ui/theme.ts screenTiles) */
+export function tileLines(sizes: TextSizes): { title: number; line: number } {
+    return { title: lineOf(sizes, 'titles', '.bd-tile-title'), line: lineOf(sizes, 'details', '.bd-tile-line') };
+}
+
 /** A Movies row's focused poster at sizes: its title and two lines over its picture's foot stand from its last line's
  * foot up, as the stylesheet has them (POSTER), each as tall as its line now ('' at the defaults) */
-export function posterRules(sizes: TextSizes): string {
+export function posterRules(sizes: TextSizes, always?: boolean, drop?: number): string {
     var title = lineOf(sizes, 'titles', '.bd-tile-title');
     var line = lineOf(sizes, 'details', '.bd-tile-line');
     var was = { title: lineOf({}, 'titles', '.bd-tile-title'), line: lineOf({}, 'details', '.bd-tile-line') };
-    if (title === was.title && line === was.line) {
+    if (title === was.title && line === was.line && !always) {
         return '';
     }
-    var foot = POSTER.next + was.line;
+    // (drop: the poster that much shorter than the stylesheet's (Settings › Theme › Tile size): its foot as much higher,
+    // the words as far over it)
+    var foot = POSTER.next + was.line - (drop || 0);
     var gap = POSTER.line - POSTER.title - was.title;
     var next = foot - line;
     var base = '.bd-row--wide .bd-tile--focused ';

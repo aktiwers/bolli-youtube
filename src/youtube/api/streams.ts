@@ -149,6 +149,8 @@ export interface AudioTrack {
 export interface Streams {
     title: string;
     channel: string;
+    /** The channel's id ('' not told; api/channel-captions.ts knows a channel by it) */
+    channelId?: string;
     description: string;
     /** A song's art track (musicTrack, told once: Auto asks every second) */
     song?: boolean;
@@ -1527,6 +1529,7 @@ export function streamsOf(reply: any, sabr?: boolean, only?: (f: any) => boolean
     var s: Streams = {
         title: details.title || '',
         channel: details.author || '',
+        channelId: details.channelId || '',
         description: details.shortDescription || '',
         videos: chosen(every),
         every: every,

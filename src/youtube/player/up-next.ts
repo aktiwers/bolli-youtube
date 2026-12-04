@@ -60,7 +60,7 @@ export class UpNext {
     /** Starts the countdown to video (seconds), focus on Play now */
     show(video: Video, seconds: number): void {
         this.video = video;
-        setPicture(this.img, dearrowPicture(video.id, thumbnail(video.id)), thumbnailFallback(video.id));
+        setPicture(this.img, dearrowPicture(video.id, thumbnail(video.id, video.px)), thumbnailFallback(video.id));
         setText(this.title, dearrowTitle(video.id, video.title));
         setText(this.channel, video.channel);
         this.buttons.focus(0);

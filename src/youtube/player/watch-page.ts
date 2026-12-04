@@ -14,13 +14,14 @@
 // when it shows a video, or the player's bar shows its line: api/dislikes.ts; Settings: Dislike counts).
 // Related layout sizes come from the theme (metrics.watch), the rest from themes/<id>.css.
 
-import { h, setShown, setSrc, setText, standsBy, toggleClass, translate } from '../core/dom.js';
+import { h, LAYOUT_HEIGHT, LAYOUT_WIDTH, setShown, setSrc, setText, standsBy, toggleClass, translate } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY, KEYS_GAP } from '../core/keys.js';
 import { dragsPointer, takesPointer, toPart } from '../core/pointer.js';
 import { clock } from '../core/time.js';
 import { RowStack } from '../ui/row-stack.js';
-import { rowHeight, TileRow } from '../ui/tile-row.js';
+import { rowHeight, TileLayout, TileRow, TileShape } from '../ui/tile-row.js';
+import { NORMAL_TILE } from '../ui/tile-sizes.js';
 import { dearrowTitle } from '../api/dearrow.js';
 import { dislikes, shortCount } from '../api/dislikes.js';
 import { dots, Page, placeIn, PlaylistInfo, Video, videoOf } from '../api/feed.js';
@@ -33,8 +34,8 @@ import { icon, setIcon } from '../ui/icons.js';
 import { Pills } from '../ui/pills.js';
 import { toast } from '../ui/toast.js';
 import { PanelLine, paragraphs, SidePanel } from '../ui/side-panel.js';
-import { metrics, themed } from '../ui/theme.js';
-import { copied, gridLines, VideoTiles } from '../views/tiles.js';
+import { metrics, scaledShape, ScreenTiles, screenTiles, themed } from '../ui/theme.js';
+import { copied, gridLines, sizeClasses, VideoTiles } from '../views/tiles.js';
 import { bufferedEnd } from './engine.js';
 import { bufferedOf } from './pace.js';
 import { shownTime } from './sound.js';
@@ -181,7 +182,8 @@ export class WatchPage {
     private listAt = -1;
     /** Settings › Playlist in the player as the rows were built (changed in the player's settings: built again) */
     private rowsFor = '';
-    private id = '';
+    /** The video it is for ('' none yet; set a turn after a start: setVideo) */
+    id = '';
     private info: WatchInfo | null = null;
     /** The description (from the video's streams) */
     private description = '';
@@ -491,21 +493,54 @@ export class WatchPage {
     /** The related videos, three a line (they arrive during a start, the page hidden: tiles built once drawn), after the
      * playlist's row; their Shorts in a row after them where Shorts show there */
     private drawRows(): void {
-        var m = metrics().watch;
         this.tiles = new VideoTiles();
         var self = this;
         this.tiles.shown = function () { return self.stack.rows; };
+        // (its tiles as Settings › Theme › Tile size gives the player's, taken with each video's rows: as many to a line as
+        // fit; at YouTube's size three)
+        var t = this.related();
         // (less what Settings › Filters hides there)
-        var lines = gridLines(this.tiles.items(filterVideos('related', (this.info as WatchInfo).related)), 3, m.tile, m.rows);
+        var lines = gridLines(this.tiles.items(filterVideos('related', (this.info as WatchInfo).related), t.size.px), t.perLine, t.tile, t.layout,
+            undefined, t.grow || undefined, t.grow ? t.bigUnder : undefined, t.size.px);
         var row = this.listRow();
         var shorts = this.shortsRow();
         this.rowsFor = prefs().listDown;
-        // (the page is kept from video to video: its pitch as the text size has it now)
-        this.stack.setPitch(rowHeight(m.tile, true, m.rows));
+        // (the page is kept from video to video: its pitch as the text and tile sizes have it now; a focused line that
+        // grows: the lines below it lower by as much)
+        this.stack.setPitch(rowHeight(t.tile, true, t.layout));
+        this.stack.setBig(t.grow ? t.grow.h - t.tile.h + t.bigUnder - t.layout.under : 0);
+        // (on the related rows' box: the player's scaled text under it, as the rules name it)
+        sizeClasses(this.stack.el, t.size, true, 'player');
+        this.focusTop = t.focusTop;
         this.stack.setRows((row ? [row] : []).concat(lines, shorts ? [shorts] : []));
         this.stack.setFocused(this.zone === 'related');
         this.setStatus(lines.length ? '' : tr('No related videos.'));
     }
+
+    /** The related videos' tiles as Settings › Theme › Tile size gives the player's (ui/theme.ts screenTiles): the
+     * watch page's own (368 x 207 at YouTube's size) scaled by the width over 352, as many to a line as fit between its
+     * margins with their gap, the room under them for their text (the watch page's rows' own, less what the text no
+     * longer takes), a focused line's grown ones; the focused line where it shows whole */
+    private related(): { size: ScreenTiles; tile: TileShape; grow: TileShape | null; layout: TileLayout; bigUnder: number; perLine: number;
+        focusTop: number; short: TileShape } {
+        var m = metrics();
+        var w = m.watch;
+        var size = screenTiles('player');
+        var tile = scaledShape(w.tile, size.tile.w / NORMAL_TILE);
+        var less = m.rows.under - w.rows.under;
+        var under = Math.max(0, size.under - less);
+        var layout = copied(w.rows, { gap: size.gap, under: under, rowGap: size.tile.w < NORMAL_TILE ? Math.min(w.rows.rowGap, size.gap) : w.rows.rowGap });
+        var perLine = Math.max(1, Math.floor((LAYOUT_WIDTH - 2 * w.rows.pad + size.gap) / (tile.w + size.gap)));
+        var grow = size.grow ? scaledShape(w.tile, size.grow.w / NORMAL_TILE) : null;
+        var bigUnder = Math.max(0, size.growUnder - less);
+        return { size: size, tile: tile, grow: grow, layout: layout,
+            bigUnder: bigUnder, perLine: perLine, short: size.short,
+            // (the focused line whole on the screen: grown where it grows, with its text)
+            focusTop: Math.min(w.focusTop, LAYOUT_HEIGHT - (grow ? grow.h + bigUnder : tile.h + under) - 16) };
+    }
+
+    /** Where the focused line of related videos stands (related: its tiles' size) */
+    private focusTop = 0;
 
     /** The playlist's row (Settings › Playlist in the player: the watch page's first row): its name and where the video
      * is in it, the video marked as playing (null: none) */
@@ -516,9 +551,9 @@ export class WatchPage {
         if (!list || prefs().listDown !== 'row' || !list.videos.length) {
             return null;
         }
-        var m = metrics().watch;
+        var t = this.related();
         var at = -1;
-        var items = this.tiles.items(list.videos).map(function (item, i) {
+        var items = this.tiles.items(list.videos, t.size.px).map(function (item, i) {
             if (item.id !== id) {
                 return item;
             }
@@ -529,8 +564,8 @@ export class WatchPage {
             return null;
         }
         this.listAt = at;
-        return new TileRow({ title: list.title + KEYS_GAP + placeIn(list, id), shape: m.tile, layout: copied(m.rows, { head: LIST_HEAD }), extraHeight: LIST_HEAD,
-            items: items, noWrap: true, lazy: true });
+        return new TileRow({ title: list.title + KEYS_GAP + placeIn(list, id), shape: t.tile, layout: copied(t.layout, { head: LIST_HEAD }), extraHeight: LIST_HEAD,
+            items: items, noWrap: true, lazy: true, px: t.size.px });
     }
 
     /** The related Shorts' row, upright tiles under their heading (null: none, or Shorts do not show there) */
@@ -539,8 +574,8 @@ export class WatchPage {
         if (!shorts.length || !shortsShown('related')) {
             return null;
         }
-        var m = metrics();
-        return new TileRow({ title: tr('Shorts'), shape: m.short, layout: copied(m.watch.rows, { head: LIST_HEAD }), extraHeight: LIST_HEAD + m.short.h - m.watch.tile.h,
+        var t = this.related();
+        return new TileRow({ title: tr('Shorts'), shape: t.short, layout: copied(t.layout, { head: LIST_HEAD }), extraHeight: LIST_HEAD + t.short.h - t.tile.h,
             items: this.tiles.items(shorts), noWrap: true, lazy: true, kind: 'short' });
     }
 
@@ -949,8 +984,9 @@ export class WatchPage {
         }
     }
 
-    /** Playlists to save to (Watch later first), ticked when the video is in them; OK adds or removes */
-    private savePanel(): void {
+    /** Playlists to save to (Watch later first), ticked when the video is in them; OK adds or removes (its Save button,
+     * and the remote's Save to playlist shortcut: own-player.ts saveTo) */
+    savePanel(): void {
         var gen = this.gen;
         var self = this;
         openSaveTo(this.panel, this.id, false, function (any) {
@@ -1059,7 +1095,7 @@ export class WatchPage {
     private place(): void {
         this.drawZone();
         var m = metrics().watch;
-        translate(this.body, 0, this.zone === 'related' ? m.focusTop - m.top - this.stack.top : 0);
+        translate(this.body, 0, this.zone === 'related' ? (this.focusTop || m.focusTop) - m.top - this.stack.top : 0);
         // Related rows above the focused one are hidden, as on YouTube: only the video shows above it
         var at = this.zone === 'related' ? this.stack.index : 0;
         this.stack.rows.forEach(function (row, i) {

@@ -217,6 +217,18 @@ export class Rail implements KeyHandler {
         }
     }
 
+    /** Of ids, the first in the viewer's order that the sidebar shows ('' none: Settings › Theme › Tile size's Topic
+     * screens tab, main.ts tilesBehind) */
+    firstOf(ids: string[]): string {
+        for (var i = 0; i < this.order.length; i++) {
+            var n = this.order[i];
+            if (n >= 0 && !this.hidden[n] && ids.indexOf(this.items[n].id) >= 0) {
+                return this.items[n].id;
+            }
+        }
+        return '';
+    }
+
     /** Whether the entry id is in the rail and shown */
     shows(id: string): boolean {
         var n = this.indexOf(id);

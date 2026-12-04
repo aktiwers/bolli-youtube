@@ -28,8 +28,8 @@ import { KEYBOARD_LANGUAGES, keyboardFor, KeyboardLanguage, keyboardLanguage, re
 import { PanelLine, SidePanel } from '../ui/side-panel.js';
 import { TvField } from '../ui/tv-field.js';
 import { SearchKeyboard } from '../ui/youtube-keyboard.js';
-import { metrics } from '../ui/theme.js';
-import { brandedRows, copied, Paging, rowH, VideoTiles, withoutVideo } from './tiles.js';
+import { metrics, ScreenTiles, searchDrawnIn, setScreenTiles } from '../ui/theme.js';
+import { brandedRows, copied, Paging, rowH, sizeClasses, sizeStack, VideoTiles, withoutVideo } from './tiles.js';
 
 /** Suggestions are requested once typing pauses this long (YouTube's app requests on every key) */
 var SUGGEST_MS = 80;
@@ -93,6 +93,8 @@ export class SearchView implements View {
     private searchAsked = 0;
     /** Where the rows start in the content (measured once) */
     private rowsTop = 0;
+    /** How much higher the rows stand with a focused row that grows (sized) */
+    private bigUp = 0;
 
     /** open: OK on a tile (a Short's: with its row's Shorts); onBack: the back arrow (or Back); ahead: prefetches a term's
      * results */
@@ -493,9 +495,64 @@ export class SearchView implements View {
         this.results = rows;
         this.filteredBy = filterStamp('search');
         this.paging.set(shelves, rows.next);
+        var size = this.previewed || setScreenTiles('search');
+        this.sized(size);
+        // (its text's rules as these tiles': kept so until the next results, whatever is set meanwhile)
+        searchDrawnIn(size);
         this.stack.setRows(this.tiles.rows(shelves, true));
         this.fitSuggestions();
         return shelves.length > 0;
+    }
+
+    /** The tiles its results are previewed in behind Settings › Theme › Tile size's page (main.ts tilesBehind; null:
+     * none, the sizes set) */
+    private previewed: ScreenTiles | null = null;
+
+    /** Its results (or YouTube's recommended searches) drawn in tiles of size, behind the Tile size page while its
+     * Search results tab shows (null: in the sizes set again, the page closed or another tab); whether it has any to
+     * show. Drawn anew from the rows it holds: nothing asked */
+    /** It has results (or recommended searches) to show behind the Tile size page */
+    get previewable(): boolean {
+        return !!this.results;
+    }
+
+    previewIn(size: ScreenTiles | null): boolean {
+        this.previewed = size;
+        if (!this.results) {
+            return false;
+        }
+        var shown = size || setScreenTiles('search');
+        if (!this.tiles.size || this.tiles.size.layout !== shown.layout) {
+            // (the focused row and its tile kept, in the preview and after; the rows placed for their pitch)
+            var at = this.stack.index;
+            var col = this.stack.row ? this.stack.row.index : 0;
+            this.sized(shown);
+            searchDrawnIn(shown);
+            this.stack.setRows(this.tiles.rows(this.paging.shelves, true));
+            this.stack.focusPlace(at, col);
+            this.place();
+        }
+        return true;
+    }
+
+    /** The results' tiles as Settings › Theme › Tile size sets them for Search (size; results that come while sizes are
+     * tried take the ones set: Search never stands behind the Tile size page), taken as results are drawn: the rows'
+     * pitch for their height, the stack's as FeedView's (views/tiles.ts sizeStack: where the focused row grows, as
+     * Home's, the rows standing bigUp higher), the page's classes */
+    private sized(size: ScreenTiles): void {
+        var was = this.tiles.size;
+        // (the layout names the room under them too)
+        if (was && was.layout === size.layout) {
+            return;
+        }
+        var m = metrics();
+        this.tiles.setSize(size);
+        this.bigUp = size.grow ? m.bigUp : 0;
+        var pitch = rowH(size.tile, this.tiles.layout());
+        this.stack.setPitch(pitch);
+        sizeStack(this.stack, size, pitch, m.searchRowsTop);
+        toggleClass(this.el, 'bd-page--big', !!size.grow);
+        sizeClasses(this.el, size, true, 'search');
     }
 
     private clearResults(): void {
@@ -655,6 +712,6 @@ export class SearchView implements View {
         if (!this.rowsTop) {
             this.rowsTop = this.stack.el.offsetTop;
         }
-        translate(this.content, 0, metrics().searchRowsTop - this.rowsTop - this.stack.top);
+        translate(this.content, 0, metrics().searchRowsTop - this.bigUp - this.rowsTop - this.stack.top);
     }
 }

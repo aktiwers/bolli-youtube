@@ -160,6 +160,7 @@ function catalog(sections: Section[]): Entry[] {
         player('unskip', tr('Undo the last SponsorBlock skip'), tr('Back to where SponsorBlock skipped from, for when it skipped something you wanted.')),
         player('like', tr('Like'), tr('Likes the video (again: no longer).')),
         player('saveLater', tr('Save to Watch later'), tr('Adds the video to Watch later.')),
+        player('saveTo', tr('Save to playlist'), tr('Your playlists, to save the video to or take it off.')),
         player('comments', tr('Comments'), tr('Opens the comments over the video.')),
         player('playlist', tr('Show the playlist'), tr('The playlist the video plays from, as Settings › Playlist in the player shows it.')),
         player('repeat', tr('Repeat on/off'), tr('Plays the video again and again.')),

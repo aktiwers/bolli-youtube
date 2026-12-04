@@ -1,5 +1,5 @@
-// The tabs at the top of a page over the app (Settings › Theme › Colours, Icons, Text size: by-colours-tab), wrapped on
-// lines as their names need. Left and Right go from tab to tab in their order (on to the next line's first); Up and Down
+// The tabs at the top of a page over the app (Settings › Theme › Tile size, Text size and Icons: by-tilepage-tab;
+// Colours: by-colours-tab), wrapped on lines as their names need. Left and Right go from tab to tab in their order (on to the next line's first); Up and Down
 // to the nearest tab across on the line above or below, measured from where a run of Up and Down began, so Down and Up
 // again come back to the same tab; Down below the last line is the page's way into what is under the tabs, as OK on a
 // tab is: the tabs a place of their own, and what they choose another under them.

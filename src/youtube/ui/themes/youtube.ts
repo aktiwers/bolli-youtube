@@ -13,7 +13,6 @@ registerTheme({
     name: 'YouTube',
     metrics: {
         rail: { width: 104, top: 130, step: 52, bottom: 630, editTop: 76, editStep: 46, editWidth: 340 },
-        big: { w: 480, h: 270 },
         tile: { w: 352, h: 198 },
         grid: { w: 352, h: 198 },
         gridHead: 72,
@@ -58,7 +57,7 @@ registerTheme({
         channel: { rowsTop: 580, rowsTopDown: 120, pad: 64, cover: { w: 1280, h: 573, x: 40, y: 280, readW: 720, readH: 280 } },
         page: { top: 44, gridTop: 124, right: 48 },
         // Ages as YouTube's watch page writes them: 9 hr, 1 day, 3 wk, 3 mo, 2 yr
-        ways: { homeBig: true, pagesOverAll: true, lowerCounts: true, words: { 'CC': 'Subtitles', 'Watch later': 'Watch Later' },
+        ways: { bigTiles: true, pagesOverAll: true, lowerCounts: true, words: { 'CC': 'Subtitles', 'Watch later': 'Watch Later' },
             ages: { s: ['sec', 'sec'], m: ['min', 'min'], h: ['hr', 'hr'], d: ['day', 'days'], w: ['wk', 'wk'], mo: ['mo', 'mo'], y: ['yr', 'yr'] } }
     },
     layouts: { subscriptions: 'side' }

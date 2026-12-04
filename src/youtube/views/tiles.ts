@@ -13,7 +13,9 @@ import { dearrowFetch, dearrowListen, dearrowOn, dearrowPicture, dearrowSettings
 import { filterShelves, FilterScreen, filterVideos } from '../api/filters.js';
 import { allVideos, listNext, more, pagePicture, Rows, Shelf, thumbnail, thumbnailFallback, Video } from '../api/feed.js';
 import { botOn, NoStreams, streams } from '../api/streams.js';
-import { metrics, RowSpacing, themed, word } from '../ui/theme.js';
+import { metrics, RowSpacing, ScreenTiles, themed, word } from '../ui/theme.js';
+import { NORMAL_TILE } from '../ui/tile-sizes.js';
+import { LAYOUT_HEIGHT, toggleClass } from '../core/dom.js';
 
 /** More is fetched once focus is this near the end (a row's tiles; rows; grid lines of three tiles, passed
  * quickly), part after part until that much is ready. Subscriptions' parts are one row each (~92 KB, 0.2-0.4 s),
@@ -72,20 +74,44 @@ export function watchedAt(id: string): number {
 }
 
 /** Untitled lines of perLine tiles (a grid), their tiles built as they come into view (325 subscribed channels built
- * all at once took the TV ~175 ms). The lines stand still: a grid's tiles are one under the other */
-export function gridLines(items: TileItem[], perLine: number, shape: TileShape, layout: TileLayout, kind?: string): TileRow[] {
+ * all at once took the TV ~175 ms). The lines stand still: a grid's tiles are one under the other; bigShape: the
+ * focused line's tiles grow to it (Settings › Theme › Tile size's Focused row grows), and it slides as a row does
+ * where they no longer fit */
+export function gridLines(items: TileItem[], perLine: number, shape: TileShape, layout: TileLayout, kind?: string, bigShape?: TileShape,
+    bigUnder?: number, px?: number): TileRow[] {
     var lines: TileRow[] = [];
     for (var i = 0; i < items.length; i += perLine) {
         lines.push(new TileRow({ title: '', shape: shape, layout: layout, items: items.slice(i, i + perLine), noTitle: true, noWrap: true, still: true, lazy: true,
-            kind: kind }));
+            kind: kind, bigShape: bigShape, bigUnder: bigUnder, px: px }));
     }
     return lines;
 }
 
-/** Height of one row in the theme's sizes */
-export function rowH(): number {
+/** Height of one row in the theme's sizes, of tiles of shape (omitted: the theme's) in layout (omitted: the theme's) */
+export function rowH(shape?: TileShape, layout?: TileLayout): number {
     var m = metrics();
-    return rowHeight(m.tile, false, m.rows);
+    return rowHeight(shape || m.tile, false, layout || m.rows);
+}
+
+/** A screen's page classes for its tiles (size: Settings › Theme › Tile size, those of screen; on: off for a playlist's
+ * lines, which keep their text beside their pictures): the screen's (bd-tiles--<screen>: its text scaled with its tiles, ui/theme.ts
+ * writeTileText), the title alone (bd-page--title) or no text (bd-page--bare: the focused tile's title over its picture) */
+export function sizeClasses(el: HTMLElement, size: ScreenTiles | null, on: boolean, screen?: string): void {
+    // (the screen's text scaled with its tiles, a playlist's lines' too)
+    if (screen) {
+        toggleClass(el, 'bd-tiles--' + screen, true);
+    }
+    toggleClass(el, 'bd-page--title', on && !!size && size.text === 't');
+    toggleClass(el, 'bd-page--bare', on && !!size && size.text === 'n');
+}
+
+/** A stack for a screen's tiles: the focused row grows where they grow (the rows below it shift down; a row that cannot,
+ * as Shorts, has no bigShape and stays as it is: RowStack.extra); rows of small tiles or little text under them drawn
+ * beyond the two below the focus where more come into sight (pitch: its rows', top: where the focused one stands) */
+export function sizeStack(stack: RowStack, size: ScreenTiles | null, pitch: number, top: number): void {
+    // (its text taller too where it grows with it: ScreenTiles.growUnder)
+    stack.setBig(size && size.grow ? size.grow.h - size.tile.h + size.growUnder - size.under : 0);
+    stack.setReach(size ? Math.max(0, Math.ceil((LAYOUT_HEIGHT - top) / pitch) - 3) : 0);
 }
 
 /** Grows rows as focus nears their end, one part at a time: a row's next tiles, the next shelves, or a grid's next
@@ -107,6 +133,8 @@ export class Paging {
     private gen = 0;
     /** Consecutive parts that brought no rows */
     private empties = 0;
+    /** By a row's next token, how many fills running brought it no tiles (fill: no more past EMPTY_PARTS) */
+    private fillEmpties: { [token: string]: number } = {};
     /** Told of more shelves added below (as YouTube sent them, before the filters), and the token after them */
     added: (shelves: Shelf[], next: string) => void = function () { return undefined; };
     /** The screen whose filters the parts pass (api/filters.ts; '' none) */
@@ -132,6 +160,7 @@ export class Paging {
         this.whole = !!whole;
         this.shortsGrid = !!shorts;
         this.empties = 0;
+        this.fillEmpties = {};
     }
 
     /** Sets the continuation token for more shelves (or a grid's tiles) */
@@ -171,6 +200,9 @@ export class Paging {
 
     /** Focus moved in stack (across: within a row): near an end with more available, fetches the next part */
     ahead(stack: RowStack, across: boolean): void {
+        if (!across && this.fill(stack)) {
+            return;
+        }
         var row = stack.row;
         // (a grid's lines have no shelf of their own: only a row above them has)
         var shelf = across ? this.shelves[stack.index] || null : null;
@@ -179,15 +211,47 @@ export class Paging {
         this.fetch(stack, token, shelf, row);
     }
 
+    /** A row in sight whose tiles end short of the screen's edge (TileRow.unfilled: small tiles, Settings › Theme › Tile
+     * size: tiles under YouTube's 352, where its first part of a row is ~5 tiles) asks for its next part as it comes into
+     * sight, as a row the focus nears the end of does: one part at a time (none while another is on its way: fetch; the
+     * next once this one is in), a run of EMPTY_PARTS that bring it nothing its last (fillEmpties). Whether one was
+     * asked for */
+    private fill(stack: RowStack): boolean {
+        // (YouTube's own size and up: its first part fills a row)
+        var size = this.tiles.size;
+        if (!size || size.tile.w >= NORMAL_TILE) {
+            return false;
+        }
+        for (var i = stack.drawnFrom; i < stack.drawnTo; i++) {
+            var shelf = this.shelves[i];
+            var row = stack.rows[i];
+            var token = shelf ? shelf.next : '';
+            if (token && (this.fillEmpties[token] || 0) < EMPTY_PARTS && row.unfilled) {
+                return this.fetch(stack, token, shelf, row);
+            }
+        }
+        return false;
+    }
+
+    /** A row's next part (asked by token) came with added tiles and the token after them (next): a run of parts that
+     * bring nothing (the filters left none) counts to EMPTY_PARTS, then the row is asked no more by itself (fill: a
+     * part the focus asked for counts the same, and stops only that) */
+    private filledBy(token: string, next: string, added: number): void {
+        if (next) {
+            this.fillEmpties[next] = added ? 0 : (this.fillEmpties[token] || 0) + 1;
+        }
+    }
+
     /** Fetches a grid's next part now, wherever the focus is (a playlist's queue nears its end) */
     fetchNext(stack: RowStack): void {
         this.fetch(stack, this.lines ? this.next : '', null, stack.row);
     }
 
-    /** Fetches the part token gives (shelf: a row's next tiles, row its tiles; else the next shelves, or a grid's lines) */
-    private fetch(stack: RowStack, token: string, shelf: Shelf | null, row: TileRow | null): void {
+    /** Fetches the part token gives (shelf: a row's next tiles, row its tiles; else the next shelves, or a grid's lines);
+     * whether it was sent (not: no token, or one on its way) */
+    private fetch(stack: RowStack, token: string, shelf: Shelf | null, row: TileRow | null): boolean {
         if (!token || this.fetching) {
-            return;
+            return false;
         }
         this.fetching = true;
         var gen = this.gen;
@@ -212,7 +276,9 @@ export class Paging {
                 if (src !== shelf) {
                     shelf.videos = shelf.videos.concat(shown);
                 }
-                (row as TileRow).append(self.tiles.items(shown));
+                // (in the row's tiles' size: their pictures as its others')
+                (row as TileRow).append(self.tiles.items(shown, self.tiles.pxOf(row as TileRow)));
+                self.filledBy(token, next, shown.length);
             } else if (self.lines) {
                 self.next = self.whole ? listNext(rows) : first && first.next || rows.next || '';
                 var sent = self.whole ? allVideos(rows.shelves) : alike(rows.shelves, self.shortsGrid);
@@ -236,11 +302,12 @@ export class Paging {
                 self.ahead(stack, false);
             }
         }, function () {
-            // Retried when focus moves next
+            // Retried when focus moves next (a row's fill too)
             if (gen === self.gen) {
                 self.fetching = false;
             }
         });
+        return true;
     }
 }
 
@@ -272,15 +339,28 @@ export function brandedRows(rows: Rows): Promise<Rows> {
     return dearrowWait(videos, DEARROW_WAIT_MS).then(function () { return rows; });
 }
 
-/** A video's own picture: its poster, the picture YouTube gave it, else its thumbnail */
-function ownImage(v: Video): string {
-    return v.poster || v.image || thumbnail(v.id);
+/** A video tile's title as shown: DeArrow's where it has one, tidied as its settings say (api/dearrow.ts dearrowTitle,
+ * which keeps it for the video); made as the tile is first built (TileItem.titleOf: a row's tiles never built format
+ * none) */
+function brandedTitle(item: TileItem): string {
+    return dearrowTitle(item.id, item.title);
+}
+
+/** A video's own picture: its poster, the picture YouTube gave it, else its thumbnail (for a tile px wide: api/feed.ts
+ * thumbnail) */
+function ownImage(v: Video, px?: number): string {
+    return v.poster || v.image || thumbnail(v.id, px);
 }
 
 /** The picture of its own a video's tile shows focused, which its start shows too (in the browser's cache by then): a
  * poster tile's wide one, a mix's (DeArrow's where it has one); '' none (the start shows the video's thumbnail) */
 export function startPicture(v: Video): string {
-    return v.poster ? v.wide || '' : v.image ? dearrowPicture(v.id, v.image) : '';
+    if (v.poster || v.image) {
+        return v.poster ? v.wide || '' : dearrowPicture(v.id, v.image!);
+    }
+    // (its tile's thumbnail where the tile took another than the usual file: Settings › Theme › Tile size)
+    var shown = v.px ? thumbnail(v.id, v.px) : '';
+    return shown && shown !== thumbnail(v.id) ? dearrowPicture(v.id, shown) : '';
 }
 
 /** Lengths looked up from videos' streams (also the previews' start), for the session: 'LIVE', '' (none known) */
@@ -368,8 +448,10 @@ function labelOf(v: Video): string {
 export class VideoTiles {
     /** Left margin of the rows (0: the theme's; a channel page has no rail and uses YouTube's 64) */
     pad = 0;
-    /** Enlarge the focused row's tiles (Home) */
-    big = false;
+    /** The screen's tiles (Settings › Theme › Tile size: their shape, the focused row's where it grows, the pictures'
+     * size; null: the theme's, none grows: setSize), and the rows' layout for them */
+    size: ScreenTiles | null = null;
+    private laid: TileLayout | null = null;
     /** Row spacing (null: the theme's lineRows off Home; Home's own) */
     spacing: RowSpacing | null = null;
     /** The videos are all one channel's (its list in Subscriptions): the tiles do not name it, as YouTube's there */
@@ -393,13 +475,15 @@ export class VideoTiles {
         }
         // The theme's layout at the requested margin; off Home, a row without a subtitle sits higher and one with it is
         // taller (as YouTube's: metrics.lineRows)
-        var layout = this.pad ? copied(m.rows, { pad: this.pad }) : m.rows;
-        var lines = this.spacing || (this.big ? null : { pitch: rowH(), plainHead: m.rows.head - m.lineRows.plainUp, taller: m.lineRows.taller });
+        var layout = this.layout();
+        var tile = this.shape();
+        // (rows whose focused one grows: spaced as Home's, the rows' names as close to their tiles whatever they have)
+        var lines = this.spacing || (this.size && this.size.grow ? null : { pitch: rowH(tile, layout), plainHead: m.rows.head - m.lineRows.plainUp, taller: m.lineRows.taller });
         var plain = layout;
         if (lines) {
             // Each row spans the pitch: a plain row's tiles at plainHead, a subtitled row's at head and taller
-            plain = copied(layout, { head: lines.plainHead, rowGap: lines.pitch - lines.plainHead - m.tile.h - layout.under });
-            layout = copied(layout, { rowGap: lines.pitch - layout.head - m.tile.h - layout.under });
+            plain = copied(layout, { head: lines.plainHead, rowGap: lines.pitch - lines.plainHead - tile.h - layout.under });
+            layout = copied(layout, { rowGap: lines.pitch - layout.head - tile.h - layout.under });
         }
         return shelves.map(function (shelf) {
             return self.row(shelf, shelf.subtitle ? layout : plain, shelf.subtitle && lines ? lines.taller : 0);
@@ -407,10 +491,36 @@ export class VideoTiles {
     }
 
     /** The row above a grid's lines (Subscriptions' first shelf, views/videos.ts): its tiles `head` under its name,
-     * the row that much taller than a line */
-    above(shelf: Shelf, head: number): TileRow {
+     * the row that much taller than a line, and `up` more (its tiles taller than the lines' are: Shorts') */
+    above(shelf: Shelf, head: number, up: number): TileRow {
+        return this.row(shelf, copied(this.layout(), { head: head }), head + up);
+    }
+
+    /** The theme's rows' layout at the margin asked for (pad), with the screen's tiles' gap and room for their text
+     * (Settings › Theme › Tile size) */
+    layout(): TileLayout {
         var m = metrics();
-        return this.row(shelf, copied(m.rows, { pad: this.pad || m.rows.pad, head: head }), head);
+        return this.laid || (this.pad ? copied(m.rows, { pad: this.pad }) : m.rows);
+    }
+
+    /** The screen's tiles from now on (made once as the screen is made or its text's room changes: views/videos.ts
+     * respace), the rows' layout made for them (at the margin set: pad): their gap; the room for their text; under
+     * YouTube's own size the room after a row's text as small as their gap, if smaller (the rows that much closer) */
+    setSize(size: ScreenTiles | null): void {
+        var m = metrics();
+        this.size = size;
+        this.laid = size ? copied(m.rows, { pad: this.pad || m.rows.pad, gap: size.gap, under: size.under,
+            rowGap: size.tile.w < NORMAL_TILE ? Math.min(m.rows.rowGap, size.gap) : m.rows.rowGap }) : null;
+    }
+
+    /** The width the tiles of row were made for (TileRowOptions.px; 0: YouTube's 352) */
+    pxOf(row: TileRow): number {
+        return row.px;
+    }
+
+    /** The screen's tiles' shape (Settings › Theme › Tile size; else the theme's) */
+    shape(): TileShape {
+        return this.size ? this.size.tile : metrics().tile;
     }
 
     /** A shelf's row in layout, extra taller than the stack's rows */
@@ -418,19 +528,38 @@ export class VideoTiles {
         var self = this;
         var m = metrics();
         noteNewStyles(shelf);
-        // Square tiles (podcasts, releases) or game boxes, as tall as the others (rows keep one height); posters
-        // (Movies) with the focused one wide; Shorts upright, their row taller by as much (the rows below it lower)
+        // Square tiles (podcasts, releases, round channels) or game boxes, as tall as the 16:9 tiles; posters (Movies) with
+        // the focused one wide; Shorts upright: each its own shape scaled with the screen's tiles (Settings › Theme › Tile
+        // size: ScreenTiles), a row of them taller by what they need beyond the screen's tiles (the rows below it lower),
+        // never shorter. In a focused row that grows, squares and game boxes grow with the 16:9 tiles (as tall as they
+        // are); Shorts and posters keep their size
         var short = !!shelf.shorts;
-        var shape = short ? m.short : shelf.style === 'square' || shelf.style === 'round' ? m.square : shelf.style === 'game' ? m.game :
-            shelf.style === 'poster' ? m.poster : m.tile;
+        var tile = this.shape();
+        var sized = this.size;
+        var shapes = sized || m;
+        var shape = short ? shapes.short : shelf.style === 'square' || shelf.style === 'round' ? shapes.square : shelf.style === 'game' ? shapes.game :
+            shelf.style === 'poster' ? shapes.poster : tile;
+        // (a poster has no text under it: a row of them as tall as they are, with the room the theme leaves under them
+        // (ScreenTiles.posterRoom), whatever the 16:9 tiles' text takes; else as today: never shorter)
+        var poster = shape === shapes.poster;
+        var own = poster ? shape.h - layout.under : shape.h;
+        var room = poster && sized ? sized.posterRoom : 0;
+        var grow = !sized || !sized.grow ? null : shape === tile ? sized.grow : shape === sized.square ? sized.growSquare : shape === sized.game ?
+            sized.growGame : null;
+        // (only the screen's 16:9 tiles take pictures for their size)
+        var px = shape === tile && sized ? sized.px : 0;
         // (a row of Shorts YouTube made no row of has no name: Shorts, as YouTube names its own)
         var title = short && !shelf.title ? tr('Shorts') : word(shelf.title);
-        return new TileRow({ title: title, subtitle: shelf.subtitle, icon: shelf.icon, shape: shape, layout: layout,
-            extraHeight: extra + (short ? m.short.h - m.tile.h : 0), kind: short ? 'short' : undefined,
+        // (a game's name and a round channel's: one word too long ends in an ellipsis: TileItem.name)
+        var names = shelf.style === 'game';
+        return new TileRow({ title: title, subtitle: shelf.subtitle, icon: shelf.icon, shape: shape, layout: layout, px: px,
+            extraHeight: extra + (room ? room - tile.h - layout.under : Math.max(0, own - tile.h)), kind: short ? 'short' : undefined,
+            ownRoom: room ? room - tile.h : 0,
             // (made when the row nears the view: titles are tidied, lengths looked up and DeArrow asked only for
             // rows that are reached; making every row of a reply at once held the keys ~0.1 s)
-            make: function () { return self.items(shelf.videos); }, noWrap: true, bigShape: self.big && shape === m.tile ? m.big : undefined,
-            wideShape: shape === m.poster ? m.posterWide : undefined, lazy: true });
+            make: function () { return self.items(shelf.videos, px, names); }, noWrap: true, bigShape: grow || undefined,
+            bigUnder: grow ? sized!.growUnder : undefined,
+            wideShape: poster ? shapes.posterWide : undefined, lazy: true });
     }
 
     /** Forgets the videos of the previous tiles (all are made anew) */
@@ -440,8 +569,9 @@ export class VideoTiles {
     }
 
     /** Tiles for videos (duplicates skipped), with DeArrow's titles and pictures where it has them (YouTube's
-     * thumbnail stays the fallback) */
-    items(videos: Video[]): TileItem[] {
+     * thumbnail stays the fallback); px: the tiles' width, for their pictures' size (api/feed.ts thumbnail; omitted:
+     * YouTube's 352) */
+    items(videos: Video[], px?: number, names?: boolean): TileItem[] {
         var self = this;
         var seen: { [id: string]: boolean } = {};
         var items: TileItem[] = [];
@@ -449,12 +579,15 @@ export class VideoTiles {
             if (!seen[v.id]) {
                 seen[v.id] = true;
                 self.videos[v.id] = v;
-                var page = v.page ? pagePicture(v) : null;
-                var image = page ? page.image : ownImage(v);
+                // (the width its tile was last made at: a start shows that picture, from the cache: startPicture)
+                v.px = px || undefined;
+                var page = v.page ? pagePicture(v, px) : null;
+                var image = page ? page.image : ownImage(v, px);
                 var branded = v.page || v.poster ? image : dearrowPicture(v.id, image);
                 // A page without an image: its name on the tile, like a "See all" tile
                 items.push(v.page && !v.image ? { id: v.id, title: v.title, image: '', more: '' } : {
-                    id: v.id, title: v.page ? v.title : dearrowTitle(v.id, v.title), image: branded,
+                    // (its title tidied by DeArrow's settings as its tile is first built: brandedTitle)
+                    id: v.id, title: v.title, titleOf: v.page ? undefined : brandedTitle, name: names, image: branded,
                     fallback: page ? page.fallback : thumbnailFallback(v.id) || (branded !== image ? image : ''),
                     wideImage: v.poster ? v.wide || thumbnail(v.id) : undefined,
                     label: labelOf(v), labelIcon: v.labelIcon, stack: v.stack,
@@ -547,12 +680,13 @@ export class VideoTiles {
     private apply(id: string): void {
         var v = this.videos[id];
         if (v && !v.page) {
-            var title = dearrowTitle(id, v.title);
-            var own = ownImage(v);
-            var image = v.poster ? undefined : dearrowPicture(id, own);
-            var fallback = thumbnailFallback(id) || (image !== own ? own : '');
+            // (its title made only for tiles built: one never built formats none; TileItem.titleOf)
+            var title = function (): string { return dearrowTitle(id, v.title); };
+            // (its picture in the size of each row's tiles: the file they were made with)
             this.shown().forEach(function (row) {
-                row.retitle(id, title, image, fallback);
+                var own = ownImage(v, row.px);
+                var image = v.poster ? undefined : dearrowPicture(id, own);
+                row.retitle(id, title, image, thumbnailFallback(id) || (image !== own ? own : ''));
             });
         }
     }

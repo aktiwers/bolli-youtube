@@ -144,13 +144,14 @@ export class ColourModels {
         return box;
     }
 
-    /** The player: a video's picture, its time and bar with its marker; under it the watched part under a tile, Shorts'
+    /** The player: a video's picture, its time and bar with its buffered part and marker; under it the watched part under a tile, Shorts'
      * bar, the watch page's bar and knob, each named */
     private buildBars(box: HTMLElement): void {
         var picture = box.appendChild(h('div', 'by-colours-picture')) as HTMLElement;
         picture.appendChild(h('div', 'by-colours-fade'));
         picture.appendChild(h('div', 'by-colours-time', '3:36 / 10:34'));
         var bar = picture.appendChild(h('div', 'by-colours-bar')) as HTMLElement;
+        bar.appendChild(h('div', 'by-colours-bar-loaded'));
         bar.appendChild(h('div', 'by-colours-bar-fill'));
         bar.appendChild(h('div', 'by-colours-bar-marker'));
         var uses = box.appendChild(h('div', 'by-colours-uses')) as HTMLElement;

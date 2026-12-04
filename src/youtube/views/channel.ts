@@ -144,7 +144,9 @@ export class ChannelView extends FeedHost implements View {
                 }
                 return rows;
             });
-        }, texts, open, { pad: metrics().channel.pad, refreshMs: RENEW_MS, freshUnfocused: true, filter: 'channel' });
+        }, texts, open, { pad: metrics().channel.pad, refreshMs: RENEW_MS, freshUnfocused: true, filter: 'channel',
+            // (its tiles as Settings › Theme › Tile size gives channel pages: taken as it opens)
+            tiles: 'channel' });
         this.rowsBox.appendChild(this.feed.el);
         this.panel = new SidePanel(this.el);
         setShown(this.el, false);
@@ -216,6 +218,12 @@ export class ChannelView extends FeedHost implements View {
         setShown(this.el, false);
         this.feed.hide();
         releaseImages(this.el);
+    }
+
+    /** Shown at its rows, its header slid away, as after Down from its buttons (a page made for the preview behind
+     * Settings › Theme › Tile size alone: its tiles in view; nothing kept of it after) */
+    inRows(): void {
+        this.go('rows');
     }
 
     /** Loads and draws out of sight, standing by from the start */

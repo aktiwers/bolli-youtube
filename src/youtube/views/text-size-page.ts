@@ -4,7 +4,8 @@
 // after a key of its own, or once the keys rest after several (ui/colours.ts holdRest): Home for the tiles' titles and
 // details, the rows' names and All; Settings itself for Settings & menus; the sidebar itself, open (its own look and
 // colours: main.ts onRailOpen); for the others a model of the screen in a window over the app, as Icons shows all icons
-// (the player's info bar, a channel's header, the watch page and a comment, a subtitle over a picture), drawn by the
+// (the player's info bar, a channel's header, the watch page and a comment, the clock in its corner, a subtitle over a
+// picture), drawn by the
 // kind's own rules (by-sizes-<kind>-..., in tools/text_sizes.mjs's table), so it changes as the app does.
 // The keys: on the tabs the arrows go from kind to kind (ui/tab-lines.ts, as Colours' and Icons' tabs); OK, or Down
 // past the last line, takes the focus to the size, where Left and Right make it a px smaller or larger (12 to 48 px;
@@ -20,7 +21,9 @@
 // (ui/theme.ts tryTextSizes: the kind's rules written anew in its own style element, Home behind spaced anew in place,
 // main.ts) in the frame after the next.
 // Models are put away by standsBy, as the Icons page's window: a layer moved, nothing drawn anew.
-// Styled by themes/<id>.css (by-colours, by-sizes: kept dark on a light page, tools/light_theme.mjs OVER).
+// Styled by themes/<id>.css: the page in the Tile size page's parts (by-tilepage: it follows the theme and the highlight,
+// each part its own focus class) with its own (by-sizes); the models kept dark, as what they show is over a picture or a
+// video (by-sizes-model and its kinds: tools/light_theme.mjs OVER).
 
 import { afterFrame, h, setShown, setText, standsBy, toggleClass } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
@@ -29,7 +32,7 @@ import { holding, takesPointer } from '../core/pointer.js';
 import { CAPTION_SIZES, prefs, setPrefs } from '../api/prefs.js';
 import { holdRest } from '../ui/colours.js';
 import { BELOW, TabLines } from '../ui/tab-lines.js';
-import { defaultSize, keptSizes, LARGEST, sameSizes, sizeIn, SMALLEST, TEXT_KINDS, TextSizes } from '../ui/text-sizes.js';
+import { defaultSize, keptSizes, largestOf, sameSizes, sizeIn, SMALLEST, TEXT_KINDS, TextSizes } from '../ui/text-sizes.js';
 import { applyLookSoon, tryTextSizes } from '../ui/theme.js';
 
 /** The page's tabs: All, each kind of text, Subtitles */
@@ -66,6 +69,7 @@ function says(tab: string): string[] {
         case 'headers': return [tr('Page headers'), tr('A channel\'s name and description, a playlist\'s title')];
         case 'player': return [tr('Player'), tr('The info bar over a video: its title, channel and times')];
         case 'watch': return [tr('Watch page & comments'), tr('Under a video: its title, details, buttons and comments')];
+        case 'clock': return [tr('Clock'), tr('The clock in the corner, over the screens and in the player')];
         default: return [tr('Subtitles'), tr('How big subtitles are in Bolli\'s player')];
     }
 }
@@ -80,6 +84,8 @@ export class TextSizePage {
     private covers: HTMLElement;
     private value: HTMLElement;
     private fallback: HTMLElement;
+    /** A line under the default on the tiles' text's tabs (Tile titles, Tile details): tiles of another size scale it */
+    private scaled: HTMLElement;
     private sizeRow: HTMLElement;
     private hint: HTMLElement;
     private buttons: HTMLElement[];
@@ -101,6 +107,7 @@ export class TextSizePage {
     private models: { [view: string]: HTMLElement } = {};
     private modelShown = '';
     private subtitle: HTMLElement | null = null;
+    private focusedAs = '';
     private lastAt = 0;
     private restTimer = 0;
     private done: () => void = function () { return undefined; };
@@ -108,23 +115,24 @@ export class TextSizePage {
     /** railOpen: the sidebar shown open behind the page, or no longer (main.ts onRailOpen) */
     constructor(private parent: HTMLElement, private railOpen: (on: boolean) => void) {
         var self = this;
-        this.el = h('div', 'by-colours by-sizes');
+        this.el = h('div', 'by-tilepage by-sizes');
         setShown(this.el, false);
-        var head = this.el.appendChild(h('div', 'by-colours-head')) as HTMLElement;
-        head.appendChild(h('div', 'by-colours-title', tr('Text size')));
-        this.tabBox = head.appendChild(h('div', 'by-colours-tabs')) as HTMLElement;
-        this.covers = this.el.appendChild(h('div', 'by-sizes-covers')) as HTMLElement;
+        this.el.appendChild(h('div', 'by-tilepage-head', tr('Text size')));
+        this.tabBox = this.el.appendChild(h('div', 'by-tilepage-tabs')) as HTMLElement;
+        this.covers = this.el.appendChild(h('div', 'by-tilepage-covers')) as HTMLElement;
         this.sizeRow = this.el.appendChild(h('div', 'by-sizes-row')) as HTMLElement;
         var less = this.sizeRow.appendChild(h('div', 'by-sizes-step', '−')) as HTMLElement;
         this.value = this.sizeRow.appendChild(h('div', 'by-sizes-value')) as HTMLElement;
         var more = this.sizeRow.appendChild(h('div', 'by-sizes-step', '+')) as HTMLElement;
-        this.fallback = this.el.appendChild(h('div', 'by-sizes-default')) as HTMLElement;
-        var reset = this.el.appendChild(h('div', 'by-sizes-reset')) as HTMLElement;
-        var foot = this.el.appendChild(h('div', 'by-sizes-foot')) as HTMLElement;
-        this.buttons = [reset.appendChild(h('div', 'by-colours-code', tr('Reset'))) as HTMLElement].concat([tr('Save'), tr('Reset all to defaults')].map(function (name) {
-            return foot.appendChild(h('div', 'by-colours-code', name)) as HTMLElement;
+        this.fallback = this.el.appendChild(h('div', 'by-tilepage-note')) as HTMLElement;
+        // (the tiles' text: its size by YouTube's 352 px tiles, scaled on tiles of another size)
+        this.scaled = this.el.appendChild(h('div', 'by-tilepage-note', tr('On tiles of another size it is scaled with them (Theme › Tile size)'))) as HTMLElement;
+        var reset = this.el.appendChild(h('div', 'by-tilepage-reset')) as HTMLElement;
+        var foot = this.el.appendChild(h('div', 'by-tilepage-foot')) as HTMLElement;
+        this.buttons = [reset.appendChild(h('div', 'by-tilepage-button', tr('Reset'))) as HTMLElement].concat([tr('Save'), tr('Reset all to defaults')].map(function (name) {
+            return foot.appendChild(h('div', 'by-tilepage-button', name)) as HTMLElement;
         }));
-        this.hint = this.el.appendChild(h('div', 'by-sizes-hint')) as HTMLElement;
+        this.hint = this.el.appendChild(h('div', 'by-tilepage-hint')) as HTMLElement;
         parent.appendChild(this.el);
         // A click: a tab shows its kind, − and + change its size (the focus there), a button the focus on it, then OK
         takesPointer(this.el, function (target) {
@@ -165,7 +173,11 @@ export class TextSizePage {
         this.caption = prefs().captionSize;
         this.tabBox.innerHTML = '';
         this.texts = TABS.map(says);
-        this.tabEls = this.texts.map(function (text) { return self.tabBox.appendChild(h('div', 'by-colours-tab', text[0])) as HTMLElement; });
+        this.tabEls = this.texts.map(function (text) { return self.tabBox.appendChild(h('div', 'by-tilepage-tab', text[0])) as HTMLElement; });
+        // (the focus left at the last closing let go: a button or the size stays, and showed focused at the next opening)
+        if (this.focused) {
+            toggleClass(this.focused, this.focusedAs, false);
+        }
         this.focused = null;
         this.on = ON_TABS;
         this.hintOn = -1;
@@ -302,7 +314,8 @@ export class TextSizePage {
     /** Tab i shown: its line, its size, what is behind it (a size still to go to the app goes as it would) */
     private toTab(i: number): void {
         this.tab = i;
-        this.tabEls.forEach(function (el, n) { toggleClass(el, 'by-colours-tab--on', n === i); });
+        setShown(this.scaled, TABS[i] === 'titles' || TABS[i] === 'details');
+        this.tabEls.forEach(function (el, n) { toggleClass(el, 'by-tilepage-tab--on', n === i); });
         this.show(viewOf(TABS[i]));
         this.draw();
     }
@@ -324,7 +337,7 @@ export class TextSizePage {
         for (var i = 0; i < TEXT_KINDS.length; i++) {
             var kind = TEXT_KINDS[i];
             var px = sizeIn(this.sizes, kind);
-            var to = tab === 'all' || tab === kind ? Math.max(SMALLEST, Math.min(LARGEST, px + by)) : px;
+            var to = tab === 'all' || tab === kind ? Math.max(SMALLEST, Math.min(largestOf(kind), px + by)) : px;
             moved = moved || to !== px;
             if (to !== defaultSize(kind)) {
                 sizes[kind] = to;
@@ -388,11 +401,14 @@ export class TextSizePage {
         }
         var to = this.on === ON_BUTTONS ? this.buttons[this.button] : this.on === ON_SIZE ? this.sizeRow : this.tabEls[this.tab];
         if (to !== this.focused) {
+            // (each part's own focus class, as the Tile size page's: the colours made from the sheet keep off it)
+            var focus = this.on === ON_BUTTONS ? 'by-tilepage-button--focused' : this.on === ON_SIZE ? 'by-sizes-row--focused' : 'by-tilepage-tab--focused';
             if (this.focused) {
-                toggleClass(this.focused, 'by-colours--focused', false);
+                toggleClass(this.focused, this.focusedAs, false);
             }
-            toggleClass(to, 'by-colours--focused', true);
+            toggleClass(to, focus, true);
             this.focused = to;
+            this.focusedAs = focus;
         }
     }
 
@@ -452,6 +468,10 @@ export class TextSizePage {
             add(box, 'name', 'Blender');
             add(box, 'line', '@BlenderOfficial');
             add(box, 'about', 'Blender is the free and open source 3D creation suite. Welcome to the official channel.');
+        } else if (view === 'clock') {
+            // (the clock's pill in its corner over a picture, as the app draws it: its own classes, so the clock's rules
+            // size it)
+            add(box, 'time', '21:30');
         } else if (view === 'watch') {
             add(box, 'title', 'Big Buck Bunny');
             add(box, 'meta', 'Blender');

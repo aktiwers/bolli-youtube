@@ -32,6 +32,7 @@ import { dearrowFetch, dearrowOn, saveDearrow, Wanted } from './api/dearrow.js';
 import { allVideos, first, get, home, keepable, keptPage, listNext, OLD_MS, page, Page, pageAhead as fetchPageAhead, PageButton, PlaylistInfo, Rows, searchAhead as fetchSearchAhead, sized, SubChannel, subscriptions, tabAhead, tapAhead, text, toastOf, Video } from './api/feed.js';
 import { freshGuideNames, guideNames } from './api/guide.js';
 import { forgetLooks, visited } from './api/looked.js';
+import { forgetChannelCaptions } from './api/channel-captions.js';
 import { forgetKept, pruneKept } from './api/kept-pages.js';
 import { prepareNames } from './api/languages.js';
 import { ownerIs, ownKey, prefs, setPref, Shortcut, ShortcutTarget } from './api/prefs.js';
@@ -52,7 +53,9 @@ import { TvApp } from './player/tv-app.js';
 import { apply, askToClear, flipSubscription } from './ui/account.js';
 import { Question } from './ui/question.js';
 import { SidePanel } from './ui/side-panel.js';
-import { applyTheme, lookOf, metrics, MINE, onTextSize, onTrying, plainLook, prepareSheets, setSpaceKey, sizesTrying, spaceKey, useWhoDark } from './ui/theme.js';
+import { applyTheme, layBehindSoon, screenTiles, lookOf, metrics, MINE, onTextSize, onTrying, plainLook, prepareSheets, setSpaceKey, sizesTrying, spaceKey, tilesTrying, TOPICS,
+    useWhoDark } from './ui/theme.js';
+import { TileScreen } from './ui/tile-sizes.js';
 import { openTileMenu } from './ui/tile-menu.js';
 import { ACCOUNT_PICTURE_PX, setLogoAccount } from './ui/logo.js';
 import './ui/themes/youtube.js';
@@ -250,6 +253,26 @@ interface Screen extends View {
     ownKeys?: (code: number) => boolean;
     /** OK on its page tiles opens something else than the tile's page (no page is built ahead for them) */
     opensOwn?: boolean;
+    /** The screen whose tile sizes it takes (Settings › Theme › Tile size: FeedOptions.tiles; none: no such tiles) */
+    tileScreen?: TileScreen;
+    /** Its layout as it was made or spaced anew (layoutOf: a section or a page made for another is made anew or goes:
+     * laidOtherwise) */
+    laid?: string;
+    /** Made for a preview behind Settings: from the rows it holds, nothing asked of YouTube (on), or no longer
+     * (views/videos.ts) */
+    holdAsk?: (on: boolean) => void;
+    /** Made anew from its stored rows as the layout changed: its fresh rows in their place at once (views/videos.ts) */
+    freshAtOnce?: () => void;
+    /** Held behind Settings with no stored rows: its rows asked for once (views/videos.ts) */
+    askOnce?: () => void;
+    /** Spaced anew in place for the room the text by tiles takes now; false: it is to be made anew (views/videos.ts) */
+    respace?: () => boolean;
+    /** The rows it draws, with their tokens, and those it takes from the one it is made anew in place of (views/videos.ts:
+     * fitBehind) */
+    heldRows?: () => Rows | null;
+    takeRows?: (rows: Rows) => void;
+    /** Shown at its rows, its header slid away (a channel page made for the preview behind Settings: pageBehind) */
+    inRows?: () => void;
 }
 
 /** A screen of the account's rows (load), stored across starts; name: used in the load-failure message */
@@ -311,7 +334,21 @@ function openVideos(title: string, p: Page): void {
         return keptPage(p, renew).then(function (rows) {
             return { title: title, next: '', shelves: [{ title: '', videos: allVideos(rows.shelves), grid: true, next: listNext(rows) }] };
         });
-    }, feedTexts(title, tr('No videos from {1} yet.', title)), openTile, pageOptions('channel')));
+    }, feedTexts(title, tr('No videos from {1} yet.', title)), openTile, channelGrid(pageOptions('channel'))));
+}
+
+/** A channel's grid of videos (its Videos page, its sub pages) in the tiles Settings › Theme › Tile size gives channel
+ * pages */
+function channelGrid(o: FeedOptions): FeedOptions {
+    o.tiles = 'channel';
+    return o;
+}
+
+/** Subscriptions' grid of all its channels in Subscriptions' tile sizes (round channels in the 16:9 tiles' places, as
+ * many to a line as fit) */
+function subsGrid(o: FeedOptions): FeedOptions {
+    o.tiles = 'subs';
+    return o;
 }
 
 /** Your subscriptions, A-Z (Settings › Shortcuts' "A channel…") */
@@ -344,7 +381,7 @@ function openChannels(list: SubChannel[]): void {
     });
     var rows: Rows = { title: tr('All subscriptions'), next: '', shelves: [{ title: '', videos: videos, grid: true }] };
     var grid: Screen = new FeedView(function () { return Promise.resolve(rows); }, feedTexts(tr('your subscriptions'), tr('No subscriptions yet.')),
-        function (v) { openSubChannel(byId[v.id]); }, pageOptions());
+        function (v) { openSubChannel(byId[v.id]); }, subsGrid(pageOptions()));
     // (OK on a tile here opens the channel's page, not the tile's own: none is built ahead for it)
     grid.opensOwn = true;
     pushPage(grid);
@@ -358,15 +395,15 @@ function section(id: string): Screen {
             id === 'settings' ? new SettingsView(function () { return cast.linkCode(); }, SCREENS_RAIL, question, restartApp,
                 { prompt: shortcutPrompt, panel: tileMenu, channels: subscribedChannels, playlists: libraryPlaylists }, function () { editSidebar(true); }) :
             id === 'home' ? feedSection(id, home, tr('Home'), tr('Nothing on Home yet.'), {
-                // As YouTube: a search bar (OK goes to Search), and big tiles in the focused row if chosen
+                // As YouTube: a search bar (OK goes to Search), and its tiles as Settings › Theme › Tile size gives Home
                 onSearch: openSearch,
                 onNudge: pressNudge,
-                big: homeBig(),
+                tiles: 'home',
                 filter: 'home'
             }) :
             id === 'subscriptions' ? new SubscriptionsView(yourFeed(id, subscriptions),
                 feedTexts(tr('your subscriptions'), tr('No videos from your subscriptions.')), openTile,
-                feedOptions(id, { refreshMs: SUBSCRIPTIONS_REFRESH_MS, filter: 'subs' }), openSubChannel, openChannels, function (c) {
+                feedOptions(id, { refreshMs: SUBSCRIPTIONS_REFRESH_MS, filter: 'subs', tiles: 'subs' }), openSubChannel, openChannels, function (c) {
                     // Focus rested on a channel: its page fetched ahead, and built once it has rested a little longer
                     // (building one holds the keys ~0.1 s: not while moving along the channels), so OK shows it at once
                     if (c.channel && prefs().preload) {
@@ -384,18 +421,29 @@ function section(id: string): Screen {
                     lookedAt(c.page, true);
                 }) :
             id === 'library' ? new LibraryView(yourFeed(id, function () { return page({ browseId: browse.browseId }); }),
-                feedTexts(tr('your library'), tr('Nothing in your library yet.')), openTile, feedOptions(id)) :
+                feedTexts(tr('your library'), tr('Nothing in your library yet.')), openTile, feedOptions(id, { tiles: 'other' })) :
             feedSection(id, function () { return page({ browseId: browse.browseId }); }, browse.label,
                 tr('Nothing in {1} yet.', browse.label), {
-                    // Topic pages have Home's search bar, as in YouTube (Library has none)
-                    onSearch: openSearch
+                    // Topic pages have Home's search bar, as in YouTube (Library has none), and the topic screens' tiles
+                    onSearch: openSearch,
+                    tiles: 'topics'
                 });
         // (its rows are cut off at the rail's edge: themes/youtube.css)
         if (id !== 'search') {
             toggleClass(sections[id].el, 'by-section', true);
         }
         stage.appendChild(sections[id].el);
-        laidFor[id] = spaceKey();
+        // (the layout it is made for; Settings lays out no tiles: none, never laid otherwise)
+        if (id !== 'settings') {
+            sections[id].laid = layoutOf(sections[id]);
+        }
+        // (made anew for another layout: its fresh rows at once, as at the start: dropAnew)
+        if (anew[id]) {
+            delete anew[id];
+            if (sections[id].freshAtOnce) {
+                sections[id].freshAtOnce!();
+            }
+        }
         if (id === 'settings') {
             (sections[id] as SettingsView).onPreview = previewBehind;
             (sections[id] as SettingsView).onRailOpen = function (on) {
@@ -403,6 +451,7 @@ function section(id: string): Screen {
                 toggleClass(root, 'by-app--rail', on || menuFocused);
             };
             (sections[id] as SettingsView).onCover = function (on) { menu.cover(on); };
+            (sections[id] as SettingsView).onBehind = tilesBehind;
         }
     }
     return sections[id];
@@ -419,21 +468,31 @@ function fadeIn(el: HTMLElement): void {
 var fadeTimer = 0;
 var PREVIEW_FADE_MS = 300;
 
-/** The screen shown behind Settings while it shows a choice on the app (its Theme settings), and whether it stood by
- * (else it was hidden), or null */
-var behind: { view: Screen; stood: boolean } | null = null;
+/** The screen shown behind Settings while it shows a choice on the app (its Theme settings), its section's id, and
+ * whether it stood by (else it was hidden), or null */
+var behind: { view: Screen; id: string; stood: boolean; page?: Page } | null = null;
 
-/** Settings shows a choice on the app (on), or no longer: Home comes into view under Settings' narrowed choices (standing
- * by: drawn already; else shown in passing, as the rail does), and goes back to how it was after. still: in the place of
- * one there just now (Home made anew for text sizes set), not faded in */
-function previewBehind(on: boolean, still?: boolean): void {
+/** Settings shows a choice on the app (on), or no longer: Home (id: another section) comes into view under Settings'
+ * narrowed choices (standing by: drawn already; else shown in passing, as the rail does), and goes back to how it was
+ * after. still: in the place of one there just now (made anew for text or tile sizes), not faded in */
+function previewBehind(on: boolean, still?: boolean, id?: string): void {
     if (on) {
         // (the look's other stylesheet made ready now: ui/theme.ts prepareSheets)
         prepareSheets();
-        var home = section('home');
+        var at = id || 'home';
+        // (one made for the preview, from its stored rows: its fresh rows at once once it shows for itself: dropAnew)
+        if (!sections[at]) {
+            anew[at] = true;
+        }
+        var home = section(at);
+        // (from the rows it holds, nothing asked of YouTube while it stands behind: made for the preview or not, asked
+        // before or not; as itself again once the preview is over)
+        if (home.holdAsk) {
+            home.holdAsk(true);
+        }
         if (home !== screen()) {
             var stood = isStandingBy(home.el);
-            behind = { view: home, stood: stood };
+            behind = { view: home, id: at, stood: stood };
             // (in view while looks are tried: the other screens are out of the display then, app.css by-app--trying)
             toggleClass(home.el, 'by-section--behind', true);
             if (stood) {
@@ -451,8 +510,20 @@ function previewBehind(on: boolean, still?: boolean): void {
                 fadeIn(home.el);
             }
         }
+    } else if (behind && behind.page) {
+        // (a page made for the preview alone: gone, and the rail with it)
+        discard(behind.view);
+        behind = null;
+        drawPageClass();
     } else if (behind) {
         toggleClass(behind.view.el, 'by-section--behind', false);
+        if (behind.view.holdAsk) {
+            behind.view.holdAsk(false);
+        }
+        // (Search: its results in the sizes set again)
+        if (behind.id === 'search') {
+            (behind.view as SearchView).previewIn(null);
+        }
         if (behind.view.showFocus) {
             behind.view.showFocus(false);
         }
@@ -465,18 +536,131 @@ function previewBehind(on: boolean, still?: boolean): void {
     }
 }
 
-/** Settings › Screens › Bigger focused row on Home changed since Home was made: it goes, to be made anew from its stored
- * rows (beside the rail's focus: buildNeighbour, as the rail rests; else when it is shown) */
-function homeFresh(): void {
-    var made = sections.home as FeedView | undefined;
-    if (made && made.big !== homeBig()) {
-        discard(made);
-        delete sections.home;
+/** Settings › Theme › Tile size's page shows the screen of its line (screen: one of ui/tile-sizes.ts TILE_SCREENS,
+ * 'all', or '' its presets) behind it, once the keys rest (never within a key: views/tile-size-page.ts later):
+ * - Home for All, the presets and Home;
+ * - Subscriptions where it is made already;
+ * - the topic screens: the first in the sidebar's order, made from its stored rows where it is not made (one with none
+ *   asked for once: askOnce);
+ * - Search results: Search with its results (or YouTube's recommended searches) where it has some, drawn in the sizes
+ *   tried (fitBehind: SearchView.previewIn), never a search of the app's own;
+ * - channel pages: the last channel page opened in this run, else (signed in) the first of one's subscriptions (their
+ *   stored list), a page made for the preview alone (pageBehind: from its stored reply, else asked for once), shown at
+ *   its rows with no rail, as it shows open;
+ * - other pages: Watch later, so (signed in);
+ * - else (the player, or none of those at hand) Home in that screen's sizes.
+ * Each held (nothing asked of YouTube but that once), laid out once in the sizes tried (layBehindSoon). The screen Home
+ * stands for, in whose sizes it is shown meanwhile ('' its own, or the screen itself behind; ui/theme.ts tryTileSizes) */
+function tilesBehind(screen: TileScreen | 'all' | ''): TileScreen | 'all' | '' {
+    var id = 'home';
+    var p: Page | null = null;
+    if (screen === 'subs' && sections.subscriptions) {
+        id = 'subscriptions';
+    } else if (screen === 'topics') {
+        id = menu.firstOf(TOPICS) || 'home';
+    } else if (screen === 'search' && sections.search && (sections.search as SearchView).previewable) {
+        id = 'search';
+    } else if (screen === 'channel') {
+        // (a guest has no subscriptions, nor a Watch later: Home stands in)
+        p = lastChannel || (me ? firstSubscribed() : null);
+    } else if (screen === 'other' && me) {
+        p = { browseId: 'VLWL' };
+    }
+    var key = p ? 'page:' + builtKey(p) : id;
+    if (behind && behind.id !== key) {
+        previewBehind(false);
+        if (p) {
+            pageBehind(p);
+        } else {
+            previewBehind(true, false, id);
+            var view = sections[id];
+            if (view.askOnce) {
+                view.askOnce();
+            }
+        }
+        // (laid out in the sizes tried, with the screen Home stands for that the page tries next: once, in the frame that
+        // lays out what is tried, ui/theme.ts layBehindSoon)
+        layBehindSoon();
+    }
+    return key !== 'home' || screen === 'home' ? '' : screen;
+}
+
+/** A page shown behind Settings for its tab (tilesBehind), made for that alone: drawn from its stored reply where there
+ * is one, else asked for once (View.drawAhead), held (no renewing); let go as the tab or the page goes (previewBehind) */
+function pageBehind(p: Page, still?: boolean): void {
+    var view = pageView(p);
+    view.laid = layoutOf(view);
+    if (view.holdAsk) {
+        view.holdAsk(true);
+    }
+    stage.appendChild(view.el);
+    // (its tiles in view: a channel page's cover filled the screen above them)
+    if (view.inRows) {
+        view.inRows();
+    }
+    if (view.drawAhead) {
+        view.drawAhead();
+    }
+    standsBy(view.el, false);
+    if (view.showFocus) {
+        view.showFocus(true);
+    }
+    behind = { view: view, id: 'page:' + builtKey(p), stood: false, page: p };
+    // (as it shows when open: no rail over it)
+    drawPageClass();
+    if (!still) {
+        fadeIn(view.el);
     }
 }
 
-/** The room for the text by tiles each section was laid out for (ui/theme.ts spaceKey, as it was made or spaced anew) */
-var laidFor: { [id: string]: string } = {};
+/** The channel page opened last in this run (Settings › Theme › Tile size's Channel pages tab: tilesBehind) */
+var lastChannel: Page | null = null;
+
+/** The first channel of one's subscriptions, as their stored list has it (null: none stored) */
+function firstSubscribed(): Page | null {
+    var kept = keptRows('subscriptions');
+    var channels = kept && kept.rows.channels || [];
+    for (var i = 0; i < channels.length; i++) {
+        if (!channels[i].recent && channels[i].channel) {
+            return channels[i].channel;
+        }
+    }
+    return null;
+}
+
+/** Section id was made for another layout than the one now (the room for the text by tiles, its tiles' sizes:
+ * laidOtherwise): it goes, to be made anew from its stored rows (beside the rail's focus: buildNeighbour, as the rail
+ * rests; else when it is shown) */
+function sectionFresh(id: string): void {
+    var made = sections[id];
+    if (made && laidOtherwise(made)) {
+        dropAnew(id);
+    }
+}
+
+/** view, a section or a page, was laid out for another layout than the one now (Screen.laid: as it was made or spaced
+ * anew) */
+function laidOtherwise(view: Screen): boolean {
+    return view.laid !== undefined && view.laid !== layoutOf(view);
+}
+
+/** The layout view is for now, as a key (ui/theme.ts spaceKey): the room for the text by tiles at the text sizes shown
+ * and the sizes its tiles take (Settings › Theme › Tile size; none for a screen of no such tiles, or Search, which takes
+ * them with its next results) */
+function layoutOf(view: Screen): string {
+    return spaceKey(view.tileScreen);
+}
+
+/** Section id goes for another layout (dropSection): made anew from its stored rows, it takes its fresh rows at once
+ * (FeedView.freshAtOnce), not only once out of view: those stored may not fill rows of small tiles, and their tokens
+ * are old */
+function dropAnew(id: string): void {
+    dropSection(id);
+    anew[id] = true;
+}
+
+/** The sections dropped for another layout, made anew as they show next (dropAnew) */
+var anew: { [id: string]: boolean } = {};
 
 /** Section id goes with its place among those built ahead, to be made anew from its stored rows as it shows (its pages
  * stay) */
@@ -487,55 +671,118 @@ function dropSection(id: string): void {
 }
 
 /** Settings › Theme › Text size changed the room the text by tiles takes (ui/theme.ts showTextSize; a change of any
- * other text's size is the stylesheet's alone). Home, in view behind the Text size page or not, is spaced anew in place
- * (views/videos.ts respace: no rows made anew, ~300 ms of the TV's thread a Home made anew), as each size is tried
- * (behindOnly) and as they are set. Set: the other screens of tiles laid out for another room go with their pages and
- * the one built ahead, to be made anew from their stored rows as they show (as a Home of another row size: homeFresh) */
+ * other text's size is the stylesheet's alone), or Tile size the tiles' sizes, or an account came with sizes of its own.
+ * The screen behind Settings (Home, or the one Tile size shows: tilesBehind), in view or not, is spaced anew in place
+ * where only the room changed (views/videos.ts respace: no rows made anew, ~300 ms of the TV's thread a Home made anew),
+ * else made anew in its place, as each size is tried (behindOnly) and as they are set. Set: the other screens laid out
+ * for another layout go, sections and pages, with the one built ahead, to be made anew from their stored rows as they
+ * show (sectionFresh); the current section is made again at once, under its pages that stay (layOutAnew) */
 onTextSize(function (behindOnly) {
-    var key = spaceKey();
-    var home = sections.home as FeedView | undefined;
-    if (home && laidFor.home !== key && home.respace()) {
-        laidFor.home = key;
+    fitBehind();
+    // (sizes set: the page built ahead goes; a try over: a screen laid out for the sizes tried, Home behind among them,
+    // goes as for sizes set (a page built ahead for them is not taken: builtAs))
+    if (!behindOnly) {
+        dropBuilt();
     }
-    if (behindOnly) {
-        // (the try over: a screen made while sizes were tried, laid out for them, goes as for sizes set)
-        if (!sizesTrying()) {
-            for (var made in sections) {
-                if (made !== 'home' && made !== 'settings' && laidFor[made] !== key) {
-                    dropPages(made);
-                    dropSection(made);
-                }
-            }
-        }
-        return;
-    }
-    var back = !!behind;
-    dropBuilt();
-    for (var id in sections) {
-        if (id !== 'settings') {
-            dropPages(id);
-            if (laidFor[id] !== key) {
-                // (Home behind Settings is spaced in place; one that could not be is let go from behind it first)
-                if (behind && behind.view === sections[id]) {
-                    previewBehind(false);
-                }
-                dropSection(id);
-            }
-        }
-    }
-    if (current !== 'settings') {
-        section(current);
-        bring(screen());
-    }
-    if (back && !behind) {
-        previewBehind(true, true);
+    if (!behindOnly || !sizesTrying() && !tilesTrying()) {
+        layOutAnew();
     }
 });
 
-/** Home's focused row has big tiles: where the theme has them and Settings › Screens says so (off by default: each Up or
- * Down then lays two rows anew, which halves Home's frames on the TV) */
-function homeBig(): boolean {
-    return metrics().ways.homeBig && prefs().homeBig;
+/** The screen behind Settings (else Home) laid out as now: spaced anew in place (refit), else, behind Settings, made
+ * anew in its place from the rows it holds (previewBehind: nothing asked of YouTube) */
+function fitBehind(): void {
+    // (Search: its results drawn anew in the sizes now; a page made for the preview: made anew)
+    if (behind && behind.id === 'search') {
+        (behind.view as SearchView).previewIn(screenTiles('search'));
+        return;
+    }
+    if (behind && behind.page) {
+        if (laidOtherwise(behind.view)) {
+            var p = behind.page;
+            previewBehind(false);
+            pageBehind(p, true);
+        }
+        return;
+    }
+    var id = behind ? behind.id : 'home';
+    if (!refit(id) && behind) {
+        // (the rows it held go to the one made in its place, drawn where none are stored: a guest's never are, and the
+        // one made held would show none, nothing asked)
+        var rows = behind.view.heldRows ? behind.view.heldRows() : null;
+        previewBehind(false);
+        dropAnew(id);
+        var made = section(id);
+        if (rows && made.takeRows) {
+            made.takeRows(rows);
+        }
+        previewBehind(true, true, id);
+    }
+}
+
+/** Section id's pages from the first laid out for another layout than now (layoutOf) on go, those under it stay
+ * (shown: the screen in view, hidden as it goes) */
+function dropLaidOtherwise(id: string, shown: Screen | null): void {
+    var list = pagesOf[id] || [];
+    for (var i = 0; i < list.length; i++) {
+        if (laidOtherwise(list[i])) {
+            // (emptied in place: the current section's list is `pages`)
+            list.splice(i).forEach(function (page) {
+                if (page === shown) {
+                    page.hide();
+                }
+                discard(page);
+            });
+            return;
+        }
+    }
+}
+
+/** Section id spaced anew in place where its layout changed (FeedView.respace: the room for the text alone); whether it
+ * is laid out as now (false: it is to be made anew) */
+function refit(id: string): boolean {
+    var view = sections[id];
+    if (!view || !laidOtherwise(view)) {
+        return true;
+    }
+    if (view.respace && view.respace()) {
+        view.laid = layoutOf(view);
+        return true;
+    }
+    return false;
+}
+
+/** The layout set changed (ui/theme.ts showTextSize): every page laid out otherwise goes with those over it, every
+ * section laid out otherwise with its place built ahead; the current section is made again at once, under its pages
+ * that stay (Back to it, closePage, finds it there), and the screen in view shown anew where it went; the screen behind
+ * Settings is shown behind it again */
+function layOutAnew(): void {
+    var back = behind ? behind.id : '';
+    var was = screen();
+    Object.keys(sections).forEach(function (id) {
+        if (id === 'settings') {
+            return;
+        }
+        dropLaidOtherwise(id, was);
+        if (laidOtherwise(sections[id])) {
+            if (behind && behind.view === sections[id]) {
+                previewBehind(false);
+            }
+            if (sections[id] === was) {
+                was.hide();
+            }
+            dropAnew(id);
+            if (id === current) {
+                section(id);
+            }
+        }
+    });
+    if (current !== 'settings' && screen() !== was) {
+        bring(screen());
+    }
+    if (back && !behind) {
+        previewBehind(true, true, back);
+    }
 }
 
 /** The visible screen: the top page, else the section */
@@ -599,9 +846,7 @@ function switchSection(id: string, rest?: boolean): void {
     current = id;
     pages = pagesOf[id] = pagesOf[id] || [];
     menu.select(id);
-    if (id === 'home') {
-        homeFresh();
-    }
+    sectionFresh(id);
     section(id);
     // Entering Search focuses its keyboard, as YouTube (not when a page over it closes)
     if (id === 'search') {
@@ -715,9 +960,9 @@ function neighboursBy(): void {
     clearTimeout(buildTimer);
     var drew = false;
     neighbours().forEach(function (r) {
-        // (a Home made before its row size changed: built anew here, while the rail rests, not on the key into it)
-        if (r.id === 'home' && current !== 'home') {
-            homeFresh();
+        // (a screen made before its tiles' size changed: built anew here, while the rail rests, not on the key into it)
+        if (r.id !== current) {
+            sectionFresh(r.id);
         }
         var view = screenOf(r.id);
         if (view && view !== screen() && view.standBy && standing.indexOf(view) < 0) {
@@ -781,8 +1026,9 @@ function takeOut(view: Screen): void {
 function openPage(p: Page, known?: KnownChannel): void {
     if (isChannel(p)) {
         lookedAt(p);
+        lastChannel = p;
     }
-    var ready = built && built.key === builtKey(p) ? built.view : null;
+    var ready = builtAs(p);
     if (ready) {
         built = null;
     } else {
@@ -802,11 +1048,20 @@ function pageView(p: Page, known?: KnownChannel): Screen {
         noAccount: NO_ACCOUNT,
         failed: tr('Could not load this page. Press OK to try again.')
     };
-    return isChannel(p) ? new ChannelView(p, texts, openTile, openPage, openSearch, known, function (c: Channel) {
-        // Its videos: its uploads, newest first (YouTube's playlist UU… of channel UC…), whatever its tabs are
-        askShortcut('channel', p.browseId, { title: c.title, channel: p, videos: { browseId: 'VLUU' + p.browseId.slice(2) } });
-    }) : new FeedView(function (renew) { return keptPage(p, renew); }, texts, openTile,
-        pageOptions(p.browseId === 'VLWL' ? 'later' : /^UC/.test(p.browseId) && isShortsTab(p) ? 'channel' : undefined));
+    if (isChannel(p)) {
+        return new ChannelView(p, texts, openTile, openPage, openSearch, known, function (c: Channel) {
+            // Its videos: its uploads, newest first (YouTube's playlist UU… of channel UC…), whatever its tabs are
+            askShortcut('channel', p.browseId, { title: c.title, channel: p, videos: { browseId: 'VLUU' + p.browseId.slice(2) } });
+        });
+    }
+    var sub = /^UC/.test(p.browseId);
+    var o = pageOptions(p.browseId === 'VLWL' ? 'later' : sub && isShortsTab(p) ? 'channel' : undefined);
+    // (a channel's sub page, its Videos, Live or Playlists: their grid as a channel's videos; any other page of tiles,
+    // History, Watch later, a playlist: the other pages' tiles)
+    if (!sub) {
+        o.tiles = 'other';
+    }
+    return new FeedView(function (renew) { return keptPage(p, renew); }, texts, openTile, sub ? channelGrid(o) : o);
 }
 
 /** The page built ahead of OK on its tile (one at a time): fetched as pageAhead does once the focus has rested there,
@@ -820,6 +1075,12 @@ var builtTimer = 0;
 
 function builtKey(p: Page): string {
     return p.browseId + ' ' + (p.params || '');
+}
+
+/** The page built ahead if it is p's, as it would be made now (one made for another layout is not: the text sizes or
+ * the tile sizes changed since, layoutOf), else null */
+function builtAs(p: Page): Screen | null {
+    return built && built.key === builtKey(p) && !laidOtherwise(built.view) ? built.view : null;
 }
 
 /** What a channel's round tile knows of its channel (shown while its page loads; undefined: nothing) */
@@ -838,8 +1099,7 @@ function pageReady(p: Page, known?: KnownChannel): void {
 /** Builds page p ahead (known: as openPage), unless it is the one built; only a page that is fetched ahead (not
  * History: each showing of it asks YouTube) and that OK on the focused tile opens */
 function buildAhead(p: Page, known?: KnownChannel): void {
-    var key = builtKey(p);
-    if (built && built.key === key) {
+    if (builtAs(p)) {
         return;
     }
     dropBuilt();
@@ -847,10 +1107,11 @@ function buildAhead(p: Page, known?: KnownChannel): void {
         return;
     }
     var view = pageView(p, known);
+    view.laid = layoutOf(view);
     if (view.drawAhead) {
         stage.appendChild(view.el);
         view.drawAhead();
-        built = { key: key, view: view };
+        built = { key: builtKey(p), view: view };
     }
 }
 
@@ -921,6 +1182,8 @@ function pushPage(view: Screen): void {
     // (the screen under it stands by for a while: Back shows it at once)
     setBy(screen());
     letGo(PAGE_STAND_MS);
+    // (the layout it is made for: made for another, it goes as the sizes are set, layOutAnew)
+    view.laid = layoutOf(view);
     pages.push(view);
     // (a page built ahead is on the stage already: put there again, the TV would lay it out and draw it anew)
     if (view.el.parentNode !== stage) {
@@ -1164,9 +1427,9 @@ function logoAccount(): void {
 }
 
 /** The account signed in now (its key, '' a guest) takes its own settings (api/prefs.ts ownerIs), where they are:
- * its look, its logo, Home's row size, its start page (Subscriptions takes its layout when it shows next); its
- * language, theme or the room its text sizes give the text by tiles, where they differ, by starting the app again (true:
- * it is starting again; any other text size is drawn by its look: ui/theme.ts applyLook) */
+ * its look and its tile sizes (the screens laid out for others made anew: layOutAnew, by applyTheme), its logo, its
+ * start page (Subscriptions takes its layout when it shows next); its language, theme or the room its text sizes give the text by tiles, where they differ, by starting the
+ * app again (true: it is starting again; any other text size is drawn by its look: ui/theme.ts applyLook) */
 function ownSettings(account: string): boolean {
     // (the start page as shown: one hidden from the sidebar, its first entry)
     var was = { theme: prefs().theme, space: setSpaceKey(), startPage: startPage() };
@@ -1176,6 +1439,7 @@ function ownSettings(account: string): boolean {
     }
     forgetRecentSearches();
     forgetLooks();
+    forgetChannelCaptions();
     if (theirs.language !== language() || prefs().theme !== was.theme || setSpaceKey() !== was.space) {
         setLanguage(theirs.language);
         restartApp();
@@ -1185,28 +1449,11 @@ function ownSettings(account: string): boolean {
     // logoAccount, once the account is told)
     applyTheme(prefs().theme);
     menu.arrange(prefs().railOrder, prefs().railHidden);
-    homeAnew();
     // (the start page the account switch showed was the one leaving's)
     if (startPage() !== was.startPage && current === was.startPage && !pages.length) {
         switchSection(startPage());
     }
     return false;
-}
-
-/** Home made with another row size than the one set now: made anew (shown now: in place) */
-function homeAnew(): void {
-    var made = sections.home as FeedView | undefined;
-    if (!made || made.big === homeBig()) {
-        return;
-    }
-    var shown = current === 'home' && screen() === made;
-    if (shown) {
-        made.hide();
-    }
-    homeFresh();
-    if (shown) {
-        bring(section('home'));
-    }
 }
 
 /** Starts the app again (what it keeps across starts saved first) */
@@ -1787,7 +2034,7 @@ function pageFocused(): void {
         return;
     }
     var page = tile && tile.page || (view instanceof ChannelView ? view.focusedPage() : null);
-    if (!page || !isChannel(page) && !keepable(page) || view.opensOwn || built && built.key === builtKey(page)) {
+    if (!page || !isChannel(page) && !keepable(page) || view.opensOwn || builtAs(page)) {
         return;
     }
     pageReady(page, tile ? knownOf(tile) : undefined);
@@ -1860,6 +2107,12 @@ function screenHolds(): boolean {
     return !question.shown && !(promptMade && promptMade.shown) && !menuFocused && !own.busy && !tv.busy && !tileMenu.shown && !!s.holds && s.holds();
 }
 
+/** Pages over a section (History, a playlist, a channel) have no rail, as a page made for the preview behind Settings
+ * has none (pageBehind) */
+function drawPageClass(): void {
+    toggleClass(root, 'by-app--page', (pages.length > 0 || !!(behind && behind.page)) && !menuFocused && metrics().ways.pagesOverAll);
+}
+
 /** After every key: only one of rail and screen shows focus */
 function updateMenu(): void {
     var view = screen();
@@ -1867,8 +2120,7 @@ function updateMenu(): void {
     // As YouTube: the open rail pushes the screen right; Search has a back arrow instead of the rail
     toggleClass(root, 'by-app--rail', menuFocused);
     toggleClass(root, 'by-app--search', current === 'search' && !menuFocused);
-    // Pages over a section (History, a playlist, a channel) have no rail either
-    toggleClass(root, 'by-app--page', pages.length > 0 && !menuFocused && metrics().ways.pagesOverAll);
+    drawPageClass();
     if (view.setFocused) {
         view.setFocused(!menuFocused);
     }
@@ -1894,7 +2146,11 @@ var wasInRail = false;
 function allScreens(): Screen[] {
     var views: Screen[] = [];
     for (var s in sections) {
-        views = views.concat(sections[s], pagesOf[s] || []);
+        views.push(sections[s]);
+    }
+    // (also the pages over a section made anew later: sectionFresh drops one beside the rail's focus, its pages kept)
+    for (var p in pagesOf) {
+        views = views.concat(pagesOf[p]);
     }
     return views;
 }

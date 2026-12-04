@@ -13,7 +13,9 @@
 // screen): each tab's track of rows slides by a transform to keep the focused row in the middle, worked out from the rows'
 // fixed height (no layout read at a key; the list's height read once as the page opens); the tabs and the focused set's
 // line stay in place.
-// Styled by themes/<id>.css (by-icons, kept dark on a light page: tools/light_theme.mjs OVER).
+// Styled by themes/<id>.css: the page in the Tile size page's parts (by-tilepage: it follows the theme and the highlight,
+// each part its own focus class) with its own (by-icons); System's window kept dark, as the Text size page's models
+// (by-icons-all: tools/light_theme.mjs OVER).
 
 import { h, setShown, setText, standsBy, toggleClass, translate } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
@@ -68,10 +70,8 @@ export function tabs(): Tab[] {
     ];
 }
 
-/** A row's height and the gap under it (themes/youtube.css by-icons-set), and the room round the rows in their track
- * (by-icons-track: the focus ring's) */
+/** A row's height and the gap under it (themes/youtube.css by-icons-set) */
 var ROW_STEP = 64;
-var ROOM = 6;
 
 /** Where tab t's set chosen is among its sets (one not offered: the first) */
 function chosenAt(t: Tab): number {
@@ -122,6 +122,7 @@ export class IconPage {
     /** The focus: -1 the tabs, else a set's row; the element drawn focused */
     private at = 0;
     private focused: HTMLElement | null = null;
+    private focusedAs = '';
     private lastAt = 0;
     private restTimer = 0;
     private frame = 0;
@@ -129,11 +130,10 @@ export class IconPage {
 
     constructor(parent: HTMLElement) {
         var self = this;
-        this.el = h('div', 'by-colours by-icons');
+        this.el = h('div', 'by-tilepage by-icons');
         setShown(this.el, false);
-        var head = this.el.appendChild(h('div', 'by-colours-head')) as HTMLElement;
-        head.appendChild(h('div', 'by-colours-title', tr('Icons')));
-        this.tabBox = head.appendChild(h('div', 'by-colours-tabs')) as HTMLElement;
+        this.el.appendChild(h('div', 'by-tilepage-head', tr('Icons')));
+        this.tabBox = this.el.appendChild(h('div', 'by-tilepage-tabs')) as HTMLElement;
         this.list = this.el.appendChild(h('div', 'by-icons-list')) as HTMLElement;
         this.note = this.el.appendChild(h('div', 'by-icons-note')) as HTMLElement;
         this.all = h('div', 'by-icons-all');
@@ -176,7 +176,7 @@ export class IconPage {
         this.shown = true;
         this.tabs = tabs();
         this.tabBox.innerHTML = '';
-        this.tabEls = this.tabs.map(function (t) { return self.tabBox.appendChild(h('div', 'by-colours-tab', t.name)) as HTMLElement; });
+        this.tabEls = this.tabs.map(function (t) { return self.tabBox.appendChild(h('div', 'by-tilepage-tab', t.name)) as HTMLElement; });
         this.tabLines.open(this.tabEls);
         this.list.innerHTML = '';
         this.views = this.tabs.map(function () { return null; });
@@ -274,7 +274,7 @@ export class IconPage {
         clearTimeout(this.restTimer);
         this.tab = i;
         var t = this.tabs[i];
-        this.tabEls.forEach(function (el, n) { toggleClass(el, 'by-colours-tab--on', n === i); });
+        this.tabEls.forEach(function (el, n) { toggleClass(el, 'by-tilepage-tab--on', n === i); });
         var view = this.views[i] || (this.views[i] = this.build(t));
         standsBy(view.box, false);
         // (the sidebar's "Same as System": in the system's style chosen, which may have been set since it was drawn)
@@ -335,18 +335,21 @@ export class IconPage {
     private drawSet(): void {
         var t = this.tabs[this.tab];
         var chosen = lookPart(t.part);
-        this.rows.forEach(function (row, n) { toggleClass(row, 'by-colours--set', t.sets[n].value === chosen); });
+        this.rows.forEach(function (row, n) { toggleClass(row, 'by-icons-set--set', t.sets[n].value === chosen); });
     }
 
     /** The focus drawn where it is, the focused set's line under the list */
     private drawFocus(): void {
         var to = this.at < 0 ? this.tabEls[this.tab] : this.rows[this.at];
         if (to !== this.focused) {
+            // (each part's own focus class, as the Tile size page's: the colours made from the sheet keep off it)
+            var focus = this.at < 0 ? 'by-tilepage-tab--focused' : 'by-icons-set--focused';
             if (this.focused) {
-                toggleClass(this.focused, 'by-colours--focused', false);
+                toggleClass(this.focused, this.focusedAs, false);
             }
-            toggleClass(to, 'by-colours--focused', true);
+            toggleClass(to, focus, true);
             this.focused = to;
+            this.focusedAs = focus;
         }
         var set = this.at < 0 ? null : this.tabs[this.tab].sets[this.at];
         setText(this.note, set ? set.note : '');
@@ -360,7 +363,7 @@ export class IconPage {
         if (!view || this.at < 0 || !this.view) {
             return;
         }
-        var to = Math.round(Math.max(0, Math.min(this.rows.length * ROW_STEP + 2 * ROOM - this.view, (this.at + 0.5) * ROW_STEP + ROOM - this.view / 2)));
+        var to = Math.round(Math.max(0, Math.min(this.rows.length * ROW_STEP - this.view, (this.at + 0.5) * ROW_STEP - this.view / 2)));
         if (to !== view.scrolled) {
             view.scrolled = to;
             translate(view.track, 0, -to);

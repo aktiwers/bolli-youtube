@@ -16,14 +16,15 @@
 // Speed: built once; a key moves the focus (two class changes) or the slider's mark (a transform); the shades are
 // recoloured in the frame after a press of its own, and only once a held key stops; the app shows the colour in the
 // frame after (a press of its own) or once the keys rest (one after another: ui/colours.ts holdRest).
-// Styled by themes/<id>.css (by-colours, kept dark on a light page: tools/light_theme.mjs OVER).
+// Styled by themes/<id>.css (by-colours: dark and neutral on every look, on purpose, so it reads whatever colours are
+// tried: tools/light_theme.mjs OVER).
 
 import { h, setShown, setText, toggleClass, translate } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
 import { autoTextNow, background, inputGrey, isLight, LookPart, lookPart, ownText, SAME, setLookPart, SIDEBAR_STYLES, SIGN_PARTS, STYLES, styleCss, textOn, tryLook,
-    YOUTUBE_DARK, YOUTUBE_LIGHT } from '../ui/theme.js';
+    YOUTUBE_DARK, YOUTUBE_LIGHT, YOUTUBE_RED } from '../ui/theme.js';
 import { SIGN_COLOURS } from '../ui/highlight.gen.js';
 import { prefs, setPref } from '../api/prefs.js';
 import { holdRest, holdStep, isColour, mainColours, shade, SHADE_L, SHADE_S, shadeOf, typedColour } from '../ui/colours.js';
@@ -131,11 +132,11 @@ function highlightNow(): string {
 
 /** A value of the player's parts as a colour: 'highlight' the highlight's, 'background' the background's, '' own's */
 function colourOf(value: string, own: () => string): string {
-    return value === 'highlight' ? highlightNow() : value === 'background' ? background() : value || own();
+    return value === 'highlight' ? highlightNow() : value === 'background' ? background() :
+        value === 'progress' ? colourOf(lookPart('progressBar'), function () { return YOUTUBE_RED; }) : value || own();
 }
 
-/** YouTube's red (the bars') and the grey of its panels over a video (the comments': themes/youtube.css by-comments-panel) */
-var YOUTUBE_RED = '#ff0000';
+/** The grey of YouTube's panels over a video (the comments': themes/youtube.css by-comments-panel) */
 var PANEL_GREY = '#171717';
 
 /** One of the player's parts (the bars', the panels'): its own colour, the other part's it may take (SAME), its model */
@@ -219,6 +220,10 @@ function colourParts(): Part[] {
         // (the player's: its bars, its loading sign, its panels over a video, each shown on its model)
         playerPart('progressBar', tr('Progress bar'), [{ value: '', name: tr('YouTube\'s red') }, { value: SAME.progressBar, name: tr('Same as highlight'), same: true },
             { value: '#ffffff', name: tr('White') }], YOUTUBE_RED, 'progress'),
+        // (the bars' buffered part, under their played part: issue #9)
+        // (no opaque White beside YouTube's see-through one: their swatches look the same; any colour on the slider)
+        playerPart('progressLoaded', tr('Buffered part'), [{ value: '', name: tr('YouTube\'s white') },
+            { value: SAME.progressLoaded, name: tr('Same as progress bar'), same: true }], '#ffffff', 'progress'),
         signPart(),
         playerPart('playerPanels', tr('Player panels'), [{ value: '', name: tr('YouTube\'s grey') }, { value: SAME.playerPanels, name: tr('Same as background'), same: true },
             { value: '#000000', name: tr('Pure black') }], PANEL_GREY, 'panels')

@@ -82,10 +82,11 @@ export function debugHooks(app: DebugApp): void {
             debug.reply = { videos: s.videos.map(function (f) { return f.itag + ' ' + f.height + 'p ' + f.mime; }), audios: s.audios.length, start: !!startFormats(s), paid: s.paid || null };
         }, function (e) { debug.reply = { error: e }; });
     };
-    // formats(id): all that YouTube offers for a video, as a guest and as the account (SABR), before the app leaves any
-    // out: every field of each format but its addresses (only that it has one) and what tells nothing of its kind (its
-    // index's place, its size, length and date), and what the app keeps of them here (two requests)
-    debug.formats = function (id: string): void {
+    // formats(id, signedOnly?): all that YouTube offers for a video, as a guest and as the account (SABR), before the app
+    // leaves any out: every field of each format but its addresses (only that it has one) and what tells nothing of its
+    // kind (its index's place, its size, length and date), and what the app keeps of them here (two requests; signedOnly:
+    // the account's alone, one request: no guest's from an address YouTube asks guests there for a bot check)
+    debug.formats = function (id: string, signedOnly?: boolean): void {
         debug.reply = null;
         var out: { [how: string]: unknown } = {};
         var one = function (f: { [field: string]: unknown }): { [field: string]: unknown } {
@@ -106,7 +107,7 @@ export function debugHooks(app: DebugApp): void {
             }, function (e) { out[how + 'Error'] = e; }).then(function () { onRawFormats(null); });
         };
         forgetStreams(id);
-        ask('guest', function () { return streams(id, true); }).then(function () {
+        (signedOnly ? Promise.resolve() : ask('guest', function () { return streams(id, true); })).then(function () {
             return ask('signed', function () { return sabrStreams(id, '', true); });
         }).then(function () { debug.reply = out; });
     };

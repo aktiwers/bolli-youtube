@@ -25,9 +25,10 @@ import { FillLoader } from '../ui/fill-loader.js';
 import { homeScreen } from '../ui/home-screen.js';
 import { logo, logoRound, rowsDrawn } from '../ui/logo.js';
 import { icon } from '../ui/icons.js';
-import { metrics, RowSpacing, word } from '../ui/theme.js';
+import { metrics, RowSpacing, screenTiles, word } from '../ui/theme.js';
+import { NORMAL_TILE, TileScreen } from '../ui/tile-sizes.js';
 import { listButtons, ListStage, shuffle } from './list-stage.js';
-import { brandedRows, copied, gridLines, Paging, rowH, VideoTiles, withoutVideo } from './tiles.js';
+import { brandedRows, copied, gridLines, Paging, rowH, sizeClasses, sizeStack, VideoTiles, withoutVideo } from './tiles.js';
 import { dropped } from '../core/problems.js';
 
 /** The loading sign fills at its theme pace (~1.2 s, about when Home's rows usually arrive) */
@@ -276,6 +277,23 @@ export class FeedHost {
     filteredAs(): FilterScreen | '' {
         return this.feed.filteredAs();
     }
+
+    /** The screen whose tile sizes its rows take (FeedOptions.tiles) */
+    get tileScreen(): TileScreen | undefined {
+        return this.feed.tileScreen;
+    }
+
+    holdAsk(on: boolean): void {
+        this.feed.holdAsk(on);
+    }
+
+    freshAtOnce(): void {
+        this.feed.freshAtOnce();
+    }
+
+    askOnce(): void {
+        this.feed.askOnce();
+    }
 }
 
 /** A screen's cached rows, and a check (run once they show) whether they belong to the current account */
@@ -316,8 +334,12 @@ export interface FeedOptions {
     onButton?: (button: PageButton, view: FeedView) => void;
     /** Left margin of the rows (default: the rail's width) */
     pad?: number;
-    /** Enlarge the focused row's tiles (YouTube's Home: 480 px, the rows below shift down) */
-    big?: boolean;
+    /** The screen whose tile sizes it takes (Settings › Theme › Tile size: ui/theme.ts screenTiles, read as it is made;
+     * omitted: the theme's, none grows): its rows' and its grid's 16:9 tiles that wide, a grid as many to a line as fit
+     * and its lines as far apart as the tiles are tall; where the focused row grows, it does as YouTube's Home's (480
+     * px: the rows below shift down), a grid's focused line too. A playlist's lines, a grid of Shorts, round channel
+     * tiles, squares and posters keep their own shapes */
+    tiles?: TileScreen;
     /** Row spacing (Library's own; default: the theme's) */
     spacing?: RowSpacing;
     /** A playlist's videos were drawn while it shows (its frame's preview starts after the rest, as after a key) */
@@ -464,8 +486,12 @@ export class FeedView implements View {
     constructor(private load: (renew?: boolean) => Promise<Rows | null>, private texts: FeedTexts, private open: (video: Video, shorts?: Video[]) => void,
         private opts: FeedOptions = {}) {
         this.tiles.pad = opts.pad || 0;
-        this.tiles.big = !!opts.big;
-        this.tiles.spacing = opts.spacing || null;
+        var size = opts.tiles ? screenTiles(opts.tiles) : null;
+        this.tiles.setSize(size);
+        // (rows spaced by what it was given (Library's): their pitch grown by as much as its tiles are taller, less the
+        // room their text no longer takes)
+        var up = size ? size.tile.h - metrics().tile.h - size.less : 0;
+        this.tiles.spacing = opts.spacing ? copied(opts.spacing, { pitch: opts.spacing.pitch + up }) : null;
         this.tiles.oneChannel = !!opts.oneChannel;
         var self = this;
         this.tiles.shown = function () { return self.stack.rows; };
@@ -502,9 +528,12 @@ export class FeedView implements View {
         this.el.appendChild(this.byline);
         this.buttonsEl = h('div', 'by-page-buttons');
         this.el.appendChild(this.buttonsEl);
-        if (opts.big) {
+        // (rows whose focused one grows: their names nearer their tiles, as YouTube's Home's; not Subscriptions', whose
+        // row over its lines stands by its own measure)
+        if (size && size.grow && !opts.lines) {
             this.el.className += ' bd-page--big';
         }
+        sizeClasses(this.el, size, true, opts.tiles);
         if (opts.oneChannel) {
             this.el.className += ' bd-page--channel';
         }
@@ -537,6 +566,44 @@ export class FeedView implements View {
         });
     }
 
+    /** Made for a preview behind Settings (main.ts previewBehind: the sizes tried on the Tile size page, or the looks
+     * shown on the app): drawn from the rows it holds, nothing asked of YouTube until it is shown for itself once that
+     * is over (on: false) */
+    holdAsk(on: boolean): void {
+        this.held = on;
+    }
+
+    private held = false;
+
+    /** The rows it draws, with their tokens (null: none yet): those a screen made anew in its place takes where the
+     * store has none (takeRows) */
+    heldRows(): Rows | null {
+        return this.source;
+    }
+
+    /** Made anew behind Settings in the place of one laid out otherwise (main.ts fitBehind): rows that one held, drawn
+     * where none are stored (a guest's: none ever are), so nothing is asked of YouTube for them */
+    takeRows(rows: Rows): void {
+        this.handed = rows;
+    }
+
+    private handed: Rows | null = null;
+
+    /** Held behind Settings' preview with no rows to show (none stored): its rows asked for, once, quietly (no loading
+     * sign or status over the screen behind) */
+    askOnce(): void {
+        if (this.held && !this.asked && !this.hasRows) {
+            this.fetch(false, false, true);
+        }
+    }
+
+    /** Made anew from its stored rows as the layout changed (main.ts: the sizes set, the text sizes, a preview's screen
+     * once it is over): the fresh rows that come take their place at once, unless a key comes first (onKey), as at the
+     * app's start; its rows' next parts then follow (their tokens fresh) */
+    freshAtOnce(): void {
+        this.atOnce = true;
+    }
+
     /** rest: shown in passing (moving through the rail): fetch only after it has shown for REST_MS */
     show(rest?: boolean): void {
         this.shown = true;
@@ -551,8 +618,17 @@ export class FeedView implements View {
             this.refilter();
         }
         if (!this.asked) {
-            this.fetch(false, rest);
-        } else {
+            // (made for a preview behind Settings: the rows it holds alone)
+            if (this.held) {
+                if (!this.drawKept() && this.handed && !this.hasRows) {
+                    this.draw(this.handed);
+                    this.stale = true;
+                }
+                this.handed = null;
+            } else {
+                this.fetch(false, rest);
+            }
+        } else if (!this.held) {
             this.renewIfOld(rest);
             // (not for a screen passed by in the sidebar, nor while its rows are asked for anew)
             if (!rest && !this.loading) {
@@ -701,7 +777,7 @@ export class FeedView implements View {
             shelf.videos = lead.items.filter(function (item) { return item.id !== id; })
                 .map(function (item) { return self.tiles.video(item) as Video; }).filter(function (v) { return !!v; });
             if (shelf.videos.length) {
-                var row = this.tiles.above(shelf, (this.opts.lines as FeedLines).head);
+                var row = this.leadRow(shelf);
                 stack.replace(lead, row);
                 row.focusAt(Math.min(lead.index > gone ? lead.index - 1 : lead.index, row.count - 1));
                 stack.focusRow(stack.index);
@@ -1041,9 +1117,10 @@ export class FeedView implements View {
         this.toFirst();
     }
 
-    /** Its focused row has big tiles (opts.big: Home, if chosen) */
-    get big(): boolean {
-        return !!this.opts.big;
+    /** The screen whose tile sizes it took as it was made (opts.tiles: main.ts lays it out anew, or makes it anew, where
+     * they changed since: ui/theme.ts spaceKey) */
+    get tileScreen(): TileScreen | undefined {
+        return this.opts.tiles;
     }
 
     /** The focus on the first row, the rows back at their top (a screen laid out anew: Subscriptions' other layout) */
@@ -1362,8 +1439,10 @@ export class FeedView implements View {
             if (!quiet) {
                 setText(this.status, '');
             }
-            // Cached rows at once while these load (without a cache: the loader, if enabled)
-            if (!quiet && !this.drawKept() && this.loader && logo()) {
+            // Cached rows at once while these load (without a cache: the loader, if enabled; none over rows already
+            // drawn, as a screen made for the preview behind Settings has: fresh rows wait while those are in view, and
+            // the loader would stay over them)
+            if (!quiet && !this.hasRows && !this.drawKept() && this.loader && logo()) {
                 this.loader.show(logo(), LOADING_FILL, logoRound());
             }
         }
@@ -1444,15 +1523,28 @@ export class FeedView implements View {
      * rows spaced anew in place by the theme's sizes now (ui/theme.ts metrics), as newStack and VideoTiles space them:
      * the stack's pitch, each row's room under its tiles (a playlist's: beside them, none under), the focused row put
      * back in its place. Nothing is made anew: the tiles, their pictures and the focus stay. False for a screen spaced by
-     * what it was given when made (Subscriptions' lines, Library's rows): it is made anew instead */
+     * what it was given when made (Subscriptions' lines, Library's rows), and for one whose tiles' sizes changed since
+     * (Settings › Theme › Tile size: other tiles, other pictures): it is made anew instead */
     respace(): boolean {
-        if (this.opts.lines || this.opts.spacing) {
+        var size = this.tiles.size;
+        var now = size ? screenTiles(this.opts.tiles as TileScreen) : null;
+        if (this.opts.lines || this.opts.spacing || size && size.key !== now!.key) {
             return false;
         }
         var m = metrics();
-        this.stack.respace(this.pitch());
-        var under = this.list ? 0 : m.rows.under;
-        this.stack.rows.forEach(function (row) { row.setUnder(under, m.rows.head); });
+        // (the room under its tiles at the text sizes now: theirs, or the screen's for the text it shows)
+        this.tiles.setSize(now);
+        var pitch = this.pitch();
+        this.stack.respace(pitch);
+        // (a row that grows: the room under its grown tiles, and the rows below it as much lower: sizeStack)
+        if (now && !this.list) {
+            sizeStack(this.stack, now, pitch, m.rowsTop);
+        }
+        var under = this.list ? 0 : now ? now.under : m.rows.under;
+        var bigUnder = now && now.grow ? now.growUnder : undefined;
+        this.stack.rows.forEach(function (row) { row.setUnder(under, m.rows.head, bigUnder); });
+        // (rows whose extra height changed with the room: posters')
+        this.stack.relayOut();
         this.place();
         return true;
     }
@@ -1570,7 +1662,7 @@ export class FeedView implements View {
             grid.next = got.next;
             this.paging.setNext(got.next || '');
             if (more.length) {
-                this.addLines(this.tiles.items(this.once(more)));
+                this.addLines(this.lineItems(this.once(more)));
             }
             this.source = rows;
         }
@@ -1599,7 +1691,7 @@ export class FeedView implements View {
      * asked for where the focus is near its end, as a key there would. Fresh rows swapped in meanwhile leave the focus
      * on the tile it was on, which may be the last a row came with: nothing beside it until a key moved the focus */
     private rowAhead(): void {
-        if (this.shown && !this.covered && !document.hidden && !this.stale && !this.opts.idle && this.at === 'rows' && this.stack.row) {
+        if (this.shown && !this.held && !this.covered && !document.hidden && !this.stale && !this.opts.idle && this.at === 'rows' && this.stack.row) {
             this.paging.ahead(this.stack, true);
         }
     }
@@ -1607,7 +1699,8 @@ export class FeedView implements View {
     /** Prefetches rows ahead of the focus, only while the rows are fresh and visible (not cached rows, whose token is
      * old; not behind a video or with the app in the background) */
     private aheadInSight(): void {
-        if (this.shown && !this.covered && !document.hidden && !this.stale && !this.opts.idle) {
+        // (not held behind Settings' preview: what it drew is all it asks for)
+        if (this.shown && !this.held && !this.covered && !document.hidden && !this.stale && !this.opts.idle) {
             this.paging.ahead(this.stack, false);
         }
     }
@@ -1751,6 +1844,9 @@ export class FeedView implements View {
         self.leads = leads.length;
         self.inLines = grid && grid.feed ? {} : null;
         toggleClass(self.el, 'bd-page--list', list);
+        // (the text under the tiles: the title alone, or none (the focused one's over its picture); a playlist's lines
+        // keep theirs)
+        sizeClasses(self.el, self.tiles.size, !list, self.opts.tiles);
         self.chart = list && !!rows && !!rows.chart;
         self.playlistId = rows && rows.playlistId || '';
         toggleClass(self.el, 'bd-page--chart', self.chart);
@@ -1796,12 +1892,12 @@ export class FeedView implements View {
                 } else if (!self.fresh) {
                     self.grew(sent, next);
                 }
-                self.addLines(self.tiles.items(self.once(videos)));
+                self.addLines(self.lineItems(self.once(videos)));
                 self.more(videos);
             }, grid.feed, shorts);
             self.tiles.reset();
-            self.stack.setRows(leads.map(function (lead) { return self.tiles.above(lead, (self.opts.lines as FeedLines).head); }));
-            self.addLines(self.tiles.items(self.once(grid.videos)));
+            self.stack.setRows(leads.map(function (lead) { return self.leadRow(lead); }));
+            self.addLines(self.lineItems(self.once(grid.videos)));
         } else {
             self.paging.set(shelves, rows ? rows.next : '');
             self.stack.setRows(self.tiles.rows(shelves, true));
@@ -1884,13 +1980,15 @@ export class FeedView implements View {
     private newStack(grid: boolean): RowStack {
         var m = metrics();
         var lines = !this.list && grid ? this.opts.lines : undefined;
-        var stack = new RowStack('bd-page-content', this.pitch(grid), lines ? lines.top : m.rowsTop);
-        if (this.opts.big && !grid) {
-            stack.setBig(m.big.h - m.tile.h);
-        }
-        // A playlist's lines are short: several on screen, so more are drawn around the focus
+        var pitch = this.pitch(grid);
+        var top = lines ? lines.top : m.rowsTop;
+        var stack = new RowStack('bd-page-content', pitch, top);
+        // A playlist's lines are short: several on screen, so more are drawn around the focus; the screen's tiles as
+        // their sizes have them (views/tiles.ts sizeStack: the focused row growing, more of small ones drawn)
         if (this.list) {
-            stack.setReach(Math.ceil((LAYOUT_HEIGHT - m.list.top) / m.list.pitch) - 1);
+            stack.setReach(Math.ceil((LAYOUT_HEIGHT - m.list.top) / pitch) - 1);
+        } else if (this.tiles.size) {
+            sizeStack(stack, this.tiles.size, pitch, top);
         }
         stack.setFocused(this.focused && this.at === 'rows');
         stack.setShown(this.shown || this.kept);
@@ -1899,14 +1997,53 @@ export class FeedView implements View {
         return stack;
     }
 
-    /** The rows' pitch in the theme's sizes now: a playlist's lines, a grid's (Subscriptions': as given), else rows (grid:
-     * whether the stack is a grid's; omitted: as the screen is now) */
+    /** The rows' pitch in the theme's sizes now: a playlist's lines, a grid's (Subscriptions': as given; taller tiles'
+     * further apart), else rows (grid: whether the stack is a grid's; omitted: as the screen is now) */
     private pitch(grid?: boolean): number {
         var m = metrics();
         var lined = grid === undefined ? !!this.grid : grid;
         var lines = !this.list && lined ? this.opts.lines : undefined;
-        return this.list ? m.list.pitch : lines ? lines.pitch : lined ? m.gridPitch + (this.shortGrid ? m.short.h - m.grid.h : 0) :
-            this.opts.spacing ? this.opts.spacing.pitch : rowH();
+        var size = this.tiles.size;
+        if (this.list) {
+            // (its lines' pictures and text scaled with the screen's tiles: Settings › Theme › Tile size)
+            return size ? size.listPitch : m.list.pitch;
+        }
+        // (a grid's lines of tiles under YouTube's own size, Shorts' too: as close as their gap across, under their text
+        // (Settings › Theme › Tile size))
+        if (lined && size && size.tile.w < NORMAL_TILE) {
+            return (this.shortGrid ? size.short.h : size.tile.h) + size.under + size.gap;
+        }
+        // (closer by the room the text under the screen's tiles no longer takes)
+        var less = size ? size.less : 0;
+        return lines ? lines.pitch + this.linesGrown() - less : lined ? m.gridPitch + this.grown() - less :
+            this.tiles.spacing ? this.tiles.spacing.pitch : rowH(this.tiles.shape(), this.tiles.layout());
+    }
+
+    /** How much further apart Subscriptions' lines stand than given (opts.lines): their big tiles' extra height */
+    private linesGrown(): number {
+        return this.shortGrid ? 0 : this.grown();
+    }
+
+    /** A row above Subscriptions' lines (Shelf.feed): its tiles under its name, in the screen's size (Settings › Theme ›
+     * Tile size), its height grown with them where the lines' is not (Shorts' lines) */
+    private leadRow(shelf: Shelf): TileRow {
+        var up = this.tiles.shape().h - metrics().grid.h - this.linesGrown();
+        return this.tiles.above(shelf, (this.opts.lines as FeedLines).head, up);
+    }
+
+    /** How much taller a grid's tiles are than the theme's grid tiles (Shorts', or the screen's: opts.tiles; less:
+     * smaller ones, the lines that much closer) */
+    private grown(): number {
+        var m = metrics();
+        var size = this.tiles.size;
+        return this.shortGrid ? (size ? size.short.h : m.short.h) - m.grid.h : size ? size.tile.h - m.grid.h : 0;
+    }
+
+    /** A grid's tiles for videos, their pictures for the widest the screen's tiles show (opts.tiles; a playlist's lines
+     * and Shorts: their own) */
+    private lineItems(videos: Video[]): TileItem[] {
+        var size = this.tiles.size;
+        return this.tiles.items(videos, !this.list && !this.shortGrid && size ? size.px : 0);
     }
 
     /** Appends tiles to a grid: fills the last line, then adds new lines */
@@ -1914,9 +2051,14 @@ export class FeedView implements View {
         var m = metrics();
         // A playlist: one per line right of its side column, text beside the image (the theme's bd-page--list)
         // (Shorts: upright, more to a line)
-        var shape = this.list ? m.list.tile : this.shortGrid ? m.short : m.grid;
-        var layout = this.list ? copied(m.rows, { pad: m.list.left, under: 0, rowGap: m.list.pitch - m.list.tile.h }) : m.rows;
-        var perLine = this.list ? 1 : Math.max(1, Math.floor((LAYOUT_WIDTH - m.rows.pad - m.page.right + m.rows.gap) / (shape.w + m.rows.gap)));
+        var size = this.tiles.size;
+        var shape = this.list ? (size ? size.listTile : m.list.tile) : this.shortGrid ? (size ? size.short : m.short) : size ? size.tile : m.grid;
+        // (the focused line grows where the screen's focused row does)
+        var grow = !this.list && !this.shortGrid && size && size.grow || undefined;
+        // (the screen's tiles their gap and the room for their text, Shorts the theme's gap and that room)
+        var layout = this.list ? copied(m.rows, { pad: m.list.left, under: 0, rowGap: this.pitch() - shape.h }) :
+            size ? copied(m.rows, { gap: size.gap, under: size.under }) : m.rows;
+        var perLine = this.list ? 1 : Math.max(1, Math.floor((LAYOUT_WIDTH - m.rows.pad - m.page.right + layout.gap) / (shape.w + layout.gap)));
         // A playlist's numbers before its videos (Settings › Rank numbers): their places, one video to a line
         var numbers = prefs().listNumbers;
         if (this.list && (numbers === 'all' || numbers === 'charts' && this.chart)) {
@@ -1929,7 +2071,8 @@ export class FeedView implements View {
         if (last && fill > 0) {
             last.append(items.slice(0, fill));
         }
-        this.stack.addAll(gridLines(items.slice(fill), perLine, shape, layout, this.shortGrid ? 'short' : undefined));
+        this.stack.addAll(gridLines(items.slice(fill), perLine, shape, layout, this.shortGrid ? 'short' : undefined, grow, grow ? size!.growUnder : undefined,
+            !this.list && !this.shortGrid && size ? size.px : 0));
     }
 
     /** Of videos, those a screen's own grid does not show yet (Shelf.feed: a part may repeat what an earlier one had),
@@ -1962,7 +2105,7 @@ export class FeedView implements View {
         if (this.list) {
             translate(this.heading, 0, m.list.title);
             translate(this.buttonsEl, 0, 0);
-            translate(this.stack.el, 0, m.list.top - Math.max(0, this.stack.top - m.list.pitch));
+            translate(this.stack.el, 0, m.list.top - Math.max(0, this.stack.top - this.pitch()));
             this.showStage();
             return;
         }
@@ -1974,8 +2117,10 @@ export class FeedView implements View {
             translate(this.stack.el, 0, m.page.gridTop - this.stack.top);
             return;
         }
-        // Below the search bar, which stays above the rows (as on YouTube's Home); slightly higher with a big row
-        var y = m.rowsTop + (this.bar ? m.searchBarSpace : 0) - (this.opts.big ? m.bigUp : 0) - this.stack.top;
+        // Below the search bar, which stays above the rows (as on YouTube's Home); slightly higher with a big row (a
+        // grid has none: newStack)
+        var grows = !!this.tiles.size && !!this.tiles.size.grow;
+        var y = m.rowsTop + (this.bar ? m.searchBarSpace : 0) - (grows && !this.grid ? m.bigUp : 0) - this.stack.top;
         // A grid's first line below its heading (untitled: as close as a row's tiles to its title)
         var named = !!this.headingText.textContent || this.tabPills.count > 0;
         translate(this.stack.el, 0, this.grid ? y + (named ? m.gridHead : m.rows.head) : y);

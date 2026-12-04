@@ -59,6 +59,10 @@ export class Cast {
     private told = nothingTold();
     /** The phone is told the volume once the watch page's button rests (a held key: one message) */
     private volumeTimer = 0;
+    /** The subtitles a phone chose since it connected (setSubtitlesTrack): the track as it named it, whether they are
+     * on (false: its Off since), and the video they were last put on (null: no phone has chosen: the TV's own choice
+     * rules). They go with the phone's list from video to video (carrySubtitles) */
+    private phoneTrack: { id: string; fields: Fields; on: boolean } | null = null;
     /** The phone's last commands (names, with their volume fields), for diagnosis on the TV */
     heard: string[] = [];
 
@@ -70,6 +74,7 @@ export class Cast {
         var self = this;
         this.lounge.onCommand = function (name, fields) { self.command(name, fields); };
         player.onChange = function () { self.changed(); };
+        player.onCaptionPicked = function () { self.pickedOnTv(); };
         player.onVolume = function () {
             clearTimeout(self.volumeTimer);
             if (self.remotes) {
@@ -154,6 +159,10 @@ export class Cast {
                 this.phones = known || {};
                 this.castUnlisted = false;
                 this.remotes = known ? Object.keys(known).length > 0 : /REMOTE_CONTROL/.test(f.devices || '');
+                // (no phone left, one gone without a word: its subtitles were its own choice)
+                if (!this.remotes) {
+                    this.phoneTrack = null;
+                }
                 this.tellAll();
                 break;
             case 'remoteDisconnected':
@@ -163,12 +172,18 @@ export class Cast {
                     delete this.phones[f.id];
                     this.remotes = Object.keys(this.phones).length > 0 || this.castUnlisted;
                 }
+                // (its subtitles were its own choice: the next videos are the TV's again)
+                if (!this.remotes) {
+                    this.phoneTrack = null;
+                }
                 break;
             case 'remoteConnected':
                 if (f.id) {
                     this.phones[f.id] = true;
                 }
                 this.remotes = true;
+                // (a phone that connects says its subtitles itself, if it has them on)
+                this.phoneTrack = null;
                 toast(f.name ? tr('{1} is connected to Bolli YouTube', f.name) : tr('A phone is connected to Bolli YouTube'), 'check');
                 this.tellAll();
                 break;
@@ -260,9 +275,21 @@ export class Cast {
                 this.tellAutoplay();
                 break;
             case 'setSubtitlesTrack':
-                // No languageCode: the phone only asks (the current choice stays); '' turns subtitles off
-                if (f.languageCode !== undefined) {
+                // A language: that track, kept as the phone names it (told back so: tellSubtitles). None: Off, once a
+                // phone has chosen subtitles since it connected (its Off is the video's id alone: seen on the TV,
+                // 2026-12-04); before that it is the phone's own state, told by itself as it connects (up to three
+                // times in a video's first seconds), and the subtitles the TV chose (Settings', a channel's) stay.
+                // '' is Off always
+                var playing = now ? now.id : '';
+                if (f.languageCode) {
+                    this.phoneTrack = { id: playing, fields: trackOf(f), on: true };
                     p.chooseCaption(f.languageCode);
+                } else if (f.languageCode === '' || this.phoneTrack) {
+                    if (this.phoneTrack) {
+                        this.phoneTrack.id = playing;
+                        this.phoneTrack.on = false;
+                    }
+                    p.chooseCaption('');
                 }
                 this.tellSubtitles();
                 break;
@@ -432,6 +459,7 @@ export class Cast {
         if (!this.remotes) {
             return;
         }
+        this.carrySubtitles(now.id);
         if (now.id !== this.told.id) {
             this.nowPlaying();
             this.tellList();
@@ -537,9 +565,43 @@ export class Cast {
         this.lounge.send('onVolumeChanged', { volume: String(this.player.volumeLevel), muted: String(this.player.volumeMuted) });
     }
 
+    /** The subtitles a phone chose go on to the next video of its list (id), Off as well: the phone does not say them
+     * again as it switches videos and shows them as they were (seen on the TV, 2026-12-04; YouTube's TV app keeps them
+     * so). Chosen as the video starts: kept with it while its streams are away (the player's chooseCaption). A video
+     * picked on the TV starts with the TV's own */
+    private carrySubtitles(id: string): void {
+        var chosen = this.phoneTrack;
+        if (chosen && chosen.id !== id && this.queue) {
+            chosen.id = id;
+            this.player.chooseCaption(chosen.on ? chosen.fields.languageCode : '');
+        }
+    }
+
+    /** Subtitles chosen on the TV (the remote's button, the player's menu): the last choice rules, so a phone's ends
+     * here: no longer put on its next video, and its button told Off (the TV's own are told as none: tellSubtitles) */
+    private pickedOnTv(): void {
+        if (this.phoneTrack) {
+            this.phoneTrack = null;
+            if (this.remotes) {
+                this.tellSubtitles();
+            }
+        }
+    }
+
+    /** The phone is told the subtitles showing in the words it named them with: told a language alone it takes them
+     * for none and says Off back a second later (seen on the TV, 2026-12-04: its button then stood at Off over
+     * subtitles that showed). Subtitles no phone named for this video (the TV's own choice) are told as none: the
+     * phone's button shows what a phone chose, and its first press names them */
     private tellSubtitles(): void {
         var now = this.player.now;
-        this.lounge.send('onSubtitlesTrackChanged', { videoId: now ? now.id : '', languageCode: this.player.captionLanguage });
+        var id = now ? now.id : '';
+        var language = this.player.captionLanguage;
+        var named = this.phoneTrack;
+        // (the phone's choice in force on this video: one made on the TV since ended it, pickedOnTv; the language
+        // showing may be a kin of the one named, en-GB for en)
+        var told: Fields = language && named && named.on && named.id === id ? trackOf(named.fields) : { languageCode: '' };
+        told.videoId = id;
+        this.lounge.send('onSubtitlesTrackChanged', told);
     }
 }
 
@@ -554,6 +616,18 @@ export function launchParams(given: unknown): { contentTarget?: unknown; target?
     } catch (e) {
         return null;
     }
+}
+
+/** A subtitle track as a phone names it (setSubtitlesTrack's fields: its language, vss_id, format, names…), without
+ * the video and the phone's own subtitle style */
+function trackOf(f: Fields): Fields {
+    var out: Fields = {};
+    for (var name in f) {
+        if (name !== 'videoId' && name !== 'style') {
+            out[name] = f[name];
+        }
+    }
+    return out;
 }
 
 /** A query string's decoded fields */

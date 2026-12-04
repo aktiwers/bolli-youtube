@@ -531,7 +531,8 @@ export class ShortsView {
         }
     }
 
-    /** The remote's or a phone's commands the screen takes (Next, Previous, Like, Comments); false: the player's */
+    /** The remote's or a phone's commands the screen takes (Next, Previous, Like, Comments, Save to playlist); false: the
+     * player's */
     act(action: string): boolean {
         if (action === 'next' || action === 'previous') {
             this.step(action === 'next' ? 1 : -1, false);
@@ -546,6 +547,13 @@ export class ShortsView {
                 (this.commentsMade as CommentsView).close();
             } else {
                 this.press('comments');
+            }
+        } else if (action === 'saveTo') {
+            // (the Short's own playlists to save it to, as its More menu's Save to playlist: no watch page here)
+            // (none yet, the Shorts still asked for: nothing to save, and not the video before's watch page)
+            var short = this.current;
+            if (short) {
+                openSaveTo(this.panel(), short.id, false);
             }
         } else {
             return false;

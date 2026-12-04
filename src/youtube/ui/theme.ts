@@ -12,14 +12,16 @@ import { h } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { Prefs, prefs, setPref, setPrefs } from '../api/prefs.js';
 import { contrast, fromLinear, hsl, luminance, mix, rgb, toHsl, toLinear } from './colours.js';
-import { BUTTON_RULES, HIGHLIGHT_RULES, INPUT_RULES, PANEL_RULES, PROGRESS_RULES, RAIL_TEXT_RULES, SIGN_RULES, TEXT_RULES, WHO_FONT, WHO_RULES } from './highlight.gen.js';
+import { BUTTON_RULES, HIGHLIGHT_RULES, INPUT_RULES, LOADED_RULES, PANEL_RULES, PROGRESS_RULES, RAIL_TEXT_RULES, SIGN_RULES, TEXT_RULES, WHO_FONT, WHO_RULES } from './highlight.gen.js';
 import { ICON_STYLES, setIconStyle, setRailSet } from './icons.js';
 import { CoverBox } from './picture-light.js';
 import { logoValue, showLogo, tryLogo } from './logo.js';
 import { RAIL_SETS } from './rail-icons.js';
 import { LOADING_SIGNS } from './signs.js';
-import { keptSizes, kindRules, posterRules, sameSizes, sizeIn, TEXT_KINDS, TextSizes, tileSpace } from './text-sizes.js';
+import { besideText, CHIPS_SMALLEST, DETAILS_SMALLEST, keptSizes, kindRules, LABELS_SMALLEST, largestOf, posterRules, sameSizes, sizeIn, SMALLEST, TEXT_KINDS,
+    TextSizes, tileLines, tileSpace } from './text-sizes.js';
 import { TileLayout, TileShape } from './tile-row.js';
+import { growFactor, keptTiles, NORMAL_TILE, readTiles, sizeOf, textFactor, tileGap, TILE_SCREENS, TileScreen, tileShape, TileSizes, TileText } from './tile-sizes.js';
 
 export interface Metrics {
     /** Left rail: width (where screens start), first entry's top, entry spacing, bottom entry's top; in edit mode (every
@@ -42,10 +44,10 @@ export interface Metrics {
     libraryStep: number;
     /** "Who's watching?": account spacing */
     whoStep: number;
-    /** Tiles: Home's big first row, other rows */
-    big: TileShape;
-    /** With a big focused row (Home), rows start this much higher (heading closer to its tiles) */
+    /** With a focused row that grows (Settings › Theme › Tile size), rows start this much higher (heading closer to its
+     * tiles) */
     bigUp: number;
+    /** Tiles of rows (Settings › Theme › Tile size gives each screen its own: ui/tile-sizes.ts) */
     tile: TileShape;
     /** A page grid (History, a playlist): as many per line as fit between the margins */
     grid: TileShape;
@@ -95,11 +97,12 @@ export interface RowSpacing {
     taller: number;
 }
 
-/** homeBig: Home's focused row uses big tiles; pagesOverAll: pages hide the rail (back arrow, Left does not open it);
+/** bigTiles: the theme's focused rows may grow (Settings › Theme › Tile size's Focused row grows: screenTiles);
+ * pagesOverAll: pages hide the rail (back arrow, Left does not open it);
  * lowerCounts: "14k views" as the TV app writes it; words: replacements for YouTube's labels ("CC": "Subtitles");
  * ages: unit words for short ages ("2y ago": "2 yr ago"), singular and plural (absent: as YouTube has them) */
 export interface ThemeWays {
-    homeBig: boolean;
+    bigTiles: boolean;
     pagesOverAll: boolean;
     lowerCounts: boolean;
     words: { [youtube: string]: string };
@@ -125,6 +128,208 @@ export function themed(s: string): string {
 export function word(s: string): string {
     var mine = metrics().ways.words[s];
     return mine !== undefined ? tr(mine) : s;
+}
+
+/** The topic screens (main.ts BROWSE; Library not among them: it is one of the other pages) */
+export var TOPICS = ['gaming', 'podcasts', 'music', 'movies', 'sports'];
+
+/** A screen's 16:9 tiles as Settings › Theme › Tile size gives them (ui/tile-sizes.ts): their shape, the focused row's
+ * where it grows (null: it does not; none where the theme's rows do not: ThemeWays.bigTiles), the widest of them (px:
+ * the pictures' size, api/feed.ts thumbnail), the gap between two (tileGap), the text under them (text) and the room it
+ * takes (under, at the text sizes shown: the rows' own less `less`; none: no room at all), the three as a key, and with
+ * the room for the text the layout a screen of them is made for (layout: spaceKey) */
+export interface ScreenTiles {
+    tile: TileShape;
+    grow: TileShape | null;
+    px: number;
+    gap: number;
+    text: TileText;
+    under: number;
+    less: number;
+    key: string;
+    /** The layout a screen of these tiles is made for: the room for the text by tiles (room), key and under (spaceKey) */
+    layout: string;
+    room: string;
+    /** How the text by them is scaled from Text size's (ui/tile-sizes.ts textFactor), and the tiles' titles' and
+     * details' px so (tileTextRules) */
+    factor: number;
+    titles: number;
+    details: number;
+    /** The same of a focused row while it grows (as the tiles' where its text does not grow with it, or it does not
+     * grow), and the room under its tiles then (the rows below it that much lower too: views/tiles.ts sizeStack) */
+    growFactor: number;
+    growTitles: number;
+    growDetails: number;
+    growUnder: number;
+    /** The other shapes of tiles, each the theme's scaled by the tiles' width over 352 (scaledShape): Shorts' upright
+     * ones, squares (and round channels), game boxes, Movies' posters and the focused one wide; and squares and game
+     * boxes in a focused row that grows, by the width it grows to (null: it does not grow; Shorts and posters keep
+     * theirs then: a row of them is another height, and a poster grows wide as it is focused) */
+    short: TileShape;
+    square: TileShape;
+    game: TileShape;
+    poster: TileShape;
+    posterWide: TileShape;
+    growSquare: TileShape | null;
+    growGame: TileShape | null;
+    /** A playlist page's lines (Other pages): the picture scaled with the tiles, and their pitch, as much closer, and
+     * apart enough for their text beside the picture (scaled as the tiles' text) where it is taller */
+    listTile: TileShape;
+    listPitch: number;
+    /** A row of posters' height under its name: the posters and the room the theme leaves under them, scaled (its
+     * 16:9 tiles' and their text's at YouTube's size: 316 + 10 = 198 + 128) */
+    posterRoom: number;
+}
+
+/** shape scaled by r (the tiles' width over YouTube's 352), in whole px; at 1 the shape itself */
+export function scaledShape(shape: TileShape, r: number): TileShape {
+    return r === 1 ? shape : { w: Math.round(shape.w * r), h: Math.round(shape.h * r) };
+}
+
+/** The tile sizes shown on the app in place of the ones set while the Tile size page changes them (kept string; null:
+ * none), and the screen whose sizes Home shows meanwhile ('' its own; 'all': All's), standing in for one that is not at
+ * hand behind the page (views/tile-size-page.ts, main.ts onBehind) */
+var tilesTried: string | null = null;
+var tilesAs: TileScreen | 'all' | '' = '';
+/** The sizes shown, as last read, and the string they were read from */
+var tilesRead: { value: string; sizes: TileSizes } | null = null;
+
+/** The tile sizes shown: those tried, else those set (read once for each string: another empties tilesMade) */
+function shownTiles(): TileSizes {
+    var value = tilesTried !== null ? tilesTried : prefs().tileSizes;
+    if (!tilesRead || tilesRead.value !== value) {
+        tilesRead = { value: value, sizes: readTiles(value) };
+    }
+    return tilesRead.sizes;
+}
+
+/** What screens' tiles are made from (makeTiles), as they were for tilesMade and for the rules last written
+ * (writeTileText): the sizes shown, the screen Home stands for, the room and the text sizes shown, the theme and whether
+ * its rows grow */
+interface TilesStamp {
+    value: string;
+    as: string;
+    room: string;
+    titles: number;
+    details: number;
+    theme: Theme | null;
+    grows: boolean;
+}
+var madeStamp: TilesStamp = { value: '', as: '', room: '', titles: 0, details: 0, theme: null, grows: false };
+var writtenStamp: TilesStamp = { value: '', as: '', room: '', titles: 0, details: 0, theme: null, grows: false };
+
+/** Whether stamp is as what tiles are made from now; else it is made so (true: it was already) */
+function stamped(stamp: TilesStamp): boolean {
+    shownTiles();
+    var value = tilesRead!.value;
+    var grows = metrics().ways.bigTiles;
+    if (stamp.value === value && stamp.as === tilesAs && stamp.room === spaceRoom && stamp.titles === spaceTitles && stamp.details === spaceDetails &&
+        stamp.theme === current && stamp.grows === grows) {
+        return true;
+    }
+    stamp.value = value;
+    stamp.as = tilesAs;
+    stamp.room = spaceRoom;
+    stamp.titles = spaceTitles;
+    stamp.details = spaceDetails;
+    stamp.theme = current;
+    stamp.grows = grows;
+    return false;
+}
+
+/** Each screen's tiles as made for the sizes shown (screenTiles), emptied where what they are made from changed
+ * (madeStamp) */
+var tilesMade: { [screen: string]: ScreenTiles } = {};
+
+/** screen's tiles as shown now (read as a screen is made or the rail moves to it: made once for the sizes shown, no
+ * garbage at a key) */
+export function screenTiles(screen: TileScreen): ScreenTiles {
+    if (!stamped(madeStamp)) {
+        tilesMade = {};
+    }
+    var sizes = tilesRead!.sizes;
+    return tilesMade[screen] || (tilesMade[screen] = makeTiles(sizes, screen === 'home' && tilesAs ? tilesAs : screen));
+}
+
+/** screen's tiles as set, whatever is tried (Search, whose results never stand behind the Tile size page: those that
+ * come during a try are drawn in the sizes set; made anew at each call, as results come) */
+export function setScreenTiles(screen: TileScreen): ScreenTiles {
+    return tilesTried === null && !tilesAs ? screenTiles(screen) : makeTiles(readTiles(prefs().tileSizes), screen);
+}
+
+/** The tiles of screen (or All: 'all') in sizes, at the text sizes shown */
+function makeTiles(sizes: TileSizes, screen: TileScreen | 'all'): ScreenTiles {
+    var size = sizeOf(sizes, screen);
+    var grow = size.grow && metrics().ways.bigTiles ? tileShape(size.grow) : null;
+    // (the text by the tiles at Text size's sizes times the tiles' factor, and a focused row's as it grows, each a whole
+    // px within its kind's sizes, the details never under their floor; the room under the tiles at those sizes: all
+    // their text; the title alone: its line and its margin over it; none: no room)
+    var shown = shownSizes();
+    var rows = metrics().rows.under;
+    var was = tileLines(shown);
+    var at = function (factor: number): { titles: number; details: number; under: number; scaled: TextSizes } {
+        var scaled = keptSizes(shown);
+        scaled.titles = scaledPx(shown, 'titles', factor, SMALLEST);
+        scaled.details = scaledPx(shown, 'details', factor, DETAILS_SMALLEST);
+        var lines = tileLines(scaled);
+        var under = size.text === 'n' ? 0 : size.text === 't' ? TITLE_MARGIN + lines.title : rows + 2 * (lines.title - was.title) + 2 * (lines.line - was.line);
+        return { titles: scaled.titles, details: scaled.details, under: under, scaled: scaled };
+    };
+    var factor = textFactor(size);
+    var own = at(factor);
+    var grown = grow ? growFactor(size) : 0;
+    var big = grow ? grown === factor ? own : at(grown) : own;
+    var key = size.w + (grow ? 'g' + grow.w : '') + size.text + size.follow;
+    var m = metrics();
+    var r = size.w / NORMAL_TILE;
+    var list = scaledShape(current!.metrics.list.tile, r);
+    var g = grow ? grow.w / NORMAL_TILE : 0;
+    return { tile: tileShape(size.w), grow: grow, px: grow ? grow.w : size.w, gap: tileGap(size.w), text: size.text, under: own.under,
+        less: rows - own.under, key: key, layout: spaceRoom + ' ' + key + ' ' + own.under + ' ' + big.under, room: spaceRoom, factor: factor, titles: own.titles,
+        details: own.details, growFactor: grow ? grown : factor, growTitles: big.titles, growDetails: big.details, growUnder: big.under,
+        short: scaledShape(m.short, r), square: scaledShape(m.square, r), game: scaledShape(m.game, r), poster: scaledShape(m.poster, r),
+        posterWide: scaledShape(m.posterWide, r), growSquare: g ? scaledShape(m.square, g) : null, growGame: g ? scaledShape(m.game, g) : null,
+        posterRoom: Math.round((current!.metrics.tile.h + current!.metrics.rows.under) * r), listTile: list,
+        listPitch: Math.round(current!.metrics.list.pitch * r) + Math.max(0, besideText(own.scaled) - list.h) };
+}
+
+/** kind's size in shown scaled by factor: a whole px within the kind's sizes, never under least */
+function scaledPx(shown: TextSizes, kind: string, factor: number, least: number): number {
+    return Math.max(least, Math.min(largestOf(kind), Math.round(sizeIn(shown, kind) * factor)));
+}
+
+/** The margin over a tile's title (themes/youtube.css .bd-tile-title: kept at its size whatever the text's) */
+var TITLE_MARGIN = 16;
+
+/** Shows the tile sizes value (a kept string) on the app without setting them, Home in the sizes of as ('' its own) where
+ * that screen is not at hand behind the page, or the ones set again (null); laid out in the frame after the next, as
+ * text sizes tried are (showTextSize: the screen behind Settings made anew for them, main.ts onTextSize) */
+export function tryTileSizes(value: string | null, as?: TileScreen | 'all' | ''): void {
+    var tried = value === null ? null : keptTiles(value);
+    var by: TileScreen | 'all' | '' = tried === null ? '' : as || '';
+    if (tried === tilesTried && by === tilesAs) {
+        return;
+    }
+    tilesTried = tried;
+    tilesAs = by;
+    if (tried !== null) {
+        triedNow = true;
+    }
+    applyLookSoon();
+}
+
+/** The screen behind Settings is another (main.ts tilesBehind): laid out for what is tried in the frame after the next,
+ * as a try is (showTextSize tells it once, with what is tried by then, as for a try: onTextSize's behind) */
+export function layBehindSoon(): void {
+    relayBehind = true;
+    applyLookSoon();
+}
+
+var relayBehind = false;
+
+/** Whether tile sizes are tried now (tryTileSizes) */
+export function tilesTrying(): boolean {
+    return tilesTried !== null;
 }
 
 /** Where Subscriptions shows its channels: a column at the side (YouTube's TV app) or a row at the top (its phone
@@ -169,6 +374,8 @@ export function applyTheme(id: string): Theme {
 /** Settings › Theme › Colours › Background's own two: YouTube's dark page (the theme's stylesheet as it is) and its light one (the
  * theme's light stylesheet, made by tools/light_theme.mjs) */
 export var YOUTUBE_DARK = '#0f0f0f';
+/** YouTube's red: its bars' (Settings › Theme › Colours › Progress bar's own) */
+export var YOUTUBE_RED = '#ff0000';
 export var YOUTUBE_LIGHT = '#ffffff';
 
 /** Settings › Theme's parts a look is made of, each a colour ('' its own: the background YouTube's dark, the sidebar as
@@ -185,14 +392,14 @@ export var YOUTUBE_LIGHT = '#ffffff';
  * and third colour (SIGN_PARTS: '' the sign's own), the panels' over a video ('' YouTube's greys); besides a colour, the
  * bars and the sign 'highlight' (the highlight's colour), the panels 'background' (the background's: SAME) */
 export type LookPart = 'background' | 'sidebar' | 'highlight' | 'text' | 'inputs' | 'buttons' | 'inputsStyle' | 'buttonsStyle' | 'font' | 'icons' | 'railIcons' | 'backgroundStyle' |
-    'sidebarStyle' | 'sidebarText' | 'logo' | 'startSign' | 'progressBar' | 'signColour' | 'signColour2' | 'signColour3' | 'playerPanels';
+    'sidebarStyle' | 'sidebarText' | 'logo' | 'startSign' | 'progressBar' | 'progressLoaded' | 'signColour' | 'signColour2' | 'signColour3' | 'playerPanels' | 'tileSizes';
 
 /** The loading sign's colours, its first (its main) to its third (ui/highlight.gen.ts SIGN_COLOURS: as many as a sign has) */
 export var SIGN_PARTS: LookPart[] = ['signColour', 'signColour2', 'signColour3'];
 
 /** The parts that may be another part's colour besides one of their own, and the word for it */
-export var SAME: { [part: string]: string } = { progressBar: 'highlight', signColour: 'highlight', signColour2: 'highlight', signColour3: 'highlight',
-    playerPanels: 'background' };
+export var SAME: { [part: string]: string } = { progressBar: 'highlight', progressLoaded: 'progress', signColour: 'highlight', signColour2: 'highlight',
+    signColour3: 'highlight', playerPanels: 'background' };
 
 /** The styles a background can have besides solid (Settings › Theme › Colours), each a still picture made from its
  * colour (styleCss); the sidebar's, the inputs' and the buttons': those that stay right stretched open or on a small
@@ -253,6 +460,9 @@ export function fontFaces(id: string): string {
  * has it, the loading sign one of ui/spinner.ts LOADING_SIGNS; '' for anything else (its own; the logo and the loading
  * sign: not named) */
 function valueOf(part: string, value: string | undefined): string {
+    if (part === 'tileSizes') {
+        return value ? keptTiles(value) || NAMED_DEFAULT : '';
+    }
     if (part === 'logo') {
         return logoValue(value);
     }
@@ -283,6 +493,16 @@ function valueOf(part: string, value: string | undefined): string {
  * Logo, Loading spinner) is the account's own and takes the look's place on top (setLookPart). One's own look (Custom) and
  * a saved one name the ones shown: they bring them back */
 export var ON_TOP: { [part: string]: 'lookLogo' | 'lookSign' } = { logo: 'lookLogo', startSign: 'lookSign' };
+
+/** The parts a look sets only where it names them, leaving them as they are where it names none (every built-in look):
+ * the tile sizes (Settings › Theme › Tile size: choosing Paper keeps one's sizes). A saved look and one's own (Custom)
+ * name them as they were (lookParts: the default too, as NAMED_DEFAULT), and bring them back; a look matches whatever
+ * they are where it names none (matchingLook). A whole look tried does not try them (tryWholeLook: no screen is laid out
+ * anew as the focus goes from look to look) */
+export var KEPT: { [part: string]: boolean } = { tileSizes: true };
+
+/** The default tile sizes as a look names them ('' in a look: none named) */
+var NAMED_DEFAULT = 'a352';
 
 /** A part as set ('' its own); the logo and the loading sign as in force: the look's on top, else the account's own
  * (the player's sign: player/own-player.ts) */
@@ -456,7 +676,7 @@ function backgroundRules(color: string, light: boolean, style: string, picture: 
     var channels = (n >> 16 & 255) + ', ' + (n >> 8 & 255) + ', ' + (n & 255);
     var ring = ownText(light);
     // (and the Shorts screen's pieces over its video's corners, so they round it in the page's background whatever it is)
-    var bars = '.by-search-top, .by-langs, .by-feed-top, .by-question, .by-channel-top, .by-shortcuts, .by-subs-top, .by-page-top, ' +
+    var bars = '.by-search-top, .by-langs, .by-feed-top, .by-question, .by-channel-top, .by-shortcuts, .by-subs-top, .by-page-top, .by-tilepage, ' +
         '.by-settings-backdrop, .by-shorts-corner';
     // (a style: the bars over the screens' tops and the pages over the app show the same picture as the page under
     // them, pinned to the screen, so no band shows where they are; measured on the TV, 2026-11-16: Home's walk no
@@ -551,6 +771,15 @@ function channelsOf(color: string): string {
 function progressRules(color: string): string {
     return PROGRESS_RULES.replace(/\$P(?:@([\d.]+))?/g, function (all: string, alpha: string) {
         return alpha ? 'rgba(' + channelsOf(color) + ', ' + alpha + ')' : color;
+    }) + '\n';
+}
+
+/** Settings › Theme › Colours › Buffered part: the bars' buffered stretch (the player's and the watch page's, and the
+ * Colours page's model of them: made from the stylesheet, highlight.gen.ts LOADED_RULES) in color, see-through as the
+ * sheet's white where seeThrough (the bars' colour: Same as progress bar), else as chosen */
+function loadedRules(color: string, seeThrough: boolean): string {
+    return LOADED_RULES.replace(/\$L(?:@([\d.]+))?/g, function (all: string, alpha: string) {
+        return alpha && seeThrough ? 'rgba(' + channelsOf(color) + ', ' + alpha + ')' : color;
     }) + '\n';
 }
 
@@ -650,12 +879,12 @@ function shifted(color: string, by: number): string {
  * or body had it restyle the whole page at every change (1153 elements, ~50 ms on the TV, 2026-11-16). The page's
  * own colour and the font: pageLook */
 var partStyles: HTMLStyleElement[] = [];
-var rulesOf = ['', '', '', '', '', '', '', '', '', '', ''];
+var rulesOf = ['', '', '', '', '', '', '', '', '', '', '', ''];
 /** The parts' style elements in the page's order: the inputs' (5) and the buttons' (6) before the highlight's (3), which
- * draws their focus; the player's after them all, the bars' (7), the panels' (8: what of theirs the highlight draws, a
+ * draws their focus; the player's after them all, the bars' (7) and their buffered part's (11), the panels' (8: what of theirs the highlight draws, a
  * side panel's focused line, left to it where one is chosen: panelRules) and the pointer's hover on them (10: panelHover)
  * and the loading sign's (9) */
-var STYLE_ORDER = [0, 1, 2, 5, 6, 3, 4, 7, 8, 10, 9];
+var STYLE_ORDER = [0, 1, 2, 5, 6, 3, 4, 7, 11, 8, 10, 9];
 
 /** The rules of part i (partStyles' order), made by make ('' none) when its key ('' none) is not the one they were
  * made from */
@@ -833,6 +1062,11 @@ export function applyLook(): void {
     var progress = shown('progressBar');
     var bar = progress === SAME.progressBar ? lit : progress;
     setRules(7, bar, function () { return progressRules(bar); });
+    // (their buffered part: its own colour, else the bars' see-through, else the stylesheet's see-through white)
+    var loadedPart = shown('progressLoaded');
+    var same = loadedPart === SAME.progressLoaded;
+    var loaded = same ? bar || YOUTUBE_RED : loadedPart;
+    setRules(11, loaded ? loaded + (same ? ' see-through' : '') : '', function () { return loadedRules(loaded, same); });
     var panels = shown('playerPanels');
     var panel = panels === SAME.playerPanels ? color : panels;
     setRules(8, panel ? panel + (focus ? ' lit' : '') : '', function () { return panelRules(panel, !!focus); });
@@ -876,7 +1110,7 @@ function fillNewParts(): void {
     }
     var look = LOOKS.filter(function (l) {
         return !!l.parts.inputs && LOOK_PARTS.every(function (part) {
-            return NEW.indexOf(part) >= 0 || !!ON_TOP[part] || lookPart(part) === valueOf(part, l.parts[part]);
+            return NEW.indexOf(part) >= 0 || !!ON_TOP[part] || !!KEPT[part] || lookPart(part) === valueOf(part, l.parts[part]);
         });
     })[0];
     if (look) {
@@ -946,6 +1180,9 @@ export function tryWholeLook(parts: { [part: string]: string } | null): void {
     }
     wholeTried = !!parts;
     LOOK_PARTS.forEach(function (part) {
+        if (KEPT[part]) {
+            return;
+        }
         if (parts) {
             trying[part] = parts[part] || '';
         } else {
@@ -973,7 +1210,25 @@ export function tryTextSizes(sizes: TextSizes | null): void {
     if (sizes !== null) {
         triedNow = true;
     }
+    // (the room as the sizes shown now give it at once: a screen made before the frame that draws them (one shown as
+    // Settings hides) is laid out for it, not for the one tried before)
+    takeRoom();
     applyLookSoon();
+}
+
+/** The room for the text by tiles (space, its key, the metrics and tiles made with it) as the text sizes shown give it,
+ * where that is another (showTextSize writes their rules in the frame after the next) */
+function takeRoom(): void {
+    if (!current) {
+        return;
+    }
+    var room = tileSpace(shownSizes(), current.metrics.list.tile.h);
+    var key = roomKey(room);
+    if (key !== spaceRoom) {
+        space = room;
+        spaceRoom = key;
+        spaced = null;
+    }
 }
 
 /** Whether text sizes are tried now (tryTextSizes) */
@@ -1074,7 +1329,7 @@ export var MINE = 'mine';
 
 /** Every part a look sets (the ones it does not name to their own: '', but ON_TOP's) */
 export var LOOK_PARTS: LookPart[] = ['background', 'sidebar', 'highlight', 'text', 'inputs', 'buttons', 'inputsStyle', 'buttonsStyle', 'font', 'icons', 'railIcons', 'backgroundStyle',
-    'sidebarStyle', 'sidebarText', 'progressBar', 'signColour', 'signColour2', 'signColour3', 'playerPanels', 'logo', 'startSign'];
+    'sidebarStyle', 'sidebarText', 'progressBar', 'progressLoaded', 'signColour', 'signColour2', 'signColour3', 'playerPanels', 'tileSizes', 'logo', 'startSign'];
 
 /** A saved look's id: this and when it was saved */
 export var SAVED = 'saved:';
@@ -1099,9 +1354,14 @@ export function lookOf(id: string): Look {
 
 /** The parts as set now, each by name ('' its own; the background none: YouTube's dark; the logo and the loading sign
  * always named, as shown: the look's on top, else the account's own) */
-export function lookParts(): { [part: string]: string } {
+export function lookParts(own?: boolean): { [part: string]: string } {
     var parts: { [part: string]: string } = {};
-    LOOK_PARTS.forEach(function (part) { parts[part] = part === 'background' ? background() : lookPart(part); });
+    LOOK_PARTS.forEach(function (part) {
+        // (own: one's own look (Custom) names none of KEPT)
+        if (!(own && KEPT[part])) {
+            parts[part] = part === 'background' ? background() : KEPT[part] ? valueOf(part, prefs()[part] || NAMED_DEFAULT) : lookPart(part);
+        }
+    });
     return parts;
 }
 
@@ -1117,6 +1377,13 @@ export function setLook(parts: { [part: string]: string }, also?: Partial<Prefs>
     }
     LOOK_PARTS.forEach(function (part) {
         var top = ON_TOP[part];
+        if (KEPT[part]) {
+            // (named: as kept, NAMED_DEFAULT and anything broken '', the default)
+            if (parts[part]) {
+                all[part] = keptTiles(parts[part]);
+            }
+            return;
+        }
         all[top || part] = top ? valueOf(part, parts[part]) : parts[part] || '';
     });
     setPrefs(all as Partial<Prefs>);
@@ -1144,6 +1411,11 @@ export function matchingLook(): string {
         var named = 0;
         var same = LOOK_PARTS.every(function (part) {
             var value = valueOf(part, look.parts[part]);
+            if (KEPT[part]) {
+                // (named as they are: that look rather than one that names none)
+                named += value ? 1 : 0;
+                return !value || value === now[part];
+            }
             if (ON_TOP[part]) {
                 if (value === on[part]) {
                     named++;
@@ -1161,13 +1433,32 @@ export function matchingLook(): string {
     return at;
 }
 
+/** parts without those a look sets only where it names them (KEPT): one's own look (Custom) keeps the tile sizes as
+ * they are, as a built-in look does; only a saved look carries them */
+function customParts(parts: { [part: string]: string }): { [part: string]: string } {
+    var out: { [part: string]: string } = {};
+    for (var part in parts) {
+        if (!KEPT[part]) {
+            out[part] = parts[part];
+        }
+    }
+    return out;
+}
+
+/** One's own look (Custom), as kept (keepCustom), without what it no longer carries (KEPT: one kept by an older build
+ * named the tile sizes); null: none */
+export function customLook(): { [part: string]: string } | null {
+    var kept = prefs().customLook;
+    return kept ? customParts(kept) : null;
+}
+
 /** After a part was set: a look that is none of the looks is kept as the account's Custom, to come back to after
  * trying another (Settings › Theme › Theme) */
 export function keepCustom(): void {
     if (matchingLook()) {
         return;
     }
-    var now = lookParts();
+    var now = lookParts(true);
     if (JSON.stringify(now) !== JSON.stringify(prefs().customLook)) {
         setPref('customLook', now);
     }
@@ -1282,9 +1573,10 @@ export function metrics(): Metrics {
 }
 
 /** The room the text by tiles takes beyond the stylesheet's own at the text sizes shown (ui/text-sizes.ts tileSpace),
- * and the titles', the lines' and the rows' names' sizes it was worked out for; the room shown and the one set when the screens were laid
- * out last (null before the first look is applied); what lays the screens out anew when it changes (main.ts; behind:
- * only the screen behind Settings, as text sizes are tried) */
+ * and the titles', the lines' and the rows' names' sizes it was worked out for; the layout shown and the one set when
+ * the screens were laid out last, each that room and the tile sizes (Settings › Theme › Tile size) as a key (null
+ * before the first look is applied); what lays the screens out anew when either changes (main.ts; behind: only the
+ * screen behind Settings, as text or tile sizes are tried) */
 interface Room {
     under: number;
     beside: number;
@@ -1294,18 +1586,23 @@ var space: Room = { under: 0, beside: 0, head: 0 };
 var spaceTitles = 0;
 var spaceDetails = 0;
 var spaceRows = 0;
-var laidShown: Room | null = null;
-var laidSet: Room | null = null;
+var laidShown: string | null = null;
+var laidSet: string | null = null;
 var textAnew: ((behind: boolean) => void) | null = null;
 
 export function onTextSize(fn: (behind: boolean) => void): void {
     textAnew = fn;
 }
 
-/** The room the text by tiles takes at the text sizes shown, as a key (the same: the screens' rows stand as they are) */
-export function spaceKey(): string {
-    return roomKey(space);
+/** The layout a screen is made for, as a key (the same: its rows stand as they are): the room the text by tiles takes
+ * at the text sizes shown, and its tiles' sizes as shown (screen: the screen whose sizes it takes; none: a screen of no
+ * such tiles, or Search, which takes them with its next results) */
+export function spaceKey(screen?: TileScreen): string {
+    return screen ? screenTiles(screen).layout : spaceRoom;
 }
+
+/** The room as a key (roomKey: kept as space changes) */
+var spaceRoom = '0 0 0';
 
 /** The room the text by tiles takes at the text sizes set, as a key (an account's: main.ts ownSettings) */
 export function setSpaceKey(): string {
@@ -1340,10 +1637,115 @@ function writeKind(kind: string, px: number): void {
     kindStyles[kind].textContent = css;
 }
 
+/** The text by the tiles of each screen whose tiles scale it (Settings › Theme › Tile size: ScreenTiles.titles, details,
+ * factor; and a focused row's as it grows: grow*, under its bd-row--big), as rules under the screen's class
+ * (views/tiles.ts sizeClasses: bd-tiles--<screen>), in one style element written only where they changed:
+ * tileTextRules. Written as the sizes, the text sizes or the theme change (showTextSize), never at a key: a key toggles
+ * the classes it toggles anyway (the growing row's), and the text of the two rows changing is laid out with them */
+var tileTextStyle: HTMLStyleElement | null = null;
+var tileTextCss = '';
+var writtenSearch: ScreenTiles | null = null;
+
+/** The tile sizes set, as kept (read once for each string stored) */
+var setRead = { value: '', kept: '' };
+function setKept(): string {
+    var value = prefs().tileSizes;
+    if (value !== setRead.value) {
+        setRead = { value: value, kept: keptTiles(value) };
+    }
+    return setRead.kept;
+}
+
+/** The tiles Search's results were drawn in (views/search.ts: they take new sizes with the next results; null: none
+ * drawn), its text's rules written for them, not for the sizes set since (Save on the Tile size page left the results
+ * drawn as they were: their text kept its size with their room) */
+var searchDrawn: ScreenTiles | null = null;
+
+/** Search's results were drawn in tiles: its text's rules as theirs (written where they changed) */
+export function searchDrawnIn(tiles: ScreenTiles): void {
+    if (tiles !== searchDrawn) {
+        searchDrawn = tiles;
+        if (current) {
+            writeTileText(shownSizes());
+        }
+    }
+}
+
+/** The tiles Search's text is written for: those its results were drawn in, while that was at the room for the text now
+ * (else the sizes set: its results are made anew for another room) */
+function searchTiles(): ScreenTiles {
+    return searchDrawn && searchDrawn.room === spaceRoom ? searchDrawn : setScreenTiles('search');
+}
+
+function writeTileText(shown: TextSizes): void {
+    // (nothing they are made from changed, Search's results drawn as they were: as written; a look applied, e.g.)
+    if (stamped(writtenStamp) && writtenSearch === searchDrawn) {
+        return;
+    }
+    writtenSearch = searchDrawn;
+    var css = '';
+    for (var i = 0; i < TILE_SCREENS.length; i++) {
+        var screen = TILE_SCREENS[i];
+        // (Search's results in the sizes they were drawn in: searchTiles)
+        var t = screen === 'search' ? searchTiles() : screenTiles(screen);
+        var scope = '.bd-tiles--' + screen + ' ';
+        // (a Movies row's focused wide poster as much shorter or taller than the theme's: its words from its foot up)
+        var drop = current!.metrics.posterWide.h - t.posterWide.h;
+        css += tileTextRules(scope, t.factor, 1, t.titles, t.details, sizeIn(shown, 'titles'), sizeIn(shown, 'details'), shown, drop);
+        if (t.grow) {
+            css += tileTextRules(scope + '.bd-row--big ', t.growFactor, t.factor, t.growTitles, t.growDetails, t.titles, t.details, shown, 0);
+        }
+    }
+    if (css === tileTextCss) {
+        return;
+    }
+    tileTextCss = css;
+    tileTextStyle = tileTextStyle || document.head.appendChild(h('style')) as HTMLStyleElement;
+    tileTextStyle.textContent = css;
+}
+
+/** The rules of text by tiles scaled by factor to titles and details px, each under scope, where they are not those
+ * that stand (wasFactor, titles px, details px: under the scope's own, or Text size's): the kinds' rules (ui/text-sizes.ts
+ * kindRules), a Movies row's focused poster's words with them (posterRules), the chips' text never under its floor
+ * (CHIPS_SMALLEST, its pill scaled to it), and the length and LIVE on the pictures scaled from the stylesheet's 16 px on
+ * 22, never under LABELS_SMALLEST on 18 */
+function tileTextRules(scope: string, factor: number, wasFactor: number, titles: number, details: number, wasTitles: number, wasDetails: number,
+    shown: TextSizes, drop: number): string {
+    var css = '';
+    if (titles !== wasTitles) {
+        css += kindRules('titles', titles, true);
+    }
+    if (details !== wasDetails) {
+        css += kindRules('details', details, true);
+        // (the chips' text: the details' scaled from 14 px on 20 with 5 px either side, never under its floor)
+        var k = details / 16;
+        var chip = Math.max(CHIPS_SMALLEST, Math.round(14 * k));
+        css += '.bd-tile-chip { font-size: ' + chip + 'px; line-height: ' + Math.max(chip + 4, Math.round(20 * k)) + 'px; padding: 0 ' +
+            Math.max(3, Math.round(5 * k)) + 'px; }\n';
+    }
+    if (titles !== wasTitles || details !== wasDetails || drop) {
+        var scaled = keptSizes(shown);
+        scaled.titles = titles;
+        scaled.details = details;
+        css += posterRules(scaled, true, drop);
+    }
+    var label = labelPx(factor);
+    if (label !== labelPx(wasFactor)) {
+        var box = Math.max(LABELS_SMALLEST + 6, Math.round(22 * factor));
+        css += '.bd-tile-label { font-size: ' + label + 'px; height: ' + box + 'px; line-height: ' + box + 'px; }\n';
+    }
+    return css.replace(/^(?=.)/gm, scope);
+}
+
+/** The length's and LIVE's px on the pictures of tiles whose text is scaled by factor (the stylesheet's 16) */
+function labelPx(factor: number): number {
+    return Math.max(LABELS_SMALLEST, Math.round(16 * factor));
+}
+
 /** The text sizes given to the page: each kind's rules where its size changed (writeKind), the poster's, the room by
- * tiles with them (metrics). A change of that room after the first lays the screens out anew: the screen behind
- * Settings alone where only a try changed it (the others stay laid out in the sizes set), all where the sizes set
- * changed */
+ * tiles with them (metrics). A change of that room or of the tile sizes after the first lays the screens out anew: the
+ * screen behind Settings alone where only a try changed it (the others stay laid out in the sizes set), all where the
+ * sizes set changed */
 function showTextSize(): void {
     var shown = shownSizes();
     for (var i = 0; i < TEXT_KINDS.length; i++) {
@@ -1362,25 +1764,27 @@ function showTextSize(): void {
             posterStyle = posterStyle || document.head.appendChild(h('style')) as HTMLStyleElement;
             posterStyle.textContent = poster;
         }
-        space = tileSpace(shown, current!.metrics.list.tile.h);
-        spaced = null;
+        takeRoom();
     }
-    var set = sizesTried ? tileSpace(prefs().textSizes, current!.metrics.list.tile.h) : space;
-    if (sameRoom(laidShown, space) && sameRoom(laidSet, set)) {
+    writeTileText(shown);
+    var setTiles = setKept();
+    var set = roomKey(sizesTried ? tileSpace(prefs().textSizes, current!.metrics.list.tile.h) : space) + ' ' + setTiles;
+    var shownNow = spaceRoom + ' ' + (tilesTried !== null ? tilesTried : setTiles) + ' ' + tilesAs;
+    var relay = relayBehind;
+    relayBehind = false;
+    if (laidShown === shownNow && laidSet === set) {
+        if (relay && textAnew) {
+            textAnew(true);
+        }
         return;
     }
-    var first = !laidShown;
-    var behind = sameRoom(laidSet, set);
-    laidShown = space;
+    var first = laidShown === null;
+    var behind = laidSet === set;
+    laidShown = shownNow;
     laidSet = set;
     if (!first && textAnew) {
         textAnew(behind);
     }
-}
-
-/** Whether room a (null: none yet) is b */
-function sameRoom(a: Room | null, b: Room): boolean {
-    return !!a && a.under === b.under && a.beside === b.beside && a.head === b.head;
 }
 
 /** A theme's sizes with the text by tiles taking more room (space), made once for each: the rows', the grids' and

@@ -37,6 +37,7 @@ import { liveNow } from '../api/channel.js';
 import { dearrowOn, dearrowPicture, dearrowTitle, dearrowWait } from '../api/dearrow.js';
 import { dots, Ended, Page, PlaylistInfo, thumbnail, thumbnailFallback, Video } from '../api/feed.js';
 import { CAPTION_SIZES, ChoiceSetting, Prefs, prefs, setNames, setPref } from '../api/prefs.js';
+import { captionsFor, channelCaptions, chooseCaptions } from '../api/channel-captions.js';
 import { keyName, wakeKey } from '../api/shortcuts.js';
 import { holdScript } from '../api/player-script.js';
 import { Replays, replays } from '../api/replays.js';
@@ -628,6 +629,9 @@ export class OwnPlayer {
     volumeMuted = false;
     /** The watch page's button or Settings › Playback › Volume changed the volume (the phone is told) */
     onVolume: () => void = function () { return undefined; };
+    /** The viewer chose subtitles on the TV (the remote's button, the player's menu: keepCaption): a phone's own choice
+     * ends there (cast.ts) */
+    onCaptionPicked: () => void = function () { return undefined; };
     /** The video's volume for that level (0-1: setVolume), and the preview's fade out (0: none) */
     private volume = 1;
     /** The level Settings › Playback › Volume had when the player last took it (takeVolume: as it is made, so a level
@@ -1772,9 +1776,10 @@ export class OwnPlayer {
         }, FADE_STEP_MS) as unknown as number;
     }
 
-    /** The subtitle language ('' off) */
+    /** The subtitle language ('' off): the one showing, else the one kept for a video whose streams are away
+     * (chooseCaption: shown once they come) */
     get captionLanguage(): string {
-        return this.caption ? this.caption.language : '';
+        return this.caption ? this.caption.language : this.want && this.want.captionLanguage || '';
     }
 
     /** Show subtitles in a language ('' off; uploaded tracks first) */
@@ -1912,6 +1917,9 @@ export class OwnPlayer {
             case 'saveLater':
                 this.saveLater();
                 break;
+            case 'saveTo':
+                this.saveTo();
+                break;
             case 'playlist':
                 this.showList();
                 break;
@@ -1950,20 +1958,38 @@ export class OwnPlayer {
     }
 
     /** Subtitles on (the language chosen last, else the app's, else the first) or off (on: else the next language, Off
-     * after the last); the choice is the next videos' too, as in the player's settings (off: the language is kept for
-     * the next on) */
+     * after the last); the choice is the next videos' too, as in the player's settings, or its channel's (keepCaption;
+     * off: the language is kept for the next on) */
     private stepCaption(onOff: boolean): void {
         var all = this.streams ? captionList(this.streams) : [];
         if (!all.length) {
             toast(tr('This video has no subtitles'), 'subtitles');
             return;
         }
-        this.captionsWere = prefs().captions || this.captionsWere;
+        this.captionsWere = captionsFor((this.streams as Streams).channelId) || this.captionsWere;
         var c = onOff ? (this.caption ? null : captionIn(all, this.captionsWere || language()) || all[0]) :
             all[all.indexOf(this.caption as Caption) + 1] || null;
         this.setCaption(c);
-        setPref('captions', c ? captionCode(c) : '');
-        toast(c ? c.name : tr('Subtitles off'), 'subtitles');
+        this.keepCaption(c, true);
+    }
+
+    /** The subtitles chosen in the player (c; null off) kept for the next videos: the channel's with Subtitles per
+     * channel on (api/channel-captions.ts), said so where that changed; else every next video's, or this video's alone
+     * (said where told: the remote's button) */
+    private keepCaption(c: Caption | null, told?: boolean): void {
+        var s = this.streams;
+        // (the channel's name as Settings will list it: a reply by SABR names none, the watch page's details do)
+        var d = this.watch.details;
+        var name = s && s.channel || this.want && this.want.channel || d && d.channel || '';
+        var how = chooseCaptions(s ? s.channelId : '', name, c ? captionCode(c) : '');
+        if (how === 'channel') {
+            toast(c ? tr('{1} for this channel', c.name) : tr('Subtitles off for this channel'), 'subtitles');
+        } else if (how === 'default') {
+            toast(tr('This channel follows your default again'), 'subtitles');
+        } else if (told) {
+            toast(c ? c.name : tr('Subtitles off'), 'subtitles');
+        }
+        this.onCaptionPicked();
     }
 
     /** The next audio track (the original and the dubs, round) */
@@ -2057,6 +2083,18 @@ export class OwnPlayer {
             this.openWatch();
             this.watch.openComments();
         }
+    }
+
+    /** The playlists to save the video to, over it (the watch page's Save: by the video's id, its details not waited
+     * for; issue #9). Only once the watch page is this video's: a start's first turn still has the one before's id
+     * (setVideo comes a turn later), whose list it would open */
+    private saveTo(): void {
+        if (!this.want || this.watch.id !== this.want.id) {
+            this.noDetails();
+            return;
+        }
+        this.openWatch();
+        this.watch.savePanel();
     }
 
     /** Adds the video to Watch later (once a start: again, it says so) */
@@ -4876,14 +4914,15 @@ export class OwnPlayer {
         } }, { label: tr('Size'), under: prefs().captionSize + ' %', stay: true, action: function () {
             self.sizing(true);
             panel.push(tr('Subtitle size'), function () { return self.sizeLines(); }, -1, function () { self.sizing(false); });
-        } }, { label: tr('Off'), chosen: !this.caption, back: true, action: function () {
-            self.setCaption(null);
-            setPref('captions', '');
         } }];
-        all.forEach(function (c) {
-            lines.push({ label: c.name, chosen: self.caption === c, back: true, action: function () {
+        // (the chosen line says so where it is its channel's own choice: Subtitles per channel)
+        var own = this.streams ? channelCaptions(this.streams.channelId) : null;
+        [null as Caption | null].concat(all).forEach(function (c) {
+            var chosen = self.caption === c;
+            var mark = chosen && own === (c ? captionCode(c) : '') ? tr('remembered for this channel') : undefined;
+            lines.push({ label: c ? c.name : tr('Off'), under: mark, chosen: chosen, back: true, action: function () {
                 self.setCaption(c);
-                setPref('captions', captionCode(c));
+                self.keepCaption(c);
             } });
         });
         if (!all.length) {
@@ -5915,13 +5954,15 @@ export function startOf(asked: Promise<Streams>, id: string, t: number): Promise
 /** Subtitles for want: in the language a phone chose while its streams were away, else those chosen for it (a
  * returning video), else the last chosen language if the video has it */
 function captionFor(s: Streams, want: Want): Caption | null {
+    // (its channel's own with Subtitles per channel on: api/channel-captions.ts)
+    var wish = captionsFor(s.channelId);
     // (none asked for: the list is not made; with a video's translations it held a start's thread 10-30 ms)
-    if (want.caption === undefined && !want.captionLanguage && !prefs().captions) {
+    if (want.caption === undefined && !want.captionLanguage && !wish) {
         return null;
     }
     var all = captionList(s);
     return want.captionLanguage ? captionIn(all, want.captionLanguage) :
-        want.caption !== undefined ? all.filter(function (one) { return one.name === want.caption; })[0] || null : captionIn(all, prefs().captions);
+        want.caption !== undefined ? all.filter(function (one) { return one.name === want.caption; })[0] || null : captionIn(all, wish);
 }
 
 /** The language that choosing c sets for the next videos: a translation's code as YouTube names it ("zh-Hant",

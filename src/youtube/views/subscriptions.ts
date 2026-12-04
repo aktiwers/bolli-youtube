@@ -600,7 +600,8 @@ export class SubscriptionsView extends FeedHost implements View {
     private showSoon(own?: boolean, drawn?: boolean): void {
         clearTimeout(this.listTimer);
         clearTimeout(this.askTimer);
-        if (this.shown) {
+        // (held behind Settings' preview: no channel's list made or asked for)
+        if (this.shown && !this.held) {
             this.listTimer = setTimeout(this.rested, this.chosen && !drawn ? LIST_REST_MS : READY_MS) as unknown as number;
             // (videos drawn already ask for themselves once they have grown old: nothing ahead of them)
             if (own && this.chosen && !drawn) {
@@ -672,6 +673,8 @@ export class SubscriptionsView extends FeedHost implements View {
             });
         }, texts, this.open, {
             lines: this.listLines, idle: true, oneChannel: true, filter: 'subsChannel', onDrawn: function () { self.drawn(view); },
+            // (its tiles as the screen's: Settings › Theme › Tile size)
+            tiles: this.tileScreen,
             onPart: function (videos) { ofChannel(videos, name); },
             // The channel's list as it was last seen, else its videos the list above has already: in sight at once,
             // YouTube's list of the channel laid against them when it comes
@@ -685,6 +688,9 @@ export class SubscriptionsView extends FeedHost implements View {
             }
         });
         view.setFocused(false);
+        if (this.held) {
+            view.holdAsk(true);
+        }
         this.rowsBox.appendChild(view.el);
         this.views.push(made);
         if (this.views.length > VIEWS) {
@@ -727,11 +733,7 @@ export class SubscriptionsView extends FeedHost implements View {
 
     /** "All"'s videos in sight again and every channel's list closed (another layout, another account), at once */
     private toAll(): void {
-        var self = this;
-        clearTimeout(this.listTimer);
-        clearTimeout(this.askTimer);
-        clearTimeout(this.feedTimer);
-        this.views.splice(0).forEach(function (v) { self.close(v.view); });
+        this.closeLists();
         this.chosen = this.left = null;
         this.entering = false;
         if (this.inSight !== this.feed) {
@@ -740,6 +742,34 @@ export class SubscriptionsView extends FeedHost implements View {
                 this.feed.show();
             }
         }
+    }
+
+    /** Shown behind Settings' preview (main.ts previewBehind): its videos and every channel's list drawn from what they
+     * hold, nothing asked of YouTube (on), no channel's list shown anew meanwhile; or as itself again */
+    holdAsk(on: boolean): void {
+        this.held = on;
+        this.feed.holdAsk(on);
+        this.views.forEach(function (v) { v.view.holdAsk(on); });
+    }
+
+    private held = false;
+
+    /** Closed for good (main.ts makes it anew: its tiles' size or the text's room changed): its timers stopped, each
+     * channel's list and its videos closed, late replies dropped */
+    destroy(): void {
+        clearTimeout(this.restTimer);
+        this.closeLists();
+        this.gen++;
+        this.feed.destroy();
+    }
+
+    /** Every channel's list closed, and the timers that would show or ask for one stopped */
+    private closeLists(): void {
+        var self = this;
+        clearTimeout(this.listTimer);
+        clearTimeout(this.askTimer);
+        clearTimeout(this.feedTimer);
+        this.views.splice(0).forEach(function (v) { self.close(v.view); });
     }
 
     /** A channel's list was drawn: if it is the one in sight, its heading has its handle now, and Right or OK that

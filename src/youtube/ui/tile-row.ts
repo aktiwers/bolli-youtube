@@ -48,6 +48,11 @@ export interface TileItem {
     labelIcon?: string;
     /** Its place in a playlist, shown before it (bd-tile-rank; views/videos.ts: Settings › Rank numbers) */
     rank?: string;
+    /** Its title as shown, made from title the first time its tile is built (DeArrow's tidying: views/tiles.ts; a tile
+     * never built costs none), then gone; the same function for every item (no closure for each) */
+    titleOf?: (item: TileItem) => string;
+    /** Its title is a name (a game's): one word too long for the tile ends in an ellipsis (a round one's too) */
+    name?: boolean;
 }
 
 export interface TileShape {
@@ -87,15 +92,24 @@ export interface TileRowOptions {
     /** Left/Right stop at the ends instead of wrapping (a grid line) */
     noWrap?: boolean;
     /** The row never slides: all its tiles are in view (a grid line, which reaches nearer the screen's edge than a
-     * sliding row stops at: the last tile of a line would else slide it, and the grid's lines stand unevenly) */
+     * sliding row stops at: the last tile of a line would else slide it, and the grid's lines stand unevenly); in its
+     * bigShape it slides as a row does (its tiles grown past the screen's edge) */
     still?: boolean;
     /** Spacing (default: LAYOUT) */
     layout?: TileLayout;
     /** A line under the heading, and a round icon before it (sized by the theme: bd-row-subtitle, bd-row-icon) */
     subtitle?: string;
     icon?: string;
+    /** The width its tiles were made for, their pictures' (Settings › Theme › Tile size: views/tiles.ts; 0: YouTube's) */
+    px?: number;
+    /** Its tiles' height with what they need under them beyond the 16:9 tiles' (a row of posters, views/tiles.ts; 0:
+     * none): its extra height made anew from it as the room under the tiles changes (setUnder) */
+    ownRoom?: number;
     /** Tile shape while this is the stack's focused row (setBig); omitted: always shape */
     bigShape?: TileShape;
+    /** The room for the text under its tiles meanwhile, where their text grows with them (Settings › Theme › Tile size);
+     * omitted: the layout's */
+    bigUnder?: number;
     /** Shape of the focused tile while the row is active: it shows its wideImage at the margin and the tiles after
      * it shift right (bd-row--wide; the theme lays its text over it); omitted: all tiles share one shape */
     wideShape?: TileShape;
@@ -322,6 +336,17 @@ export class TileRow {
         return this.options.extraHeight || 0;
     }
 
+    /** The width its tiles were made for (TileRowOptions.px) */
+    get px(): number {
+        return this.options.px || 0;
+    }
+
+    /** Its tiles end short of the screen's edge by more than one tile (small tiles: Settings › Theme › Tile size, and
+     * fewer than they need to fill it; views/tiles.ts Paging.fill asks for more) */
+    get unfilled(): boolean {
+        return this.items.length * this.step < LAYOUT_WIDTH - this.layout.pad + this.step;
+    }
+
     /** The row has a bigShape (setBig enlarges it) */
     get canBig(): boolean {
         return !!this.options.bigShape;
@@ -354,10 +379,19 @@ export class TileRow {
     /** The room under the tiles for their text another height, and over them for the row's name (head; Settings › Theme
      * › Text size: views/videos.ts respace), in place: the strip that much taller, the title of a tile without lines with
      * it, the name's box as tall as the head; nothing else is laid anew */
-    setUnder(under: number, head: number): void {
+    setUnder(under: number, head: number, bigUnder?: number): void {
         var l = this.layout;
-        // (a row without a name keeps its own head)
+        // (a row without a name keeps its own head; one that grows, the room under its grown tiles: bigUnder)
         head = this.title ? head : l.head;
+        // (a row of posters: as tall as they are, whatever the 16:9 tiles' text takes: its extra height with the room)
+        if (this.options.ownRoom) {
+            this.options.extraHeight = (this.options.extraHeight || 0) + l.under - under;
+        }
+        var big = this.options.bigShape && bigUnder !== undefined && bigUnder !== this.options.bigUnder;
+        if (big) {
+            this.options.bigUnder = bigUnder;
+            this.strip.style.height = this.stripHeight() + 'px';
+        }
         if (under === l.under && head === l.head) {
             return;
         }
@@ -379,7 +413,8 @@ export class TileRow {
 
     /** The strip's height: its tiles (a wide one's, the tallest), the room under them, the room above them */
     private stripHeight(): number {
-        return Math.max(this.shape.h, this.options.wideShape ? this.options.wideShape.h : 0) + this.layout.under + ROOM_ABOVE;
+        var big = this.shape !== this.options.shape && this.options.bigUnder !== undefined;
+        return Math.max(this.shape.h, this.options.wideShape ? this.options.wideShape.h : 0) + (big ? this.options.bigUnder! : this.layout.under) + ROOM_ABOVE;
     }
 
     /** screens: screens of images kept from the margin (0: none, the row is
@@ -472,7 +507,7 @@ export class TileRow {
 
     /** Gives a tile another title, and image with its fallback (none: the same), for the same video (e.g. DeArrow's);
      * an unbuilt tile gets them when built */
-    retitle(id: string, title: string, image?: string, fallback?: string): void {
+    retitle(id: string, title: string | ((item: TileItem) => string), image?: string, fallback?: string): void {
         var self = this;
         this.eachTile(id, function (item, tile, index) {
             var swap = !!image && item.image !== image;
@@ -480,9 +515,17 @@ export class TileRow {
                 item.image = image as string;
                 item.fallback = fallback;
             }
-            item.title = title;
+            // (a title to be made: made now for a tile built, else as its tile is first built)
+            if (typeof title === 'function' && !tile) {
+                item.titleOf = title;
+                return;
+            }
+            item.title = typeof title === 'function' ? title(item) : title;
+            item.titleOf = undefined;
             if (tile) {
-                setText(tile.el.querySelector('.bd-tile-title') as HTMLElement, title);
+                var el = tile.el.querySelector('.bd-tile-title') as HTMLElement;
+                setText(el, item.title);
+                toggleClass(el, 'bd-tile-title--word', oneWord(item));
                 if (swap && tile.hasImage) {
                     setPicture(tile.img, self.picture(index), item.fallback);
                 }
@@ -555,6 +598,10 @@ export class TileRow {
         var tile = this.tiles[index];
         if (!tile) {
             var item = this.items[index];
+            if (item.titleOf) {
+                item.title = item.titleOf(item);
+                item.titleOf = undefined;
+            }
             tile = buildTile(item, this.shape, this.layout.under);
             tile.el.style.position = 'absolute';
             tile.el.style.left = this.left(index) + 'px';
@@ -674,7 +721,7 @@ export class TileRow {
         var room = LAYOUT_WIDTH - 2 * this.layout.pad;
         var wide = this.options.wideShape;
         var max = Math.max(0, this.items.length * this.step - this.layout.gap - room + (wide ? wide.w - this.shape.w : 0));
-        var first = this.options.still ? 0 : Math.max(0, this.focusIndex - this.home);
+        var first = this.options.still && this.shape === this.options.shape ? 0 : Math.max(0, this.focusIndex - this.home);
         while (first > 0 && (first - 1) * this.step >= max) {
             first--;
         }
@@ -722,6 +769,12 @@ function sizeTile(tile: Tile, shape: TileShape, round: boolean): void {
     }
 }
 
+/** A round tile's or a game's name of one word: on one line, ending in an ellipsis where it is too long for its tile
+ * (bd-tile-title--word; a title that wraps would cut such a word mid-letter) */
+function oneWord(item: TileItem): boolean {
+    return (!!item.round || !!item.name) && !/\s/.test(item.title);
+}
+
 function buildTile(item: TileItem, shape: TileShape, textH: number): Tile {
     var el = h('div', item.round ? 'bd-tile bd-tile--round' : 'bd-tile');
     (item.stack || []).forEach(function (color, i) {
@@ -743,7 +796,7 @@ function buildTile(item: TileItem, shape: TileShape, textH: number): Tile {
         more.appendChild(h('div', 'bd-tile-more-count', item.more));
         frame.appendChild(more);
     }
-    var title = h('div', 'bd-tile-title', seeAll ? '' : item.title);
+    var title = h('div', !seeAll && oneWord(item) ? 'bd-tile-title bd-tile-title--word' : 'bd-tile-title', seeAll ? '' : item.title);
     var box: HTMLElement | null = null;
     if (item.lines) {
         // Title and lines: the theme lays them out in the space under the image
