@@ -31,7 +31,7 @@ export interface PreviewWay extends PeekLook {
     ended?: () => void;
 }
 
-import { codecKind, firstStreams, Format, hdrOf, kindOf, pickFormat, Streams } from '../api/streams.js';
+import { codecKind, firstStreams, Format, hdrOf, kindOf, Streams } from '../api/streams.js';
 import { OwnPlayer, PeekLook, startOf } from './own-player.js';
 import { android } from '../core/platform.js';
 import { pictureKind, replacesPipeline } from './pipeline.js';
@@ -65,11 +65,23 @@ export function previewFormat(s: Streams, start: Format): Format | null {
     if (!hdrOf(start.mime)) {
         return formatOf(s, kindOf(start.mime));
     }
-    return formatOf(s, QUICK_KIND) || formatOf(s, codecKind(start.mime)) || pickFormat(s.videos.filter(function (f) { return !hdrOf(f.mime); }), HEIGHT);
+    return formatOf(s, QUICK_KIND) || formatOf(s, codecKind(start.mime)) || small(s.videos.filter(function (f) { return !hdrOf(f.mime); }));
 }
 
 function formatOf(s: Streams, kind: string): Format | null {
-    return pickFormat(s.videos.filter(function (f) { return kindOf(f.mime) === kind; }), HEIGHT);
+    return small(s.videos.filter(function (f) { return kindOf(f.mime) === kind; }));
+}
+
+/** A preview's format among videos (highest first): the highest no more than HEIGHT rows high, else the lowest. By
+ * the picture's own height, not the quality YouTube names it by (api/streams.ts pickFormat): an upright video's
+ * "480p" copy is 608x1080, six times the picture of the 240x426 one a tile needs */
+function small(videos: Format[]): Format | null {
+    for (var i = 0; i < videos.length; i++) {
+        if (videos[i].height <= HEIGHT) {
+            return videos[i];
+        }
+    }
+    return videos.length ? videos[videos.length - 1] : null;
 }
 
 /** The format a preview plays in: the start's codec's (previewFormat), unless that would replace a kept pipeline the

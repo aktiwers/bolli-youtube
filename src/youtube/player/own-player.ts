@@ -28,6 +28,7 @@ import { noteZap } from '../core/perf.js';
 import { android, preferFrameRate } from '../core/platform.js';
 import { load, save } from '../core/store.js';
 import { clock } from '../core/time.js';
+import { Clock } from '../ui/clock.js';
 import { PlayerOsd } from './osd.js';
 import { SubtitleView } from './subtitles.js';
 import { cannotPlayText, PROBLEM, skipEdge, toast } from '../ui/toast.js';
@@ -43,7 +44,7 @@ import { holdScript } from '../api/player-script.js';
 import { Replays, replays } from '../api/replays.js';
 import { Segment, segmentAt, segments, skippedText } from '../api/sponsorblock.js';
 import { WatchReport } from '../api/stats.js';
-import { aboutTheVideo, botRefused, refusal, onlyYouTubePlays, protectedOnly, askAnew, Drm, setLineDown, Asking, audioOf, AudioTrack, boostFor, signedInFirst, soundFailed, SOUNDS, soundSignedIn, soundName, soundOf, stableFor, linesFor, musicArtists, musicTrack, base, Caption, captionIn, captionList, codecName, hdrOf, learnMethod, forgetOtherStreams, forgetStreams, Format, kindOf, noneCanPlay, NoStreams, patient, pickFormat, playableStreams, preferred, hdrFailed, keeps, reread, reasonInLanguage, Sabr, sabrStreams, shortOf, streamsNow, startTrack, Storyboard, storyboardFrame, streamsBy, Streams, streamsFailure, stuckFor, unanswered } from '../api/streams.js';
+import { aboutTheVideo, botRefused, refusal, onlyYouTubePlays, protectedOnly, askAnew, Drm, setLineDown, Asking, audioOf, AudioTrack, boostFor, signedInFirst, soundFailed, SOUNDS, soundSignedIn, soundName, soundOf, stableFor, linesFor, linesOf, reachOf, musicArtists, musicTrack, base, Caption, captionIn, captionList, codecName, hdrOf, learnMethod, forgetOtherStreams, forgetStreams, Format, kindOf, noneCanPlay, NoStreams, patient, pickFormat, playableStreams, preferred, hdrFailed, keeps, reread, reasonInLanguage, Sabr, sabrStreams, shortOf, streamsNow, startTrack, Storyboard, storyboardFrame, streamsBy, Streams, streamsFailure, stuckFor, unanswered } from '../api/streams.js';
 import { watchLaterAdd } from '../api/menu.js';
 import { channelPicture, run, watchInfo, WatchInfo } from '../api/watch.js';
 import { FillLoader, GLIDE_EASE } from '../ui/fill-loader.js';
@@ -668,10 +669,12 @@ export class OwnPlayer {
     /** A ring over the preview's corners to round them like the tile's (the TV's video layer draws square) */
     private ring: HTMLElement;
     /** The time of day over the video, at the top left or right as Settings › Clock in videos says (main.ts sets it
-     * each minute) */
-    private clock: HTMLElement;
-    /** The clock's last time of day, and whether it shows in a corner */
-    private clockText = '';
+     * each minute), drawn in the screens' clock's style (ui/clock.ts) */
+    private clock: Clock;
+    /** The clock's last style and time of day (its minute of the day; -1: none told yet), and whether it shows in a
+     * corner */
+    private clockStyle = '';
+    private clockAt = -1;
     private clockOn = false;
     /** A video loaded paused (Primed), released when the decoder is needed */
     private primed: Primed | null = null;
@@ -772,7 +775,7 @@ export class OwnPlayer {
         this.chapterRow = new ChapterRow(bar.parentNode as Node);
         this.paidChip = this.el.appendChild(paidChip()) as HTMLElement;
         toggleClass(this.paidChip, 'by-paid--start', true);
-        this.clock = this.el.appendChild(h('div', 'by-video-clock')) as HTMLElement;
+        this.clock = new Clock(this.el.appendChild(h('div', 'by-video-clock')) as HTMLElement, 'by-video-clock');
         this.stats = new StatsBox(this.el, this.video, function () {
             var audio = self.audioFormat();
             return {
@@ -1040,12 +1043,13 @@ export class OwnPlayer {
         return this.watchPage && this.watchPage.shown ? this.watchPage.layer() : null;
     }
 
-    /** The clock's time of day ("hh:mm") */
-    setClock(text: string): void {
-        // (Android: not while it is hidden, written as it shows; nothing drawn anew beside the video's frames)
-        this.clockText = text;
+    /** The clock's time of day hours:minutes, in style (ui/clock.ts) */
+    setClock(style: string, hours: number, minutes: number): void {
+        // (Android: not while it is hidden, drawn as it shows; nothing drawn anew beside the video's frames)
+        this.clockStyle = style;
+        this.clockAt = hours * 60 + minutes;
         if (this.clockOn || !android()) {
-            setText(this.clock, text);
+            this.clock.draw(style, hours, minutes);
         }
     }
 
@@ -3700,7 +3704,7 @@ export class OwnPlayer {
         this.watchStart();
         // Drop data preloaded for another video
         dropAhead();
-        this.osd.setQuality(video.height, video.fps, codecName(video.mime), this.way(), !!hdrOf(video.mime), formatMore(video));
+        this.osd.setQuality(linesOf(video), video.fps, codecName(video.mime), this.way(), !!hdrOf(video.mime), formatMore(video));
         this.taggedHeight = 0;
         this.fit(video.width, video.height);
         // Android: the screen at a rate that shows each frame evenly, where the user lets apps switch it (before the
@@ -4569,8 +4573,8 @@ export class OwnPlayer {
             // The clock in its corner, if on (none while hidden, so a preview in a tile has none)
             var corner = shown ? prefs().videoClock : 'off';
             this.clockOn = corner === 'left' || corner === 'right';
-            if (this.clockOn && android()) {
-                setText(this.clock, this.clockText);
+            if (this.clockOn && android() && this.clockAt >= 0) {
+                this.clock.draw(this.clockStyle, Math.floor(this.clockAt / 60), this.clockAt % 60);
             }
             toggleClass(this.el, 'by-player--clock-left', corner === 'left');
             toggleClass(this.el, 'by-player--clock-right', corner === 'right');
@@ -4848,7 +4852,7 @@ export class OwnPlayer {
             return speed;
         }
         var lines = linesFor(s);
-        return fittingPace(s.videos.filter(function (f) { return f.height <= lines; }), speed, SPEEDS);
+        return fittingPace(s.videos.filter(function (f) { return reachOf(f) <= lines; }), speed, SPEEDS);
     }
 
     /** Sets the playback speed (a live stream keeps playing at normal speed; the speed is for the videos after it).
@@ -5285,7 +5289,7 @@ export class OwnPlayer {
         }
         var kind = kindOf(f.mime);
         var lines = linesFor(s);
-        var list = s.videos.filter(function (v) { return kindOf(v.mime) === kind && v.height <= lines && (!engine!.switches || engine!.switches(v)) && paceFits(v); });
+        var list = s.videos.filter(function (v) { return kindOf(v.mime) === kind && reachOf(v) <= lines && (!engine!.switches || engine!.switches(v)) && paceFits(v); });
         var at = list.indexOf(f);
         if (at < 0) {
             return;
@@ -5457,13 +5461,14 @@ export class OwnPlayer {
     /** Per time update: the bar, subtitles, report, stats, the start's last step (which starts subtitles and the
      * report) and SponsorBlock skips */
     /** The quality tag for the picture playing, h lines high: with its format's frame rate (the format asked for if it
-     * is that high, else the video's of that height in the same codec) */
+     * is that high, else the video's of that height in the same codec) and under that format's name (linesOf: a
+     * 3840x1920 picture's is 2160p) */
     private tagQuality(h: number): void {
         this.taggedHeight = h;
         var f = this.format;
         var kind = f ? kindOf(f.mime) : '';
         var of = f && f.height === h ? f : this.streams ? this.streams.videos.filter(function (o) { return o.height === h && kindOf(o.mime) === kind; })[0] : null;
-        this.osd.setQuality(h, of ? of.fps : 0, f ? codecName(f.mime) : '', this.way(), !!f && !!hdrOf(f.mime), of ? formatMore(of) : '');
+        this.osd.setQuality(of ? linesOf(of) : h, of ? of.fps : 0, f ? codecName(f.mime) : '', this.way(), !!f && !!hdrOf(f.mime), of ? formatMore(of) : '');
     }
 
     /** The video plays from the signed-in streams (SABR): said in the quality tag and Stats for nerds (a live
@@ -6102,7 +6107,7 @@ function speedName(rate: number): string {
 /** "1080p60", "2160p", "2160p60 HDR", "1080p Premium", "720p Super resolution", as YouTube names its qualities */
 function qualityName(f: Format): string {
     var more = formatMore(f);
-    return f.height + 'p' + (f.fps > 30 ? f.fps : '') + (hdrOf(f.mime) ? ' HDR' : '') + (more ? ' ' + more : '');
+    return linesOf(f) + 'p' + (f.fps > 30 ? f.fps : '') + (hdrOf(f.mime) ? ' HDR' : '') + (more ? ' ' + more : '');
 }
 
 /** What a video format is besides its size and range, as YouTube names it: its higher-bitrate copy for Premium

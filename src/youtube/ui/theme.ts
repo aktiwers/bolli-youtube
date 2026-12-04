@@ -667,7 +667,8 @@ export function styleCss(style: string, color: string, size: number): string {
 
 /** The rules giving the screens a background of their own: where the stylesheet's own page colour shows besides the
  * page itself (pageLook): the open rail's shade, the bars at the screens' tops, the backdrop of Settings' panel over
- * the app; the rings that cut a gap to it around focused things (the page's grey text: step); Live chat settings' panel
+ * the app; the rings that cut a gap to it around focused things (the page's grey text: step), and the clock's gaps
+ * (Flip's hinge, Day's ring at night); Live chat settings' panel
  * and Move and resize's hint over Settings' example picture, see-through as the sheet's (its colour alone, a style's
  * picture not: the example shows through; over a stream they are the player's, dark). The playlist beside a video keeps
  * the dark one under a light background (the player's look is dark) */
@@ -690,6 +691,8 @@ function backgroundRules(color: string, light: boolean, style: string, picture: 
         '.by-subs-pill--focused { box-shadow: 0 0 0 2px ' + color + ', 0 0 0 5px ' + ring + '; }\n' +
         '.by-library-card--focused { box-shadow: 0 0 0 4px ' + color + ', 0 0 0 7px ' + ring + '; }\n' +
         '.by-peek-ring.by-peek-ring--stage { box-shadow: 0 0 0 6px ' + color + '; }\n' +
+        // (the clock's gaps to the page: Flip's hinge, Day's mark at night; themes/youtube.css by-clock-card)
+        '.by-clock .by-clock-card:after, .by-clock .by-clock-now--night { background: ' + color + '; }\n' +
         // (the see-through pair, shared: themes/youtube.css by-chatset-panel)
         '.by-settings .by-chatset-panel { background-color: rgba(' + channels + ', ' + (light ? '.85' : '.6') + '); }\n' +
         '.by-settings .by-chatset-hint-text { background-color: rgba(' + channels + ', .9); }\n' +

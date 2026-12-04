@@ -34,7 +34,7 @@ import { Ask } from '../api/feed.js';
 import { FilterScreen } from '../api/filters.js';
 import { ALWAYS, audioLanguages, languageName, offeredLanguages } from '../api/languages.js';
 import { channelChanges, ChannelCaptions, channelList, forgetChannels, setChannel } from '../api/channel-captions.js';
-import { CAPTION_SIZES, Choice, Choices, ChoiceSetting, HIGHEST, prefDefault, prefs, Prefs, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
+import { CAPTION_SIZES, Choice, CLOCK_STYLES, Choices, ChoiceSetting, HIGHEST, prefDefault, prefs, Prefs, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
 import { keyName, shortcutOf, shortcuts } from '../api/shortcuts.js';
 import { PARTS } from '../api/sponsorblock.js';
 import { codecPlays, hdrBlocked, hdrState, routeState, soundName, soundPlays, SOUNDS } from '../api/streams.js';
@@ -42,7 +42,7 @@ import { appVersion, checkAgain, hasVersionCheck, newerVersion } from '../api/ve
 import { account } from '../api/youtube.js';
 import { apply, askToClear } from '../ui/account.js';
 import { choiceButton, choiceTile } from '../ui/choice-button.js';
-import { holdRest } from '../ui/colours.js';
+import { holdRest, REPEAT_GAP_MS } from '../ui/colours.js';
 import { keyboardFor, recentWith } from '../ui/keyboard-languages.js';
 import { LanguagePicker } from '../ui/language-picker.js';
 import { ADD, customOf, FULL, NOT_KEPT, removeCustomLogo } from '../ui/custom-logos.js';
@@ -169,9 +169,10 @@ function pref<K extends keyof Prefs>(label: string, summary: string, picture: st
 /** A Theme setting's onFocus over the app (Theme, Font): the choice the focus is on shown on the app
  * (show) as the Colours page shows a colour: after a key of its own at once (ui/theme.ts draws it in the frame after
  * the next), after keys soon after one another once they rest (ui/colours.ts holdRest: a look restyles the app, not at
- * a held key's repeats); the one set again (show(null)) on the choice set (isSet: the setting's own) and as the focus
- * leaves the choices; nothing set */
-export function onApp(isSet: (value: Value) => boolean, show: (value: string | null) => void): (value: Value | null) => void {
+ * a held key's repeats; within: keys closer than this are a hold, for a choice that costs next to nothing to show, as
+ * the loading sign's: ui/colours.ts REPEAT_GAP_MS); the one set again (show(null)) on the choice set (isSet: the
+ * setting's own) and as the focus leaves the choices; nothing set */
+export function onApp(isSet: (value: Value) => boolean, show: (value: string | null) => void, within?: number): (value: Value | null) => void {
     var timer = 0;
     var movedAt = 0;
     var pending: Value | null = null;
@@ -186,7 +187,7 @@ export function onApp(isSet: (value: Value) => boolean, show: (value: string | n
             return;
         }
         var now = Date.now();
-        var rest = holdRest(now - movedAt);
+        var rest = holdRest(now - movedAt, within);
         movedAt = now;
         if (rest) {
             timer = setTimeout(shown, rest) as unknown as number;
@@ -199,6 +200,21 @@ export function onApp(isSet: (value: Value) => boolean, show: (value: string | n
 /** An on/off setting's choices, with notes for on and off */
 function onOff(on: string, off: string): Choice[] {
     return [{ value: true, name: tr('On'), note: on }, { value: false, name: tr('Off'), note: off }];
+}
+
+/** Settings › Screens › Clock: the screens' clock in one of its styles (api/prefs.ts CLOCK_STYLES, ui/clock.ts) or off.
+ * The style the focus is on is drawn on the clock in the corner as Theme's are on the app (onApp: at once after a key
+ * of its own, a held key's once it rests; a hold as the loading sign's, REPEAT_GAP_MS: one small clock built anew,
+ * not the app restyled), the one set again as the focus leaves them; OK sets it (draw: the clock drawn with a style
+ * tried, null as set) */
+function clockSetting(draw: (style: string | null) => void): Setting {
+    var names: { [style: string]: string } = { normal: tr('Plain'), dial: tr('Dial'), flip: tr('Flip'), segment: tr('Segment'), pixel: tr('Pixel'),
+        day: tr('Day') };
+    var setting = pref(tr('Clock'), tr('The time of day in the top right corner of the app\'s screens'), 'screen-clock.png', 'clock',
+        CLOCK_STYLES.map(function (style) { return { value: style, name: names[style], note: '' }; }).concat([{ value: 'off', name: tr('Off'), note: '' }]),
+        function () { draw(null); });
+    setting.onFocus = onApp(setting.choices!.isSet, draw, REPEAT_GAP_MS);
+    return setting;
 }
 
 /** What comes at a video's end: nothing (-1: the player closes), the next video at once (0), or after an "Up next"
@@ -1100,10 +1116,11 @@ interface Category {
 }
 
 /** The app's own settings, in categories (pages: possible start pages; more: Subtitles' and Audio language's "More
- * languages"; chat: Live chat settings; keys: Shortcuts; clock: draws the screens' clock as it is now set; restart:
+ * languages"; chat: Live chat settings; keys: Shortcuts; clock: draws the screens' clock in a style tried (null: as it is
+ * set); restart:
  * starts the app again; brand: what the Branding settings need). Account & phone and About come after them
  * (SettingsView) */
-function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () => void, keys: () => void, sidebar: () => void, clock: () => void,
+function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () => void, keys: () => void, sidebar: () => void, clock: (style: string | null) => void,
     restart: () => void, brand: Brand): Category[] {
     // (Theme first: it sets all the parts below it at once; then the logo, then each part)
     var theme: (Setting | string)[] = [themeSetting(brand), logoSetting(brand)];
@@ -1201,8 +1218,9 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             // (the sidebar in edit mode, the keys in it: main.ts editSidebar; Back there comes back to this row)
             pageSetting(tr('Edit sidebar'), tr('The sidebar\'s entries in your own order, and the ones you don\'t use hidden'), pic('location'), sidebar,
                 tr('Edit sidebar'), sidebarNote),
-            // (its picture drawn for the app; shown or gone at once: the clock is in view here)
-            pref(tr('Clock'), tr('The time of day in the top right corner of the app\'s screens'), 'screen-clock.png', 'clock', onOff('', ''), clock),
+            // (its picture drawn for the app; the clock is in view here: drawn at once as set, the style the focus is on
+            // drawn on it meanwhile)
+            clockSetting(clock),
             tr('Subscriptions'),
             // The one in force is ticked: the viewer's choice, else the theme's (the screen takes it when it shows next).
             // Its picture drawn for the app, as Most replayed's
@@ -1229,7 +1247,7 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                 'videoClock', function () {
                     return [
                         // (said only where the screens' own is on)
-                        { value: 'off', name: tr('Off'), note: prefs().clock ? tr('the clock shows only on the app\'s screens') : '' },
+                        { value: 'off', name: tr('Off'), note: prefs().clock !== 'off' ? tr('the clock shows only on the app\'s screens') : '' },
                         { value: 'left', name: tr('Top left'), note: tr('always there, also when the controls are hidden') },
                         { value: 'right', name: tr('Top right'), note: tr('always there, also when the controls are hidden') }
                     ];
@@ -1647,9 +1665,9 @@ export class SettingsView implements View {
 
     /** link: requests a TV code from YouTube; pages: possible start pages; question: the app's confirmation dialog
      * (gets keys first while shown); restart: starts the app again (a new language); host: what Shortcuts needs;
-     * clock: draws the screens' clock as it is now set */
+     * clock: draws the screens' clock in a style tried (null: as it is set) */
     constructor(private link: () => Promise<string>, pages: StartPage[], private question: Question, restart: () => void, private host: ShortcutHost,
-        editSidebar: () => void, clock: () => void) {
+        editSidebar: () => void, clock: (style: string | null) => void) {
         this.el = h('div', 'by-settings by-settings--split');
         setShown(this.el, false);
         this.el.appendChild(h('div', 'by-settings-title', tr('Settings')));

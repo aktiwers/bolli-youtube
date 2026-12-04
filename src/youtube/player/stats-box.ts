@@ -8,7 +8,7 @@
 import { h } from '../core/dom.js';
 import { Bridge, lunaCall } from '../core/luna.js';
 import { problem } from '../core/problems.js';
-import { Format, hdrOf, kindOf, screenRangesName, sourceMime } from '../api/streams.js';
+import { Format, hdrOf, kindOf, linesOf, screenRangesName, sourceMime } from '../api/streams.js';
 import { bufferedEnd } from './engine.js';
 import { bufferedOf, timeOf } from './pace.js';
 import { android } from '../core/platform.js';
@@ -75,7 +75,7 @@ function codecName(f: Format | null): string {
 
 /** A format's size and frame rate with what YouTube names it besides (its upscaled copy, its Premium one): "2160p60" */
 function resName(f: Format | null): string {
-    return f ? f.height + 'p' + (f.fps || '') + (f.upscaled ? ', Super resolution' : '') + (f.premium ? ', Premium' : '') : '-';
+    return f ? linesOf(f) + 'p' + (f.fps || '') + (f.upscaled ? ', Super resolution' : '') + (f.premium ? ', Premium' : '') : '-';
 }
 
 /** The call noteFlat's answer is awaited on (held until it comes: a bridge let go is dropped with its reply; null:

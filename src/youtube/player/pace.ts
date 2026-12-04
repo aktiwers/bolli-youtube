@@ -215,7 +215,7 @@ function ceiling(lines: number): number {
 }
 
 /** The lines a format's decoding is by: its narrow side (an upright video's width) */
-function linesOf(f: { height: number; width: number }): number {
+function narrowOf(f: { height: number; width: number }): number {
     return Math.min(f.height, f.width || f.height);
 }
 
@@ -223,7 +223,7 @@ function linesOf(f: { height: number; width: number }): number {
  * normal speed) */
 export function paceFits(f: { height: number; width: number; fps: number }, factor?: number): boolean {
     var at = factor || s;
-    return at === 1 || (f.fps || FPS_DEFAULT) * at <= ceiling(linesOf(f));
+    return at === 1 || (f.fps || FPS_DEFAULT) * at <= ceiling(narrowOf(f));
 }
 
 /** Of videos (highest first), those that fit the pace in force or factor (paceFits); the lowest where none does (the
@@ -243,7 +243,7 @@ export function pacedVideos<T extends { height: number; width: number; fps: numb
 export function fittingPace(videos: { height: number; width: number; fps: number }[], speed: number, steps: number[]): number {
     var most = 0;
     for (var i = 0; i < videos.length; i++) {
-        most = Math.max(most, ceiling(linesOf(videos[i])) / (videos[i].fps || FPS_DEFAULT));
+        most = Math.max(most, ceiling(narrowOf(videos[i])) / (videos[i].fps || FPS_DEFAULT));
     }
     if (speed <= 1 || speed <= most) {
         return speed;

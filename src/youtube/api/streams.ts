@@ -87,6 +87,11 @@ export interface Format {
     mime: string;
     width: number;
     height: number;
+    /** The quality YouTube names it by (its label's number: 2160 for a 3840x1920 picture and for an upright 2160x3840
+     * one, 1440 for 2560x1066: labelLines); its height wherever the picture is 16:9. The quality menu, the picture's
+     * tag and Stats for nerds name it so (linesOf); Settings' quality and Auto count it so too, an upright picture
+     * wider than Full HD's upright copy by its height (reachOf) */
+    lines?: number;
     fps: number;
     /** Average bits per second */
     bitrate: number;
@@ -839,7 +844,7 @@ export function orFuller(s: Streams, ask: () => Promise<Streams>): Promise<Strea
 
 /** The highest format of s the device plays, whatever Settings keep (lines; 0 none) */
 function top(s: Streams): number {
-    return s.every.length ? s.every[0].height : 0;
+    return s.every.length ? reachOf(s.every[0]) : 0;
 }
 
 /** How long a start waits for the other method's list where the first is short (ms): the first plays if it does not
@@ -1513,9 +1518,9 @@ export function streamsOf(reply: any, sabr?: boolean, only?: (f: any) => boolean
     // device plays in no codec is not missing: no other list has it either, and a TV with a Full HD decoder would
     // ask twice for every 4K video; a codec the device plays only up to a lower size counts as lacking above it: a
     // device with AV1 up to 1080p and VP9 up to 4K is short of a 4K video whose list has 4K in AV1 alone)
-    var has = every.length ? every[0].height : 0;
+    var has = every.length ? reachOf(every[0]) : 0;
     var short = !live && has > 0 && formats.some(function (f) {
-        return f.height > has && /^video\//.test(f.mimeType || '') && shown(f) && sizePlays(f);
+        return reach(labelLines(f), f.width || 0, f.height || 0) > has && /^video\//.test(f.mimeType || '') && shown(f) && sizePlays(f);
     });
     // Every sound the device plays: stereo AAC and Opus, and with SABR the surround ones (Dolby Digital 5.1 and Plus,
     // 5.1 AAC, Eclipsa), which YouTube offers for some videos, to the signed-in TV client only (a surround start's
@@ -2392,6 +2397,7 @@ function formatOf(f: any): Format {
         mime: f.mimeType + (eotf ? '; eotf=' + eotf : ''),
         width: f.width || 0,
         height: f.height || 0,
+        lines: labelLines(f),
         fps: f.fps || 0,
         bitrate: f.averageBitrate || f.bitrate || 0,
         length: +f.contentLength || 0,
@@ -2408,6 +2414,42 @@ function formatOf(f: any): Format {
     };
 }
 
+/** The quality YouTube names a /player reply's format by, in lines: its label's number ("2160p60 HDR": 2160), which
+ * is its height only where the picture is 16:9: a 2:1 video's 3840x1920 copy is its 2160p and a 21:9 one's 2560x1066
+ * its 1440p (the picture as wide as that quality's, less high), an upright 2160x3840 one is 2160p (by its narrow
+ * side), and an upright 608x1080 copy YouTube names 480p (seen 2026-12-04). A format without a label: from its size
+ * (its narrow side, or what a 16:9 picture as long would have, whichever is more: YouTube's own name for every size
+ * seen but that 608x1080 one, which would read 608p); 0 for no picture */
+function labelLines(f: { qualityLabel?: string; width?: number; height?: number }): number {
+    var named = /^(\d+)p/.exec(f.qualityLabel || '');
+    if (named) {
+        return +named[1];
+    }
+    var h = f.height || 0;
+    var w = f.width || h;
+    return Math.max(Math.min(w, h), Math.round(Math.max(w, h) * 9 / 16));
+}
+
+/** A format's quality in lines, as YouTube names it (Format.lines; one made without it: its height) */
+export function linesOf(f: { height: number; lines?: number }): number {
+    return f.lines || f.height;
+}
+
+/** The lines a picture counts as against a limit (Settings' quality, Auto's reach, a list's top): the quality
+ * YouTube names it by (lines), so an ultrawide video's 3840x1920 copy is within 4K, its 2560x1066 one is not within
+ * 1080p, and an upright video's 1080x1920 copy (or 1080x2340) is what a 1080p limit starts (by its height that limit
+ * started its 608x1080 one, YouTube's 480p). An upright picture wider than Full HD's upright copy counts by its
+ * height, as every upright one did: a 4K limit still starts the 1080x1920 copy, not a 2160x3840 one the screen
+ * would show a third of */
+function reach(lines: number, width: number, height: number): number {
+    return height > width && width > 1080 ? Math.max(lines, height) : lines || height;
+}
+
+/** A format's lines against a limit (reach) */
+export function reachOf(f: { height: number; width?: number; lines?: number }): number {
+    return reach(linesOf(f), f.width || 0, f.height);
+}
+
 /** Whether a /player reply's format is one of YouTube's "Super resolution" copies: a video uploaded below 1080p,
  * upscaled by YouTube to the heights above its own (since 2025-10; seen 2026-11-25: a 240p upload with 360p, 480p and
  * 720p copies, in VP9 and AV1). Its xtags say so: a base64 protobuf holding the key "sr" with the value "1" */
@@ -2415,16 +2457,17 @@ export function upscaledOf(f: { mimeType?: string; xtags?: string }): boolean {
     return !!f.xtags && (f.mimeType || '').indexOf('video/') === 0 && xtag(f.xtags, 'sr') === '1';
 }
 
-/** The format to play: the highest up to maxHeight (0: any), else the lowest. At equal height and frame rate, prefer
- * kind (the codec of the current pipeline, so it can be reused: player/pipeline.ts) */
+/** The format to play: the highest up to maxHeight (0: any; lines as a format counts against a limit: reachOf), else
+ * the lowest. At the same quality and frame rate, prefer kind (the codec of the current pipeline, so it can be reused:
+ * player/pipeline.ts) */
 export function pickFormat(videos: Format[], maxHeight: number, kind?: string): Format | null {
     for (var i = 0; i < videos.length; i++) {
-        if (!maxHeight || videos[i].height <= maxHeight) {
+        if (!maxHeight || reachOf(videos[i]) <= maxHeight) {
             var first = videos[i];
             // (the kept pipeline's kind only where it is the first's range: a video that starts in HDR is not taken
             // back to SDR to save a pipeline, nor the other way)
             var same = kind && hdrOf(kind) === hdrOf(first.mime) ? videos.filter(function (f) {
-                return f.height === first.height && f.fps === first.fps && kindOf(f.mime) === kind;
+                return linesOf(f) === linesOf(first) && f.fps === first.fps && kindOf(f.mime) === kind;
             })[0] : null;
             return same || first;
         }

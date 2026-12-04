@@ -21,7 +21,7 @@ import { android, exitApp, ignorePointer } from './core/platform.js';
 import { initPointer, Layer, takesPointer } from './core/pointer.js';
 import { initScreenSaver } from './core/screensaver.js';
 import { load, save } from './core/store.js';
-import { localClock, Retries } from './core/time.js';
+import { Retries } from './core/time.js';
 import { View } from './core/view.js';
 import { PROBLEM, toast, toastDark } from './ui/toast.js';
 import { screenIsOff, screenKey, screenLayer, screenOff, screenWake } from './ui/screen-off.js';
@@ -56,6 +56,7 @@ import { SidePanel } from './ui/side-panel.js';
 import { applyTheme, layBehindSoon, screenTiles, lookOf, metrics, MINE, onTextSize, onTrying, plainLook, prepareSheets, setSpaceKey, sizesTrying, spaceKey, tilesTrying, TOPICS,
     useWhoDark } from './ui/theme.js';
 import { TileScreen } from './ui/tile-sizes.js';
+import { shownStyle } from './ui/clock.js';
 import { openTileMenu } from './ui/tile-menu.js';
 import { ACCOUNT_PICTURE_PX, setLogoAccount } from './ui/logo.js';
 import './ui/themes/youtube.js';
@@ -182,6 +183,8 @@ var railOpenedAt = 0;
 var neighboursTimer = 0;
 var buildTimer = 0;
 var clockTimer = 0;
+/** Settings › Screens › Clock's choice the focus is on, shown on the screens' clock (null: none, the one set shows) */
+var clockTried: string | null = null;
 /** YouTube's TV app starts once the first screen has its pictures and no key was pressed for IDLE_START_MS
  * (START_LATEST_MS at most), or at once when a video is picked: its start blocks this app's thread for seconds,
  * stalling pictures and keys */
@@ -393,7 +396,7 @@ function section(id: string): Screen {
         var browse = BROWSE[id];
         sections[id] = id === 'search' ? new SearchView(openTile, leaveSearch, searchAhead) :
             id === 'settings' ? new SettingsView(function () { return cast.linkCode(); }, SCREENS_RAIL, question, restartApp,
-                { prompt: shortcutPrompt, panel: tileMenu, channels: subscribedChannels, playlists: libraryPlaylists }, function () { editSidebar(true); }, tickClock) :
+                { prompt: shortcutPrompt, panel: tileMenu, channels: subscribedChannels, playlists: libraryPlaylists }, function () { editSidebar(true); }, tryClock) :
             id === 'home' ? feedSection(id, home, tr('Home'), tr('Nothing on Home yet.'), {
                 // As YouTube: a search bar (OK goes to Search), and its tiles as Settings › Theme › Tile size gives Home
                 onSearch: openSearch,
@@ -1449,7 +1452,7 @@ function ownSettings(account: string): boolean {
     // logoAccount, once the account is told)
     applyTheme(prefs().theme);
     menu.arrange(prefs().railOrder, prefs().railHidden);
-    // (the screens' clock, on or off as theirs: not at the next minute)
+    // (the screens' clock in their style, or off as theirs: not at the next minute)
     tickClock();
     // (the start page the account switch showed was the one leaving's)
     if (startPage() !== was.startPage && current === was.startPage && !pages.length) {
@@ -2603,13 +2606,38 @@ function tickClock(): void {
     if (document.hidden) {
         return;
     }
-    var now = localClock(Date.now());
-    // (the screens' own only where it is on: Settings › Screens › Clock)
-    menu.setClock(prefs().clock ? now : '');
-    own.setClock(now);
+    drawClock();
     // Also each minute: expired replies are let go (no cache holds them through a long video)
     pruneKept();
     clockTimer = setTimeout(tickClock, 60000 - Date.now() % 60000 + 50) as unknown as number;
+}
+
+/** The clocks at the device's own time of day (24-hour): the screens' in its style (Settings › Screens › Clock; off: out
+ * of sight) or the one the focus is on there (clockTried), the one over a video in the same, the normal one where the
+ * screens' is off (ui/clock.ts shownStyle) */
+function drawClock(): void {
+    var now = new Date();
+    drawCorner(now);
+    own.setClock(shownStyle(prefs().clock), now.getHours(), now.getMinutes());
+}
+
+/** The screens' clock alone, at now, in the style tried or set (the one over a video takes no style tried) */
+function drawCorner(now: Date): void {
+    menu.setClock(clockTried || prefs().clock, now.getHours(), now.getMinutes());
+}
+
+/** The screens' clock with the style the focus is on in Settings (tryClock) */
+function drawTried(): void {
+    drawCorner(new Date());
+}
+
+/** Settings › Screens › Clock: the style the focus is on drawn on the screens' clock (nothing stored), after the key's
+ * own frame: the key moves the focus, the clock's parts are built once that shows. null: the one set again, as the
+ * focus leaves the choices or one is chosen: both clocks then, so a style just chosen is the one over a video too
+ * at once, not at the next minute beside its frames */
+function tryClock(style: string | null): void {
+    clockTried = style;
+    afterFrame(style === null ? drawClock : drawTried);
 }
 
 /** A video's picture moves over the screen (YouTube's player: shows over it), or the player closed: its old rows are

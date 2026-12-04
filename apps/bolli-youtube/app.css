@@ -73,6 +73,44 @@
 .by-rail-mark svg { display: block; }
 .by-rail-drop { position: absolute; }
 .by-clock { position: absolute; white-space: nowrap; }
+/* The clock's styles' parts (ui/clock.ts; Settings › Screens › Clock), in the screens' clock, the one over a video and
+   the Text size page's model alike: placed in em of the clock's own font size, so Text size › Clock scales them (their
+   box and look: themes/youtube.css) */
+.by-clock-mark, .by-clock-hour, .by-clock-minute, .by-clock-hub, .by-clock-seg, .by-clock-colon, .by-clock-pix, .by-clock-unlit,
+.by-clock-pix-colon, .by-clock-night, .by-clock-daylight, .by-clock-now { position: absolute; }
+/* Dial: four marks round the middle, the hands turned there from their foot (an inline transform), the hub */
+.by-clock-mark { left: .76em; top: .1em; width: .08em; height: .22em; -webkit-transform-origin: 50% .7em; }
+.by-clock-hour, .by-clock-minute { bottom: .8em; -webkit-transform-origin: 50% 100%; }
+.by-clock-hour { left: .735em; width: .13em; height: .44em; }
+.by-clock-minute { left: .755em; width: .09em; height: .66em; }
+.by-clock-hub { left: .69em; top: .69em; width: .22em; height: .22em; }
+/* Flip: two cards side by side, each its tint (:before) under its digits and its hinge (:after) across */
+.by-clock-card { position: relative; display: inline-block; vertical-align: top; height: 1.3em; line-height: 1.3em; padding: 0 .16em; z-index: 0; }
+.by-clock-card + .by-clock-card { margin-left: .14em; }
+.by-clock-card:before { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: -1; }
+.by-clock-card:after { content: ''; position: absolute; left: 0; right: 0; top: .63em; height: .05em; }
+/* Segment and Pixel: a row of four digits (each placed by ui/clock.ts) and the colon; Segment's slanted */
+.by-clock-row { position: relative; height: 1em; }
+.by-clock--segment .by-clock-row { width: 2.88em; -webkit-transform: skewX(-6deg); }
+.by-clock-seg { top: 0; width: .56em; height: 1em; }
+.by-clock-seg:before, .by-clock-seg:after { content: ''; position: absolute; left: 0; width: .56em; height: .555em; -webkit-box-sizing: border-box;
+    box-sizing: border-box; }
+.by-clock-seg:before { top: 0; }
+.by-clock-seg:after { top: .445em; }
+.by-clock-colon { left: 1.37em; top: 0; width: .12em; height: 1em; }
+.by-clock-colon:before, .by-clock-colon:after { content: ''; position: absolute; left: 0; width: .12em; height: .12em; }
+.by-clock-colon:before { top: .24em; }
+.by-clock-colon:after { top: .64em; }
+.by-clock--pixel .by-clock-row { width: 3.36em; height: .96em; }
+.by-clock-pix, .by-clock-unlit, .by-clock-pix-colon { top: -.2em; width: .16em; height: .16em; }
+/* Day: the time, under it the day's line (its two nights' ends and the day between them) and the mark at now */
+.by-clock-time { display: block; line-height: 1em; }
+.by-clock-line { position: relative; width: 2.6em; height: .32em; margin: .1em auto 0; }
+.by-clock-night, .by-clock-daylight { top: .11em; height: .1em; }
+.by-clock-night { left: 0; width: .65em; }
+.by-clock-night--late { left: 1.95em; }
+.by-clock-daylight { left: .65em; width: 1.3em; }
+.by-clock-now { left: -.16em; top: 0; width: .32em; height: .32em; -webkit-box-sizing: border-box; box-sizing: border-box; }
 
 /* A screen's status line ("Loading …", nothing there), a page's name over its grid */
 .by-status { position: absolute; }

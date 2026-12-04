@@ -3,6 +3,8 @@
 
 /* The clock: a faint pill, dark text (the dark page's: white on a dark one) */
 .by-clock { background: rgba(0, 0, 0, .05); color: #0f0f0f; }
+/* (Flip's cards, its backing: as faint) */
+.by-clock .by-clock-card { background: rgba(0, 0, 0, .05); }
 
 /* Library's cards: their names stay white on the cards' own colours */
 .by-library-card { color: #fff; }

@@ -32,6 +32,7 @@ import { holding, takesPointer } from '../core/pointer.js';
 import { CAPTION_SIZES, prefs, setPrefs } from '../api/prefs.js';
 import { holdRest } from '../ui/colours.js';
 import { BELOW, TabLines } from '../ui/tab-lines.js';
+import { Clock, shownStyle } from '../ui/clock.js';
 import { defaultSize, keptSizes, largestOf, sameSizes, sizeIn, SMALLEST, TEXT_KINDS, TextSizes } from '../ui/text-sizes.js';
 import { applyLookSoon, tryTextSizes } from '../ui/theme.js';
 
@@ -469,9 +470,9 @@ export class TextSizePage {
             add(box, 'line', '@BlenderOfficial');
             add(box, 'about', 'Blender is the free and open source 3D creation suite. Welcome to the official channel.');
         } else if (view === 'clock') {
-            // (the clock's pill in its corner over a picture, as the app draws it: its own classes, so the clock's rules
-            // size it)
-            add(box, 'time', '21:30');
+            // (the clock in its corner over a picture, as the app draws it in the style in force (ui/clock.ts): its own
+            // classes, so the clock's rules size it)
+            new Clock(add(box, 'time'), 'by-sizes-clock-time').draw(shownStyle(prefs().clock), 21, 30);
         } else if (view === 'watch') {
             add(box, 'title', 'Big Buck Bunny');
             add(box, 'meta', 'Blender');

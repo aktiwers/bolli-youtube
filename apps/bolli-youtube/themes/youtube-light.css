@@ -70,6 +70,50 @@ html, body { background: #fff }
 .by-video-clock, .by-sizes-clock-time { color: #fff }
 .by-sizes-clock-time { background: rgba(0, 0, 0, .3) }
 .by-video-clock { background: rgba(0, 0, 0, .6) }
+.by-clock-mark { background: currentColor }
+.by-clock-hour, .by-clock-minute { background: currentColor }
+.by-clock-hub { background: currentColor }
+.by-clock-card:before { background: currentColor }
+.by-clock-seg:before, .by-clock-seg:after { border: .11em solid currentColor }
+.by-clock-seg:after { border-top-color: transparent }
+.by-clock-colon:before, .by-clock-colon:after { background: currentColor }
+.by-clock-seg--0:before { border-bottom-color: transparent }
+.by-clock-seg--1:before { border-top-color: transparent; border-bottom-color: transparent; border-left-color: transparent }
+.by-clock-seg--1:after { border-bottom-color: transparent; border-left-color: transparent }
+.by-clock-seg--2:before { border-left-color: transparent }
+.by-clock-seg--2:after { border-right-color: transparent }
+.by-clock-seg--3:before { border-left-color: transparent }
+.by-clock-seg--3:after { border-left-color: transparent }
+.by-clock-seg--4:before { border-top-color: transparent }
+.by-clock-seg--4:after { border-bottom-color: transparent; border-left-color: transparent }
+.by-clock-seg--5:before { border-right-color: transparent }
+.by-clock-seg--5:after { border-left-color: transparent }
+.by-clock-seg--6:before { border-right-color: transparent }
+.by-clock-seg--7:before { border-bottom-color: transparent; border-left-color: transparent }
+.by-clock-seg--7:after { border-bottom-color: transparent; border-left-color: transparent }
+.by-clock-seg--9:after { border-left-color: transparent }
+.by-clock-pix--0 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .6em .4em, .2em .6em, .6em .6em, .2em .8em, .6em .8em, .2em 1em, .4em 1em, .6em 1em }
+.by-clock-pix--1 { box-shadow: .4em .2em, .2em .4em, .4em .4em, .4em .6em, .4em .8em, .2em 1em, .4em 1em, .6em 1em }
+.by-clock-pix--2 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .2em .8em, .2em 1em, .4em 1em, .6em 1em }
+.by-clock-pix--3 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .6em .8em, .2em 1em, .4em 1em, .6em 1em }
+.by-clock-pix--4 { box-shadow: .2em .2em, .6em .2em, .2em .4em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .6em .8em, .6em 1em }
+.by-clock-pix--5 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .2em .6em, .4em .6em, .6em .6em, .6em .8em, .2em 1em, .4em 1em, .6em 1em }
+.by-clock-pix--6 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .2em .6em, .4em .6em, .6em .6em, .2em .8em, .6em .8em, .2em 1em, .4em 1em, .6em 1em }
+.by-clock-pix--7 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .6em .4em, .6em .6em, .6em .8em, .6em 1em }
+.by-clock-pix--8 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .2em .8em, .6em .8em, .2em 1em, .4em 1em, .6em 1em }
+.by-clock-pix--9 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .6em .8em, .2em 1em, .4em 1em, .6em 1em }
+.by-clock-unlit { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .4em .4em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .2em .8em, .4em .8em, .6em .8em, .2em 1em, .4em 1em, .6em 1em }
+.by-clock-pix-colon { box-shadow: .2em .4em, .2em .8em }
+.by-clock-night, .by-clock-daylight { background: currentColor }
+.by-clock-now { background: currentColor }
+.by-clock-now--night { border: .07em solid currentColor }
+.by-video-clock.by-clock--flip, .by-sizes-clock-time.by-clock--flip { background: none }
+.by-clock.by-clock--flip { background: none }
+.by-sizes-clock-time .by-clock-card { background: rgba(0, 0, 0, .3) }
+.by-video-clock .by-clock-card { background: rgba(0, 0, 0, .6) }
+.by-clock .by-clock-card:after, .by-clock .by-clock-now--night { background: #fff }
+.by-video-clock .by-clock-card:after, .by-sizes-clock-time .by-clock-card:after { background: rgba(0, 0, 0, .6) }
+.by-video-clock .by-clock-now--night, .by-sizes-clock-time .by-clock-now--night { background: #000 }
 .bd-row-title { color: #484848 }
 .by-watch .bd-row-title { color: #b7b7b7 }
 .bd-row--active .bd-row-title { color: #0f0f0f }
@@ -601,6 +645,8 @@ html, body { background: #fff }
 .bd-pointer .by-channel-description:not(.by-channel-description--focused):hover { background: rgba(0, 0, 0, 0.06) }
 /* youtube-light-own.css: where the light page needs other colours than the made ones */
 .by-clock { background: rgba(0, 0, 0, .05); color: #0f0f0f; }
+
+.by-clock .by-clock-card { background: rgba(0, 0, 0, .05); }
 
 
 .by-library-card { color: #fff; }

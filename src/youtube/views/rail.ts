@@ -19,6 +19,7 @@ import { h, onFontsLoaded, setClass, setShown, setSrc, setText } from '../core/d
 import { tr } from '../core/i18n.js';
 import { KEY, KeyHandler, KEYS_GAP } from '../core/keys.js';
 import { takesPointer } from '../core/pointer.js';
+import { Clock } from '../ui/clock.js';
 import { icon, railIcon, setIcon } from '../ui/icons.js';
 import { drawLogo } from '../ui/logo.js';
 import { lookTried, metrics, onRailLook, setRailWidth } from '../ui/theme.js';
@@ -88,6 +89,7 @@ export class Rail implements KeyHandler {
     /** A submenu is shown (Back returns to the menu) */
     private inner = false;
     private clock: HTMLElement;
+    private clockFace: Clock;
     /** The line between YouTube's entries and one's own, and whether it shows (entries shown on both sides of it) */
     private line: HTMLElement;
     private lineShown = false;
@@ -152,6 +154,8 @@ export class Rail implements KeyHandler {
         setShown(this.drop, false);
         this.el.appendChild(this.drop);
         this.clock = h('div', 'by-clock');
+        this.clockFace = new Clock(this.clock, 'by-clock');
+        setShown(this.clock, false);
         this.el.appendChild(this.clock);
         // The chosen logo (Settings › Theme › Logo), drawn anew when another is chosen (the account's picture round),
         // marked with the rest
@@ -330,10 +334,12 @@ export class Rail implements KeyHandler {
         this.mark();
     }
 
-    /** The clock's time of day ("hh:mm"; '': no clock, its pill out of sight) */
-    setClock(text: string): void {
-        setText(this.clock, text);
-        setShown(this.clock, !!text);
+    /** The clock: the time of day hours:minutes in style (ui/clock.ts; 'off': out of sight, nothing drawn) */
+    setClock(style: string, hours: number, minutes: number): void {
+        if (style !== 'off') {
+            this.clockFace.draw(style, hours, minutes);
+        }
+        setShown(this.clock, style !== 'off');
     }
 
     onKey(code: number): boolean {

@@ -19,7 +19,9 @@
 // account's own, as logo (a theme's shows on top of it: lookSign).
 // startPicture: what shows under it until the video moves: 'tile' (its tile's picture), 'frame' (its frame where it
 // starts, from the storyboard) or 'none'.
-// clock: the time of day in the top right corner of the app's screens (views/rail.ts; off: none there).
+// clock: the time of day in the top right corner of the app's screens (views/rail.ts), in one of CLOCK_STYLES (ui/clock.ts),
+// or 'off' (none there); the clock over a video takes the same style, the normal one where this is off (once on/off:
+// false reads as 'off', anything else not a style's name as the normal one).
 // videoClock: the time of day over a video in the app's player: 'off', 'left' or 'right' (the top corner).
 // chaptersPause: the video pauses while its chapters are picked from (Up in the app's player); off by default (it plays on).
 // quickJumps: a jump in a video lands in a window of its own, as a start does (player/dash.ts narrow).
@@ -196,8 +198,8 @@ export interface Prefs {
     listDown: string;
     /** The playlist at the side: over the picture ('over') or beside it ('beside', the picture narrower) */
     listSide: string;
-    /** The clock in the corner of the app's screens (views/rail.ts; main.ts tickClock) */
-    clock: boolean;
+    /** The clock in the corner of the app's screens: one of CLOCK_STYLES, or 'off' (views/rail.ts; main.ts tickClock) */
+    clock: string;
     /** The clock over a video in the app's player: 'off', 'left' or 'right' (player/own-player.ts) */
     videoClock: string;
     /** The video pauses while its chapter row is open (player/own-player.ts openChapters) */
@@ -441,7 +443,7 @@ var BANNERS = ['video', 'cover', 'black'];
 
 var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], captions: '', captionsPerChannel: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
-    listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: true, videoClock: 'off', chaptersPause: false, jumpOn: 'press', quickJumps: true, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
+    listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', videoClock: 'off', chaptersPause: false, jumpOn: 'press', quickJumps: true, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
     progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '',
     dearrowOptions: ['thumbnails', 'frames', 'tidy'], keyboardRecent: [], colourRecent: [], shortcuts: SHORTCUTS,
     screenOff: 'iris', castWakes: false, screenWake: 'any', versionCheck: 'notify',
@@ -452,6 +454,9 @@ var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', '
  * default still applies to the rest: the TV's (shared) and the account's own, or the TV store's whole while no account
  * has taken them */
 var kept: Prefs | null = null;
+/** Settings › Screens › Clock's styles, in its order (ui/clock.ts draws them; 'off', past them, is none) */
+export var CLOCK_STYLES = ['normal', 'dial', 'flip', 'segment', 'pixel', 'day'];
+
 var stored: { [name: string]: unknown } = {};
 var device: { [name: string]: unknown } = {};
 var own: { [name: string]: unknown } | null = null;
@@ -517,6 +522,14 @@ export function prefs(): Prefs {
     }
     if (LOADING_SIGNS.indexOf(stored.lookSign as string) < 0) {
         delete stored.lookSign;
+    }
+    // The clock is in one of several styles now (it was on or off): off stays off, anything else that is not a style's
+    // name (on, one taken out) gives way to the default, the normal one
+    if (stored.clock === false) {
+        stored.clock = 'off';
+    }
+    if (stored.clock !== 'off' && CLOCK_STYLES.indexOf(stored.clock as string) < 0) {
+        delete stored.clock;
     }
     // A channel's banner is one choice of three now: its video switched off was its picture alone, its cover picture
     // switched off a plain band

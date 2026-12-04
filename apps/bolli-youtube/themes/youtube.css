@@ -75,6 +75,82 @@ html, body { background: #0f0f0f; }
 .by-clock, .by-sizes-clock-time { background: rgba(0, 0, 0, .3); }
 .by-clock { pointer-events: none; }
 .by-video-clock { background: rgba(0, 0, 0, .6); }
+/* The clock's styles (ui/clock.ts; Settings › Screens › Clock; their parts' places: app.css): each its box, the backing
+   as the pill's above (a card each for Flip), and its parts drawn in the text's colour (currentColor), so a look's
+   text and one's own reach every part. Motion only at the minute, once: Dial's hands and Day's mark slide there, a
+   Flip card whose number changes turns in */
+.by-clock--dial { width: 1.6em; height: 1.6em; padding: 0; border-radius: 50%; }
+.by-clock-mark { border-radius: .04em; background: currentColor; opacity: .55; }
+.by-clock-hour, .by-clock-minute { background: currentColor; -webkit-transition: -webkit-transform .4s ease-out; }
+.by-clock-hour { border-radius: .065em; }
+.by-clock-minute { border-radius: .045em; }
+.by-clock-hub { border-radius: 50%; background: currentColor; }
+.by-clock--flip { height: 1.3em; padding: 0; border-radius: 0; }
+.by-clock-card, .by-clock-card:before { border-radius: .16em; }
+.by-clock-card { font-weight: 500; }
+.by-clock-card:before { background: currentColor; opacity: .13; }
+.by-clock-card--a { -webkit-animation: by-clock-turn-a .32s ease-out; }
+.by-clock-card--b { -webkit-animation: by-clock-turn-b .32s ease-out; }
+@-webkit-keyframes by-clock-turn-a { from { -webkit-transform: perspective(4em) rotateX(70deg); opacity: .3; } to { -webkit-transform: none; opacity: 1; } }
+@-webkit-keyframes by-clock-turn-b { from { -webkit-transform: perspective(4em) rotateX(70deg); opacity: .3; } to { -webkit-transform: none; opacity: 1; } }
+/* (Segment: each segment a border of a digit's half, their mitred corners its pointed ends; one off a transparent one) */
+.by-clock--segment { padding: .22em .42em; border-radius: .3em; }
+.by-clock-seg:before, .by-clock-seg:after { border: .11em solid currentColor; }
+.by-clock-seg:after { border-top-color: transparent; }
+.by-clock-colon:before, .by-clock-colon:after { background: currentColor; }
+.by-clock-seg--0:before { border-bottom-color: transparent; }
+.by-clock-seg--1:before { border-top-color: transparent; border-bottom-color: transparent; border-left-color: transparent; }
+.by-clock-seg--1:after { border-bottom-color: transparent; border-left-color: transparent; }
+.by-clock-seg--2:before { border-left-color: transparent; }
+.by-clock-seg--2:after { border-right-color: transparent; }
+.by-clock-seg--3:before { border-left-color: transparent; }
+.by-clock-seg--3:after { border-left-color: transparent; }
+.by-clock-seg--4:before { border-top-color: transparent; }
+.by-clock-seg--4:after { border-bottom-color: transparent; border-left-color: transparent; }
+.by-clock-seg--5:before { border-right-color: transparent; }
+.by-clock-seg--5:after { border-left-color: transparent; }
+.by-clock-seg--6:before { border-right-color: transparent; }
+.by-clock-seg--7:before { border-bottom-color: transparent; border-left-color: transparent; }
+.by-clock-seg--7:after { border-bottom-color: transparent; border-left-color: transparent; }
+.by-clock-seg--9:after { border-left-color: transparent; }
+/* (Pixel: a digit's lit dots its box's sharp copies, box-shadows of the text's colour; the unlit ones faint behind) */
+.by-clock--pixel { padding: .27em .42em; border-radius: .2em; }
+.by-clock-pix, .by-clock-unlit, .by-clock-pix-colon { border-radius: .03em; }
+.by-clock-pix--0 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .6em .4em, .2em .6em, .6em .6em, .2em .8em, .6em .8em, .2em 1em, .4em 1em, .6em 1em; }
+.by-clock-pix--1 { box-shadow: .4em .2em, .2em .4em, .4em .4em, .4em .6em, .4em .8em, .2em 1em, .4em 1em, .6em 1em; }
+.by-clock-pix--2 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .2em .8em, .2em 1em, .4em 1em, .6em 1em; }
+.by-clock-pix--3 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .6em .8em, .2em 1em, .4em 1em, .6em 1em; }
+.by-clock-pix--4 { box-shadow: .2em .2em, .6em .2em, .2em .4em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .6em .8em, .6em 1em; }
+.by-clock-pix--5 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .2em .6em, .4em .6em, .6em .6em, .6em .8em, .2em 1em, .4em 1em, .6em 1em; }
+.by-clock-pix--6 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .2em .6em, .4em .6em, .6em .6em, .2em .8em, .6em .8em, .2em 1em, .4em 1em, .6em 1em; }
+.by-clock-pix--7 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .6em .4em, .6em .6em, .6em .8em, .6em 1em; }
+.by-clock-pix--8 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .2em .8em, .6em .8em, .2em 1em, .4em 1em, .6em 1em; }
+.by-clock-pix--9 { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .6em .8em, .2em 1em, .4em 1em, .6em 1em; }
+.by-clock-unlit { box-shadow: .2em .2em, .4em .2em, .6em .2em, .2em .4em, .4em .4em, .6em .4em, .2em .6em, .4em .6em, .6em .6em, .2em .8em, .4em .8em, .6em .8em, .2em 1em, .4em 1em, .6em 1em; opacity: .1; }
+.by-clock-pix-colon { box-shadow: .2em .4em, .2em .8em; }
+.by-clock--day { padding: .08em .4em .1em; border-radius: .3em; text-align: center; }
+.by-clock-night, .by-clock-daylight { background: currentColor; }
+.by-clock-night { opacity: .3; border-radius: .05em 0 0 .05em; }
+.by-clock-night--late { border-radius: 0 .05em .05em 0; }
+.by-clock-daylight { opacity: .75; }
+.by-clock-now { border-radius: 50%; background: currentColor; -webkit-transition: -webkit-transform .4s ease-out; }
+.by-clock-now--night { border: .07em solid currentColor; }
+/* (Flip: its cards the backing, the box none) */
+.by-clock.by-clock--flip, .by-video-clock.by-clock--flip, .by-sizes-clock-time.by-clock--flip { background: none; }
+.by-clock .by-clock-card, .by-sizes-clock-time .by-clock-card { background: rgba(0, 0, 0, .3); }
+.by-video-clock .by-clock-card { background: rgba(0, 0, 0, .6); }
+/* (Flip's hinge and Day's mark at night, a ring: the page's colour, a gap through the card and the line (the light
+   page's and a background of one's own: ui/theme.ts backgroundRules); over a video or a picture, black) */
+.by-clock .by-clock-card:after, .by-clock .by-clock-now--night { background: #0f0f0f; }
+.by-video-clock .by-clock-card:after, .by-sizes-clock-time .by-clock-card:after { background: rgba(0, 0, 0, .6); }
+.by-video-clock .by-clock-now--night, .by-sizes-clock-time .by-clock-now--night { background: #000; }
+@media (prefers-reduced-motion: reduce) {
+    .by-clock-hour, .by-clock-minute, .by-clock-now { -webkit-transition: none; }
+    .by-clock-card--a, .by-clock-card--b { -webkit-animation: none; }
+}
+/* (over a video the minute's change is drawn at once: nothing moves beside the video's frames) */
+.by-video-clock .by-clock-hour, .by-video-clock .by-clock-minute, .by-video-clock .by-clock-now { -webkit-transition: none; }
+.by-video-clock .by-clock-card--a, .by-video-clock .by-clock-card--b { -webkit-animation: none; }
 
 /* Rows: the shelf's name, then the tiles: picture with rounded corners, the length on it,
    the title (two lines at most), the channel and "views • age" under it; focus: a light ring. As YouTube's: only the
