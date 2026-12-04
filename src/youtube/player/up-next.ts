@@ -3,7 +3,7 @@
 // when the countdown ends, or on Play now; Cancel shows the watch page's related videos
 // instead; Back closes the player. Styled by themes/<id>.css (by-upnext).
 
-import { h, setPicture, setShown, setText } from '../core/dom.js';
+import { fitImg, h, setPicture, setShown, setText } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { dearrowPicture, dearrowTitle } from '../api/dearrow.js';
@@ -31,7 +31,7 @@ export class UpNext {
     constructor(parent: HTMLElement, private actions: UpNextActions) {
         this.el = h('div', 'by-upnext');
         this.el.appendChild(h('div', 'by-upnext-label', tr('Up next')));
-        this.img = h('img', 'by-upnext-img') as HTMLImageElement;
+        this.img = fitImg('by-upnext-img');
         this.title = h('div', 'by-upnext-title');
         this.channel = h('div', 'by-upnext-channel');
         this.count = h('div', 'by-upnext-count');

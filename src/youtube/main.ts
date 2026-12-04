@@ -38,7 +38,7 @@ import { prepareNames } from './api/languages.js';
 import { ownerIs, ownKey, prefs, setPref, Shortcut, ShortcutTarget } from './api/prefs.js';
 import { forgetRecentSearches } from './api/suggest.js';
 import { checkAgain, checkVersion } from './api/version-check.js';
-import { keyName, PLAYER, SCREENS, shortcutAt } from './api/shortcuts.js';
+import { keyName, PLAYER, runsOver, SCREENS, shortcutAt } from './api/shortcuts.js';
 import { forgetSaves, run, Subscribe, watchInfo } from './api/watch.js';
 import { forgetRows, keepRows, keptFor, keptRows } from './api/kept-rows.js';
 import { account, guestChosen, Identity, isBrand, lastAccount, NO_TOKEN, onAccountChange, useGuest, useIdentity } from './api/youtube.js';
@@ -393,7 +393,7 @@ function section(id: string): Screen {
         var browse = BROWSE[id];
         sections[id] = id === 'search' ? new SearchView(openTile, leaveSearch, searchAhead) :
             id === 'settings' ? new SettingsView(function () { return cast.linkCode(); }, SCREENS_RAIL, question, restartApp,
-                { prompt: shortcutPrompt, panel: tileMenu, channels: subscribedChannels, playlists: libraryPlaylists }, function () { editSidebar(true); }) :
+                { prompt: shortcutPrompt, panel: tileMenu, channels: subscribedChannels, playlists: libraryPlaylists }, function () { editSidebar(true); }, tickClock) :
             id === 'home' ? feedSection(id, home, tr('Home'), tr('Nothing on Home yet.'), {
                 // As YouTube: a search bar (OK goes to Search), and its tiles as Settings › Theme › Tile size gives Home
                 onSearch: openSearch,
@@ -1449,6 +1449,8 @@ function ownSettings(account: string): boolean {
     // logoAccount, once the account is told)
     applyTheme(prefs().theme);
     menu.arrange(prefs().railOrder, prefs().railHidden);
+    // (the screens' clock, on or off as theirs: not at the next minute)
+    tickClock();
     // (the start page the account switch showed was the one leaving's)
     if (startPage() !== was.startPage && current === was.startPage && !pages.length) {
         switchSection(startPage());
@@ -2303,8 +2305,8 @@ function route(code: number): boolean {
 
 /** The shortcut on code where it works now (api/shortcuts.ts): in the app's player, else on the screens; none while
  * something is open over them (it keeps every key: a panel, Live chat settings, a page of Settings' own) or the screen
- * keeps the key (Search's keyboard its numbers), but the comments' own shortcut over the comments (it closes them);
- * false: none */
+ * keeps the key (Search's keyboard its numbers), but for the player's two that run over what is open
+ * (api/shortcuts.ts runsOver); false: none */
 function runShortcut(code: number): boolean {
     // (none while the sidebar is being edited: its keys are its own)
     if (menu.editingNow) {
@@ -2313,7 +2315,7 @@ function runShortcut(code: number): boolean {
     var inPlayer = own.busy;
     var view = screen();
     var s = keyName(code) ? shortcutAt(code, inPlayer ? PLAYER : SCREENS) : null;
-    var taken = inPlayer ? !!own.layer() && !(s && s.action === 'comments' && own.commentsOpen) :
+    var taken = inPlayer ? !!own.layer() && !(s && runsOver(s.action, own.commentsOpen)) :
         !!(view.layer && view.layer()) || !!view.ownKeys && view.ownKeys(code);
     if (!s || taken) {
         return false;
@@ -2602,7 +2604,8 @@ function tickClock(): void {
         return;
     }
     var now = localClock(Date.now());
-    menu.setClock(now);
+    // (the screens' own only where it is on: Settings › Screens › Clock)
+    menu.setClock(prefs().clock ? now : '');
     own.setClock(now);
     // Also each minute: expired replies are let go (no cache holds them through a long video)
     pruneKept();

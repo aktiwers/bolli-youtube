@@ -101,9 +101,9 @@ export interface ShortsHost {
     watch(video: Video): void;
     /** The comments of video id opened (null: closed): offered to a phone */
     comments(id: string | null): void;
-    /** Closes the screen: Back (back to the video the Shorts were opened from, if one), or Left (sidebar: the sidebar to
-     * have the focus) */
-    leave(sidebar: boolean): void;
+    /** Closes the screen: Back (back to the video the Shorts were opened from, if one; forGood: not there, the player
+     * closed: Close the video), or Left (sidebar: the sidebar to have the focus) */
+    leave(sidebar: boolean, forGood?: boolean): void;
     /** Previous at the first Short: the video they were opened from (false: none) */
     back(): boolean;
 }
@@ -531,11 +531,13 @@ export class ShortsView {
         }
     }
 
-    /** The remote's or a phone's commands the screen takes (Next, Previous, Like, Comments, Save to playlist); false: the
-     * player's */
+    /** The remote's or a phone's commands the screen takes (Next, Previous, Like, Comments, Save to playlist, Close the
+     * video: the screen left for good); false: the player's */
     act(action: string): boolean {
         if (action === 'next' || action === 'previous') {
             this.step(action === 'next' ? 1 : -1, false);
+        } else if (action === 'close') {
+            this.host.leave(false, true);
         } else if (action === 'like') {
             var reel = this.reel();
             if (!reel || !reel.like) {

@@ -18,7 +18,7 @@
 // that is out, the device; under it Check for new versions, in a build that
 // checks). Clearing a history asks first, with YouTube's question.
 
-import { h, keepCentred, setShown, setSrc, setText, toggleClass, translate } from '../core/dom.js';
+import { fitImg, h, keepCentred, setShown, setSrc, setText, toggleClass, translate } from '../core/dom.js';
 import { language, LANGUAGES, setLanguage, tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
@@ -1100,10 +1100,11 @@ interface Category {
 }
 
 /** The app's own settings, in categories (pages: possible start pages; more: Subtitles' and Audio language's "More
- * languages"; chat: Live chat settings; keys: Shortcuts; restart: starts the app again; brand: what the Branding
- * settings need). Account & phone and About come after them (SettingsView) */
-function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () => void, keys: () => void, sidebar: () => void, restart: () => void,
-    brand: Brand): Category[] {
+ * languages"; chat: Live chat settings; keys: Shortcuts; clock: draws the screens' clock as it is now set; restart:
+ * starts the app again; brand: what the Branding settings need). Account & phone and About come after them
+ * (SettingsView) */
+function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () => void, keys: () => void, sidebar: () => void, clock: () => void,
+    restart: () => void, brand: Brand): Category[] {
     // (Theme first: it sets all the parts below it at once; then the logo, then each part)
     var theme: (Setting | string)[] = [themeSetting(brand), logoSetting(brand)];
     // The registered themes, only when there is more than one (beside the look's Theme)
@@ -1200,6 +1201,8 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             // (the sidebar in edit mode, the keys in it: main.ts editSidebar; Back there comes back to this row)
             pageSetting(tr('Edit sidebar'), tr('The sidebar\'s entries in your own order, and the ones you don\'t use hidden'), pic('location'), sidebar,
                 tr('Edit sidebar'), sidebarNote),
+            // (its picture drawn for the app; shown or gone at once: the clock is in view here)
+            pref(tr('Clock'), tr('The time of day in the top right corner of the app\'s screens'), 'screen-clock.png', 'clock', onOff('', ''), clock),
             tr('Subscriptions'),
             // The one in force is ticked: the viewer's choice, else the theme's (the screen takes it when it shows next).
             // Its picture drawn for the app, as Most replayed's
@@ -1223,11 +1226,14 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             // (what is drawn over a video: moved here from Playback)
             tr('Player'),
             pref(tr('Clock in videos'), tr('The time of day in a corner of the picture while a video plays in Bolli\'s player'), 'clock.png',
-                'videoClock', [
-                    { value: 'off', name: tr('Off'), note: tr('the clock shows only on the app\'s screens') },
-                    { value: 'left', name: tr('Top left'), note: tr('always there, also when the controls are hidden') },
-                    { value: 'right', name: tr('Top right'), note: tr('always there, also when the controls are hidden') }
-                ]),
+                'videoClock', function () {
+                    return [
+                        // (said only where the screens' own is on)
+                        { value: 'off', name: tr('Off'), note: prefs().clock ? tr('the clock shows only on the app\'s screens') : '' },
+                        { value: 'left', name: tr('Top left'), note: tr('always there, also when the controls are hidden') },
+                        { value: 'right', name: tr('Top right'), note: tr('always there, also when the controls are hidden') }
+                    ];
+                }),
             // Its picture drawn for the app in the style of YouTube's
             pref(tr('Most replayed'), tr('A graph over the progress bar in Bolli\'s player of the parts people watch again the most, from YouTube'),
                 'replays.png', 'replays', onOff(tr('shown on videos YouTube has one for (popular ones)'), tr('no graph'))),
@@ -1640,9 +1646,10 @@ export class SettingsView implements View {
     private codeEnd = 0;
 
     /** link: requests a TV code from YouTube; pages: possible start pages; question: the app's confirmation dialog
-     * (gets keys first while shown); restart: starts the app again (a new language); host: what Shortcuts needs */
+     * (gets keys first while shown); restart: starts the app again (a new language); host: what Shortcuts needs;
+     * clock: draws the screens' clock as it is now set */
     constructor(private link: () => Promise<string>, pages: StartPage[], private question: Question, restart: () => void, private host: ShortcutHost,
-        editSidebar: () => void) {
+        editSidebar: () => void, clock: () => void) {
         this.el = h('div', 'by-settings by-settings--split');
         setShown(this.el, false);
         this.el.appendChild(h('div', 'by-settings-title', tr('Settings')));
@@ -1658,7 +1665,7 @@ export class SettingsView implements View {
         this.el.appendChild(h('div', 'by-settings-backdrop'));
         var panel = this.panel = h('div', 'by-settings-panel');
         this.body = h('div', 'by-settings-body');
-        this.picture = this.body.appendChild(h('img', 'by-settings-picture')) as HTMLImageElement;
+        this.picture = this.body.appendChild(fitImg('by-settings-picture'));
         this.heading = this.body.appendChild(h('div', 'by-settings-heading')) as HTMLElement;
         this.summary = this.body.appendChild(h('div', 'by-settings-summary')) as HTMLElement;
         var linkBox = this.body.appendChild(h('div', 'by-settings-link')) as HTMLElement;
@@ -1675,7 +1682,7 @@ export class SettingsView implements View {
         // (a home screen choice the TV did not take: said in one line, the right side anew with the choice put back)
         onHomeRefused(function (e) { self.brandChosen(e); });
         bolli(pages, function (pref) { self.moreLanguages(pref); }, function () { self.openChat(); }, function () { self.openKeys(); },
-            function () { self.forSidebar = true; editSidebar(); }, restart,
+            function () { self.forSidebar = true; editSidebar(); }, clock, restart,
             { address: function (take) { self.pictureAddress(take); }, name: function () { self.namePage(); },
                 chosen: function (e) { self.brandChosen(e); }, colours: function (mode) { self.openColours(mode); },
                 saveLook: function () { self.saveLook(); }, icons: function () { self.openIcons(); }, sizes: function () { self.openSizes(); },

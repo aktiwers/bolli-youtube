@@ -3,7 +3,7 @@
 // Cancel, which is focused). Up/Down move between them, OK presses, Left or Back close. Styled by the theme
 // (by-question, reusing Settings' texts and buttons).
 
-import { h, setShown, setSrc } from '../core/dom.js';
+import { fitImg, h, setShown, setSrc } from '../core/dom.js';
 import { KEY } from '../core/keys.js';
 import { Pills } from './pills.js';
 
@@ -37,7 +37,7 @@ export class Question {
         var self = this;
         this.el.innerHTML = '';
         if (ask.picture) {
-            var picture = h('img', 'by-settings-picture' + (ask.round ? ' by-question-round' : '')) as HTMLImageElement;
+            var picture = fitImg('by-settings-picture' + (ask.round ? ' by-question-round' : ''));
             setSrc(picture, ask.picture);
             this.el.appendChild(picture);
         }

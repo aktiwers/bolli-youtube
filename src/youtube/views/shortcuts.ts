@@ -12,7 +12,7 @@
 // player one a question first when its button already does something in the player. Channel and playlist pages set
 // one for themselves with it (main.ts). Styled by themes/<id>.css (by-shortcuts, by-shortcut-prompt).
 
-import { h, keepCentred, setShown, setSrc, setText, toggleClass } from '../core/dom.js';
+import { fitImg, h, keepCentred, setShown, setSrc, setText, toggleClass } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { digit, KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
@@ -167,6 +167,7 @@ function catalog(sections: Section[]): Entry[] {
         player('stats', tr('Stats for nerds'), tr('The playback details over the video.')),
         player('next', tr('Next video'), tr('The next in the queue, else YouTube\'s next.')),
         player('previous', tr('Previous video'), tr('The video before.')),
+        player('close', tr('Close the video'), tr('Closes the video, whatever is open over it.')),
         entry('jump', 'jump', tr('Numbers jump in the video'), tr('In a video 0 is the start, 5 the middle, 9 is 90%; on the screens a number keeps what it does. One given something only in the player does not jump.')),
         entry('head', '', '', ''),
         entry('overview', '', tr('Every button'), tr('What each button does on the screens and in the player.')),
@@ -225,7 +226,7 @@ export class ShortcutPrompt {
 
     constructor(parent: HTMLElement, private sections: Section[]) {
         this.el = h('div', 'by-question by-shortcut-prompt');
-        this.picture = this.el.appendChild(h('img', 'by-settings-picture')) as HTMLImageElement;
+        this.picture = this.el.appendChild(fitImg('by-settings-picture'));
         this.heading = this.el.appendChild(h('div', 'by-settings-heading')) as HTMLElement;
         this.summary = this.el.appendChild(h('div', 'by-settings-summary')) as HTMLElement;
         this.box = this.el.appendChild(h('div', 'by-settings-buttons')) as HTMLElement;

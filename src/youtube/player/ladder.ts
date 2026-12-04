@@ -98,6 +98,11 @@ export interface Line {
     answers: boolean | null;
 }
 
+/** A line's state in words, for the Error log's detail of a failure */
+export function lineText(l: Line): string {
+    return l.down ? 'down' : (l.justLost ? 'just lost, ' : '') + (l.answers ? 'answers' : l.answers === false ? 'no answer' : 'not known');
+}
+
 export var JUST_LOST_MS = 60000;
 export var ANSWERED_MS = 10000;
 

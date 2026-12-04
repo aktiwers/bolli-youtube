@@ -4,7 +4,7 @@
 // under the grid while it is focused. Built once when the choices are drawn: moving the focus changes only classes.
 // Styled by themes/<id>.css (by-settings-button, by-settings-tile).
 
-import { h } from '../core/dom.js';
+import { fitImg, h } from '../core/dom.js';
 import { Choice } from '../api/prefs.js';
 import { icon } from './icons.js';
 
@@ -18,7 +18,7 @@ export function choiceButton(c: Choice): { el: HTMLElement; check: HTMLElement }
 export function choiceTile(c: Choice): { el: HTMLElement; check: HTMLElement } {
     var el = h('div', 'by-settings-tile');
     if (c.picture) {
-        var img = h('img', 'by-settings-tile-picture' + (c.round ? ' by-settings-tile-picture--round' : '')) as HTMLImageElement;
+        var img = fitImg('by-settings-tile-picture' + (c.round ? ' by-settings-tile-picture--round' : ''));
         img.src = c.picture;
         el.appendChild(img);
     } else if (c.tile === 'add') {

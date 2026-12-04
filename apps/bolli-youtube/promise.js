@@ -4,6 +4,10 @@
 // and later, Android) or a Promise has all and race; it marks the old engine (bolliOldEngine: api/streams.ts asks for
 // a video's streams through youtube.com's page there). Promises/A+ as the app uses them:
 // then, catch, resolve, reject, all, race; its callbacks run in a microtask (a MutationObserver), else in a timer.
+// That engine also tells the page's visibility only by its own names (webkitHidden, webkitVisibilityState,
+// 'webkitvisibilitychange': seen in LG's webOS 1.2 emulator, 2026-12-04, where no 'visibilitychange' came at a
+// launch), so the app never learned it was hidden or shown: the standard names are stood in for here, as Bolli DR's
+// old-engine.js does.
 (function install(g) {
     var P0 = g.Promise;
     if (/Chrome\//.test(navigator.userAgent) || typeof P0 === 'function' && P0.all && P0.race) {
@@ -13,8 +17,18 @@
     // Its own source, for a worker made from a Blob (api/player-script.ts: YouTube's player code there)
     g.bolliPromise = '(' + install + ')(self);';
     // (WebP it does not decode either: app.css has PNG copies under this class)
-    if (g.document) {
-        document.documentElement.className += ' by-old-engine';
+    var doc = g.document;
+    if (doc) {
+        doc.documentElement.className += ' by-old-engine';
+        if (!('hidden' in doc) && 'webkitHidden' in doc) {
+            Object.defineProperty(doc, 'hidden', { get: function () { return doc.webkitHidden; } });
+            Object.defineProperty(doc, 'visibilityState', { get: function () { return doc.webkitVisibilityState; } });
+            doc.addEventListener('webkitvisibilitychange', function () {
+                var e = doc.createEvent('Event');
+                e.initEvent('visibilitychange', true, false);
+                doc.dispatchEvent(e);
+            }, false);
+        }
     }
     var later = function (f) { setTimeout(f, 0); };
     if (g.MutationObserver && g.document) {

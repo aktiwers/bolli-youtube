@@ -10,7 +10,7 @@
 // metrics.channel, the look from themes/<id>.css. Resting focus on a sub
 // page button prefetches that page; images are released while hidden.
 
-import { h, releaseImages, restoreImages, setShown, setSrc, setText, standsBy, toggleClass, translate } from '../core/dom.js';
+import { fitImg, h, releaseImages, restoreImages, setShown, setSrc, setText, standsBy, toggleClass, translate } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { takesPointer, toPart } from '../core/pointer.js';
@@ -93,7 +93,7 @@ export class ChannelView extends FeedHost implements View {
         var self = this;
         this.of = page;
         this.el = h('div', 'by-channel');
-        this.banner = h('img', 'by-channel-banner bd-fade') as HTMLImageElement;
+        this.banner = fitImg('by-channel-banner bd-fade');
         this.el.appendChild(this.banner);
         this.shade = this.el.appendChild(h('div', 'by-channel-shade')) as HTMLElement;
         this.rowsBox = h('div', 'by-channel-rows');

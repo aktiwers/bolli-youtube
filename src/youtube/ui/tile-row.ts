@@ -13,7 +13,7 @@
 // is OK on it in place: the focus moves there for it and back after, as YouTube's opens a tile without moving the
 // keys' focus.
 
-import { h, LAYOUT_WIDTH, setPicture, setText, toggleClass, translate } from '../core/dom.js';
+import { fitImg, h, LAYOUT_WIDTH, setPicture, setText, toggleClass, translate } from '../core/dom.js';
 import { holding, takesPointer } from '../core/pointer.js';
 import { dropped } from '../core/problems.js';
 
@@ -786,7 +786,7 @@ function buildTile(item: TileItem, shape: TileShape, textH: number): Tile {
     });
     var frame = h('div', 'bd-tile-frame');
     el.appendChild(frame);
-    var img = h('img', 'bd-tile-img bd-fade') as HTMLImageElement;
+    var img = fitImg('bd-tile-img bd-fade');
     frame.appendChild(img);
     var seeAll = item.more !== undefined;
     if (seeAll) {

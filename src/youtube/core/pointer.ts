@@ -104,7 +104,8 @@ export function onPointerMove(moved: () => void): void {
  * nothing); drawn: redraws what has the focus after a click that pressed no key (a key's press does that) */
 export function initPointer(press: (code: number) => boolean, open: () => Layer | null, drawn: () => void): void {
     var root = document.documentElement;
-    // index.html zooms the 1280x720 layout to the screen: the events' x is the screen's, the boxes' the layout's
+    // index.html zooms the 1280x720 layout to the screen: the events' x is the screen's, the boxes' the layout's (read at
+    // each press: the zoom can change after the start, where the window was not the screen's yet)
     var zoom = uiScale();
     var shown = false;
     /** What a press went down on (null: none, or taken by a drag or a long press) */
@@ -203,6 +204,7 @@ export function initPointer(press: (code: number) => boolean, open: () => Layer 
         if (e.button !== 0) {
             return;
         }
+        zoom = uiScale();
         var target = e.target as HTMLElement;
         // A bar drags from the press (no wait for a hold; nothing takes the focus before the release otherwise); not
         // beside an open layer (a click there is Back)

@@ -19,7 +19,7 @@
 // Shorts screen (shorts.ts, playShorts): upright in their box, the screen
 // taking the keys, each Short a start as any video's.
 
-import { afterFrame, firstPicture, h, LAYOUT_HEIGHT, LAYOUT_WIDTH, setPicture, setShown, setText, toggleClass, uiScale } from '../core/dom.js';
+import { afterFrame, firstPicture, fitImg, h, LAYOUT_HEIGHT, LAYOUT_WIDTH, setPicture, setShown, setText, toggleClass, uiScale } from '../core/dom.js';
 import { drawn, onCanvas } from '../ui/pictures.js';
 import { language, tr } from '../core/i18n.js';
 import { KEY, KEYS_GAP } from '../core/keys.js';
@@ -38,7 +38,7 @@ import { dearrowOn, dearrowPicture, dearrowTitle, dearrowWait } from '../api/dea
 import { dots, Ended, Page, PlaylistInfo, thumbnail, thumbnailFallback, Video } from '../api/feed.js';
 import { CAPTION_SIZES, ChoiceSetting, Prefs, prefs, setNames, setPref } from '../api/prefs.js';
 import { captionsFor, channelCaptions, chooseCaptions } from '../api/channel-captions.js';
-import { keyName, wakeKey } from '../api/shortcuts.js';
+import { keyName, PLAYER, shortcutAt, wakeKey } from '../api/shortcuts.js';
 import { holdScript } from '../api/player-script.js';
 import { Replays, replays } from '../api/replays.js';
 import { Segment, segmentAt, segments, skippedText } from '../api/sponsorblock.js';
@@ -67,7 +67,7 @@ import { ChatSettings } from './chat-settings.js';
 import { ChatView } from './chat-view.js';
 import { ChapterRow } from './chapter-row.js';
 import { noPresses, pressAim, pressWait } from './jump-keys.js';
-import { Cause, cause, JUST_LOST_MS, Line, lineAt, nextStep, noted, noTries, renewal, retryWait, took, unsure, YOUTUBE_GIVE_UP_MS } from './ladder.js';
+import { Cause, cause, JUST_LOST_MS, Line, lineAt, lineText, nextStep, noted, noTries, renewal, retryWait, took, unsure, YOUTUBE_GIVE_UP_MS } from './ladder.js';
 import { awaitLine, lastAnswered, lastLost, lineAnswered, lineDown, onLineBack, probe, probed } from './networks.js';
 import { Freezes, Stalls } from './stalls.js';
 import { AutoQuality } from './auto-quality.js';
@@ -694,7 +694,7 @@ export class OwnPlayer {
         this.video = h('video') as HTMLVideoElement;
         this.el.appendChild(this.video);
         this.takeVolume();
-        this.poster = h('img', 'by-player-poster') as HTMLImageElement;
+        this.poster = fitImg('by-player-poster');
         setShown(this.poster, false);
         this.el.appendChild(this.poster);
         this.frame = h('div', 'by-player-frame');
@@ -1114,9 +1114,9 @@ export class OwnPlayer {
             watch: function (video: Video) { self.start({ id: video.id, title: video.title, channel: video.channel, t: 0 }); },
             comments: function (id: string | null) { self.onComments(id); },
             back: function () { return self.shortsBack(); },
-            leave: function (sidebar: boolean) {
-                // (Back: to the video the Shorts were opened from, if one)
-                if (!sidebar && self.shortsBack()) {
+            leave: function (sidebar: boolean, forGood?: boolean) {
+                // (Back: to the video the Shorts were opened from, if one; not Close the video)
+                if (!sidebar && !forGood && self.shortsBack()) {
                     return;
                 }
                 self.onShortsLeft(sidebar);
@@ -1793,6 +1793,15 @@ export class OwnPlayer {
     }
 
     onKey(code: number): boolean {
+        // The remote's Stop closes the video (act 'close'), before anything open over it gets the key (Live chat
+        // settings, Up next, the watch page, a panel, the Shorts screen): on a classic LG remote it did nothing (issue
+        // #16). The player's own key, as Play and Pause are, so it reaches everyone, those with shortcuts of their own
+        // too; not where a shortcut is put on Stop for the player: Stop is that shortcut's then, also where what is
+        // open over the video keeps it from running (main.ts runShortcut)
+        if (code === KEY.STOP && !shortcutAt(KEY.STOP, PLAYER)) {
+            this.act('close');
+            return true;
+        }
         if (this.chatSettings && this.chatSettings.shown) {
             this.chatSettings.onKey(code);
             return true;
@@ -1937,6 +1946,16 @@ export class OwnPlayer {
                 break;
             case 'previous':
                 this.previous(true);
+                break;
+            case 'close':
+                // (as Back from the picture: kept to resume, what is open over it gone with it; in Up next's countdown
+                // as Back there: the video has ended, and the next one loaded ahead is not one to come back to)
+                if (this.upNext.counting) {
+                    this.upNext.hide();
+                    this.stop();
+                } else {
+                    this.leave();
+                }
                 break;
             default:
                 var jump = /^jump:(\d)$/.exec(action);
@@ -3792,7 +3811,7 @@ export class OwnPlayer {
         // Every step down is told (the Error log): what failed and what the player does about it. Not the wait for
         // a renewal under way, nor giving up, which says itself what the viewer met (stopHere, cannotPlay)
         if (STEPS[step]) {
-            problem('warn', 'player', (want ? want.id + ': ' : '') + why + ': ' + STEPS[step], 'why ' + why + ' · step ' + step + ' · line ' + line);
+            problem('warn', 'player', (want ? want.id + ': ' : '') + why + ': ' + STEPS[step], 'why ' + why + ' · step ' + step + ' · line ' + lineText(line) + ' · ' + this.standing());
         }
         took(tries, step, due, now);
         // The method that played, asked anew (SABR: with the token of a reload its server asked for)
@@ -3863,6 +3882,18 @@ export class OwnPlayer {
     /** The TV's line as it is now (ladder.ts lineAt) */
     private line(): Line {
         return lineAt(Date.now(), lineDown() || navigator.onLine === false, lastLost(), lastAnswered(), probed() === false);
+    }
+
+    /** Where the video stands as a failure is told, for the Error log's detail: the playhead, what is loaded, the
+     * element's state, the frames decoded so far (-1: not told here) and the format. What a photo of the log needs to
+     * tell a start that showed no picture from one whose picture moved unseen by the player (issue #7: a low-latency
+     * live stream on a 2019 TV, its playhead at the end of what was loaded, told as not started every 15 s; the detail
+     * then read "line [object Object]" and nothing of this) */
+    private standing(): string {
+        var v = this.video;
+        var f = this.format;
+        return 'at ' + timeOf(v).toFixed(2) + ' of ' + ranges(bufferedOf(v)) + ' · ready ' + v.readyState + (v.seeking ? ' seeking' : '') + (v.paused ? ' paused' : '') +
+            ' · frames ' + framesDecoded(v) + (f ? ' · ' + kindOf(f.mime) + ' ' + f.height + (this.bySabr() ? ' SABR' : '') : '');
     }
 
     /** The video waits for its streams (asked for, or a try anew waits: no engine runs whose requests would tell of
@@ -4259,7 +4290,7 @@ export class OwnPlayer {
         if (!want) {
             return;
         }
-        problem('warn', 'player', want.id + ': offered YouTube\'s player: ' + why, 'why ' + why + (e ? ' · ' + rawOf(e) : ''));
+        problem('warn', 'player', want.id + ': offered YouTube\'s player: ' + why, 'why ' + why + ' · ' + this.standing() + (e ? ' · ' + rawOf(e) : ''));
         var id = want.id;
         var t = this.position();
         var self = this;
@@ -4292,7 +4323,7 @@ export class OwnPlayer {
         var gen = this.gen;
         awaitLine(false);
         note('stopped', want.id + ' at ' + want.t.toFixed(1) + ': ' + why);
-        problem('err', 'player', want.id + ': stopped: ' + why, 'why ' + why + (e ? ' · ' + rawOf(e) : ''));
+        problem('err', 'player', want.id + ': stopped: ' + why, 'why ' + why + ' · ' + this.standing() + (e ? ' · ' + rawOf(e) : ''));
         this.stopped = true;
         this.loaderDone = true;
         this.signHeld = false;

@@ -8,7 +8,7 @@
 // buttons (listButtons): Play all, Shuffle, a Repeat switch, YouTube's Save
 // to library and Shortcut, as Settings › Playlist buttons chooses.
 
-import { h, setPicture, setShown, setText, toggleClass } from '../core/dom.js';
+import { fitImg, h, setPicture, setShown, setText, toggleClass } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { shortCount, votes } from '../api/dislikes.js';
 import { dots, largestThumbnail, PageButton, thumbnail } from '../api/feed.js';
@@ -95,7 +95,7 @@ export class ListStage {
     constructor(private parent: HTMLElement) {
         this.back = h('div', 'by-list-back');
         var frame = this.back.appendChild(h('div', 'by-list-frame')) as HTMLElement;
-        this.picture = frame.appendChild(h('img', 'by-list-picture')) as HTMLImageElement;
+        this.picture = frame.appendChild(fitImg('by-list-picture'));
         this.back.appendChild(h('div', 'by-list-shade'));
         this.back.appendChild(h('div', 'by-list-band'));
         parent.insertBefore(this.back, parent.firstChild);

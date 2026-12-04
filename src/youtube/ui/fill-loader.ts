@@ -10,7 +10,7 @@
 // place. Look and pace: themes/<id>.css (by-loader, --round for a circle, --account for the account's picture as the
 // logo).
 
-import { h, toggleClass } from '../core/dom.js';
+import { fitImg, h, toggleClass } from '../core/dom.js';
 
 /** The ease of a fill given in one slide (step's ease): quick at first, slowing as it fills (player/own-player.ts, a
  * start's: about 90 % full when the video is due; views/sign-preview.ts, Settings' preview of it) */
@@ -30,10 +30,10 @@ export class FillLoader {
     constructor(parent: HTMLElement, round: boolean, still?: boolean) {
         this.el = h('div', 'by-loader' + (round ? ' by-loader--round' : '') + (still ? ' by-loader--still' : ''));
         var pulse = h('div', 'by-loader-pulse');
-        this.dim = h('img', 'by-loader-image') as HTMLImageElement;
+        this.dim = fitImg('by-loader-image');
         var box = h('div', 'by-loader-box');
         var inner = h('div', 'by-loader-inner');
-        this.bright = h('img', 'by-loader-image') as HTMLImageElement;
+        this.bright = fitImg('by-loader-image');
         inner.appendChild(this.bright);
         box.appendChild(inner);
         pulse.appendChild(this.dim);

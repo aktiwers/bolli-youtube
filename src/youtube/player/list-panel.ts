@@ -11,7 +11,7 @@
 // without titles (a phone's queue) gets those of the lines drawn once the focus rests TITLES_MS, and draws them as
 // they come.
 
-import { h, setPicture, setShown, setText, toggleClass, translate } from '../core/dom.js';
+import { fitImg, h, setPicture, setShown, setText, toggleClass, translate } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY, KEYS_GAP } from '../core/keys.js';
 import { nearestUntitled } from '../api/cast-list.js';
@@ -295,7 +295,7 @@ export class ListPanel {
         el.style[strip ? 'left' : 'top'] = i * (strip ? STRIP_PITCH : SIDE_PITCH) + 'px';
         el.appendChild(h('div', 'by-list-item-number', String(i + 1)));
         var pic = el.appendChild(h('div', 'by-list-item-pic')) as HTMLElement;
-        setPicture(pic.appendChild(h('img', 'by-list-item-img')) as HTMLImageElement, item.image, item.fallback);
+        setPicture(pic.appendChild(fitImg('by-list-item-img')), item.image, item.fallback);
         var label = i === this.at ? tr('Playing') : item.label || '';
         if (label) {
             pic.appendChild(h('span', 'by-list-item-label', label));

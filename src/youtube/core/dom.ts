@@ -14,6 +14,42 @@ export function h(tag: string, className?: string, text?: string): HTMLElement {
     return el;
 }
 
+/** object-fit's stand-in on an engine without it (webOS TV 1.x's WebKit 537.41, seen in LG's webOS 1.2 emulator: a
+ * picture of another shape than its box is drawn stretched, a tile's 4:3 thumbnail squashed into 16:9 with its black
+ * bars showing: issue #15). There the page is marked bd-nofit and each picture made by fitImg() bd-fit: app.css gives
+ * those a clear picture as their own drawing, and its twin of every object-fit rule draws the picture as the element's
+ * background, sized as object-fit would size it. The picture's address is mirrored into that background as it is set,
+ * changed or taken away (releaseImages, a tile drawn anew and a fallback all write it), so the element stays the one
+ * that loads, fails, fades and tells its size, as everywhere else. null: the engine has object-fit (every other
+ * device: nothing is watched, nothing marked), or there is no page (the tests) */
+var fitWatch: MutationObserver | null = (function (): MutationObserver | null {
+    var page = typeof document !== 'undefined' && document.documentElement || null;
+    var w = typeof window !== 'undefined' ? window as unknown as { MutationObserver?: typeof MutationObserver; WebKitMutationObserver?: typeof MutationObserver } : null;
+    var Watch = w && (w.MutationObserver || w.WebKitMutationObserver);
+    if (!page || !page.style || !Watch || 'objectFit' in page.style) {
+        return null;
+    }
+    page.className += ' bd-nofit';
+    return new Watch(function (changes) {
+        for (var i = 0; i < changes.length; i++) {
+            var img = changes[i].target as HTMLElement;
+            var src = img.getAttribute('src');
+            img.style.backgroundImage = src ? 'url("' + src.replace(/[\\"]/g, '\\$&') + '")' : '';
+        }
+    });
+})();
+
+/** A picture the stylesheets fit into its box by object-fit (cropped to fill it, or shown whole inside it): every one
+ * is made here, for the stand-in above (tests/youtube-old-fit.test.mjs holds the stylesheets' object-fit rules, their
+ * twins and the places that make such pictures together) */
+export function fitImg(className: string): HTMLImageElement {
+    var img = h('img', fitWatch ? className + ' bd-fit' : className) as HTMLImageElement;
+    if (fitWatch) {
+        fitWatch.observe(img, { attributes: true, attributeFilter: ['src'] });
+    }
+    return img;
+}
+
 /** Set text only when it changed (avoids needless style and layout work) */
 export function setText(el: HTMLElement, text: string): void {
     if (el.textContent !== text) {

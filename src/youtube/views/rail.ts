@@ -330,8 +330,10 @@ export class Rail implements KeyHandler {
         this.mark();
     }
 
+    /** The clock's time of day ("hh:mm"; '': no clock, its pill out of sight) */
     setClock(text: string): void {
         setText(this.clock, text);
+        setShown(this.clock, !!text);
     }
 
     onKey(code: number): boolean {

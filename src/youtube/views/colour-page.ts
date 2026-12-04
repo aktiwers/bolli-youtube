@@ -19,7 +19,7 @@
 // Styled by themes/<id>.css (by-colours: dark and neutral on every look, on purpose, so it reads whatever colours are
 // tried: tools/light_theme.mjs OVER).
 
-import { h, setShown, setText, toggleClass, translate } from '../core/dom.js';
+import { fitImg, h, setShown, setText, toggleClass, translate } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
@@ -332,7 +332,7 @@ export class ColourPage {
         this.title = head.appendChild(h('div', 'by-colours-title')) as HTMLElement;
         // (Tile colour: the logo on the colour beside the name; the look's tabs on the line under it)
         this.tile = head.appendChild(h('div', 'by-colours-tile')) as HTMLElement;
-        this.tileLogo = this.tile.appendChild(h('img', 'by-colours-tile-logo')) as HTMLImageElement;
+        this.tileLogo = this.tile.appendChild(fitImg('by-colours-tile-logo'));
         this.tabs = head.appendChild(h('div', 'by-colours-tabs')) as HTMLElement;
         var groups = el.appendChild(h('div', 'by-colours-groups')) as HTMLElement;
         var named = groups.appendChild(h('div', 'by-colours-group')) as HTMLElement;

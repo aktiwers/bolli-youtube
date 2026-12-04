@@ -530,3 +530,22 @@
 .by-chapter-frame { position: relative; }
 .by-chapter-img { width: 100%; height: 100%; background-repeat: no-repeat; }
 .by-chapter-time { position: absolute; right: 5px; bottom: 5px; }
+
+/* object-fit's stand-in on an engine without it (webOS TV 1.x: core/dom.ts fitWatch has the account; the page is
+   marked bd-nofit there alone, each fitted picture bd-fit). The element's own drawing, which that engine stretches to
+   the box, is a clear picture; the picture is its background, and every object-fit rule of the three sheets has its
+   twin here, the same selector under bd-nofit, sizing that background as the rule's object-fit says. Every background
+   a sheet gives these pictures is on a single class, so the twins' two win over it. tests/youtube-old-fit.test.mjs
+   fails on an object-fit rule without its twin */
+.bd-nofit .bd-fit { content: url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7);
+    background-repeat: no-repeat; background-position: 50% 50%; }
+/* (a round variant's cover after its base's contain: they weigh the same) */
+.bd-nofit .by-settings-picture, .bd-nofit .by-settings-tile-picture, .bd-nofit .by-colours-tile-logo, .bd-nofit .by-loader-image { background-size: contain; }
+.bd-nofit .bd-tile-img, .bd-nofit .by-list-picture, .bd-nofit .by-list-item-img, .bd-nofit .by-player-poster, .bd-nofit .by-upnext-img,
+.bd-nofit .by-channel-banner, .bd-nofit .by-settings-tile-picture--round, .bd-nofit .by-loader--round .by-loader-image,
+.bd-nofit .by-loader--account .by-loader-image { background-size: cover; }
+/* And that engine reads the rendering hint on the tiles' pictures and the banner (-webkit-optimize-contrast: on the
+   2017 TV's Chrome a scaling without the smooth filter, measured faster there) as crisp edges, every pixel of a small
+   picture a block (issue #15: "very pixelated/blocky" at Standard, a 320 px picture on a 528 px tile; seen in the
+   emulator at every size): scaled smooth there */
+.bd-nofit .bd-tile-img, .bd-nofit .by-channel-banner { image-rendering: auto; }

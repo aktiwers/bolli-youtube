@@ -913,7 +913,7 @@ var LABEL_ICONS: { [iconType: string]: string } = { LIVE: 'live', PLAYLISTS: 'pl
 var PLAIN_STYLES: { [style: string]: boolean } = { TILE_STYLE_YTLR_DEFAULT: true, TILE_STYLE_YTLR_CAROUSEL: true };
 /** YouTube's tile styles that change a tile's shape */
 var TILE_STYLES: { [style: string]: string } = { TILE_STYLE_YTLR_SQUARE: 'square', TILE_STYLE_YTLR_GAME: 'game', TILE_STYLE_YTLR_VERTICAL_LIST: 'list',
-    TILE_STYLE_YTLR_ROUND: 'round', TILE_STYLE_YTLR_SHORTS: 'short' };
+    TILE_STYLE_YTLR_VERTICAL_LIST_TRACK: 'list', TILE_STYLE_YTLR_ROUND: 'round', TILE_STYLE_YTLR_SHORTS: 'short' };
 
 /** A Short's tile width in layout units (ui/themes/youtube.ts metrics.short): its picture is the smallest of YouTube's
  * at least that wide on the screen */
@@ -969,6 +969,10 @@ function tileVideo(key: string, x: any): Video | null {
 /** Parses a tileRenderer (Subscriptions, Home, Library, pages) */
 function fromTile(tile: any): Video | null {
     var header = get(tile, 'header', 'tileHeaderRenderer');
+    // An album's page lists its songs as track tiles: the title and the length in a header of their own, no lines under
+    // it, the artist in the menu alone (seen 2026-12-04, Music's New releases: every song was left out as a tile
+    // without a title, and the page read "Nothing here yet.")
+    var track = get(tile, 'header', 'trackTileHeaderRenderer');
     var overlays = get(header, 'thumbnailOverlays') || [];
     // A movie's metadata is in an overlay over its picture, shown when focused
     var meta = get(tile, 'metadata', 'tileMetadataRenderer') || spotlight(tile) || overlays.map(function (o: any) { return o.tileMetadataRenderer; })
@@ -1038,7 +1042,8 @@ function fromTile(tile: any): Video | null {
     if (!id) {
         return null;
     }
-    var video: Video = { id: id, title: text(get(meta, 'title')), channel: lines[0] || '', length: duration(badge), info: lines[1] || '' };
+    var video: Video = track ? { id: id, title: text(track.title), channel: pressChannel(tile.onLongPressCommand), length: duration(text(track.duration)), info: '' } :
+        { id: id, title: text(get(meta, 'title')), channel: lines[0] || '', length: duration(badge), info: lines[1] || '' };
     var chipLine = (get(meta, 'lines') || [])[1];
     var chips = lineBadges(chipLine);
     if (chips.length) {

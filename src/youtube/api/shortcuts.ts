@@ -95,6 +95,13 @@ export function shortcutAt(key: number, place: string): Shortcut | null {
     return wide;
 }
 
+/** Whether a player shortcut runs while something is open over the video (a panel, the comments, Live chat settings),
+ * which keeps every other key: Close the video (it all goes with the video), and Comments over the comments (it closes
+ * them) */
+export function runsOver(action: string, commentsOpen: boolean): boolean {
+    return action === 'close' || action === 'comments' && commentsOpen;
+}
+
 /** The shortcut doing action (null: it has no button) */
 export function shortcutOf(action: string): Shortcut | null {
     return shortcuts().filter(function (s) { return s.action === action; })[0] || null;
