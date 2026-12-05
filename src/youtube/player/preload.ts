@@ -61,7 +61,7 @@ export function preloadVideo(id: string, t: number, channel: string, kept?: bool
                 prefetchLive(f.video, f.audio, s.live, s.sabr);
             }
         } else if (s.drm) {
-            prefetchDrm(f.video, f.audio, s, function () { return kept || asked === latest; });
+            prefetchDrm(f.video, f.audio, s, function () { return kept || asked === latest; }, start.t, start.t !== t);
         } else if (!s.sabr) {
             prefetchHeads(f.video, f.audio, start.t);
         }

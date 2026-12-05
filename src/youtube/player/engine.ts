@@ -70,6 +70,10 @@ export interface Engine {
     /** At most this much is loaded ahead of the playhead (s; none: more than Auto quality looks for): Auto judges what
      * is loaded against it */
     readahead?: number;
+    /** A live stream's loading is behind what the broadcaster has made (the line has not brought it): a stall then
+     * counts for quality on Auto. At the stream's head a stall is the broadcaster's next part not made yet, and no
+     * lower quality comes sooner. (An engine without: every stall counts) */
+    lagging?(): boolean;
     /** The video's real length (s) while the engine tells the TV a shorter one (a seek's window, a start's until its
      * picture has moved) and until the TV has the real one again, else 0: the element's length is the window's end
      * meanwhile */
@@ -139,8 +143,8 @@ export var ALWAYS_AHEAD_S = 6;
 /** Whether a track may load more: at most most s buffered ahead, and at most AHEAD_MB unless its loading is less than
  * ALWAYS_AHEAD_S ahead of the playhead (reach, s; by default what is buffered: a hole at the playhead then counts as
  * none) */
-export function roomAhead(seconds: number, bytes: number, most: number, reach?: number): boolean {
-    return seconds <= most && (bytes <= AHEAD_MB * MB || (reach === undefined ? seconds : reach) < ALWAYS_AHEAD_S * aheadPace());
+export function roomAhead(seconds: number, bytes: number, most: number, reach?: number, mb?: number, always?: number): boolean {
+    return seconds <= most && (bytes <= (mb || AHEAD_MB) * MB || (reach === undefined ? seconds : reach) < (always || ALWAYS_AHEAD_S) * aheadPace());
 }
 
 /** Loading ahead by seconds of content is by seconds of the clock times this: faster than normal, as many seconds of

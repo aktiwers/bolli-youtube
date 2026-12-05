@@ -10,6 +10,7 @@ import { prefs, reloadPrefs, setPref } from './api/prefs.js';
 import { forgetStreams, onRawFormats, sabrStreams, streams, Streams, takeLiveAsOver, takeRangesAs, takeSized } from './api/streams.js';
 import { identities, innertube, innertubeAs } from './api/youtube.js';
 import { keySources } from './api/onesie.js';
+import { sabrPolicies, sabrTried } from './api/sabr.js';
 import { Cast } from './cast.js';
 import { fakeNet } from './core/fake-net.js';
 import { OwnPlayer, startFormats } from './player/own-player.js';
@@ -111,6 +112,19 @@ export function debugHooks(app: DebugApp): void {
             return ask('signed', function () { return sabrStreams(id, '', true); });
         }).then(function () { debug.reply = out; });
     };
+    // sabrTry({name: value}): the signed-in engine's loading tried otherwise (api/sabr.ts sabrTried: watch, slow,
+    // slowAfter, ahead, aheadMb, cut, whole, keepWorker); sabrTry(null): none again.
+    // sabrPolicies: the answers' policies while watched
+    debug.sabrTry = function (tried: { [name: string]: number } | null): { [name: string]: number } {
+        for (var gone in sabrTried) {
+            delete sabrTried[gone];
+        }
+        for (var name in tried || {}) {
+            sabrTried[name] = (tried as { [name: string]: number })[name];
+        }
+        return sabrTried;
+    };
+    debug.sabrPolicies = sabrPolicies;
     // sabr(id): the formats the signed-in method (SABR) gets for a video and the time it took, or why it failed
     debug.sabr = function (id: string): void {
         debug.reply = null;

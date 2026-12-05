@@ -920,8 +920,13 @@ export class OwnPlayer {
         this.video.addEventListener('waiting', function () {
             var v = self.video;
             if (self.pictureUp() && !self.held && !v.seeking && !self.jumpComing() && !self.landing && self.dry()) {
-                note('stall', 'at ' + timeOf(v).toFixed(1) + ', buffered ' + ranges(bufferedOf(v)));
-                self.auto.stalled(Date.now());
+                var e = self.engine;
+                // (a live stream at its head waits for the broadcaster's next part: no matter of the line's)
+                var own = !e || !e.lagging || e.lagging();
+                note('stall', 'at ' + timeOf(v).toFixed(1) + ', buffered ' + ranges(bufferedOf(v)) + (own ? '' : ' (at the stream\'s head)'));
+                if (own) {
+                    self.auto.stalled(Date.now());
+                }
                 self.lookAtLine();
             }
         });
@@ -1286,7 +1291,7 @@ export class OwnPlayer {
             var hdr = !!hdrOf(f.video.mime);
             if (!nativePlays(s) && (hdr || replacesPipeline(mimes))) {
                 if (s.drm) {
-                    prefetchDrm(f.video, f.audio, s, still);
+                    prefetchDrm(f.video, f.audio, s, still, start.t, start.t !== t);
                 } else if (!s.sabr) {
                     prefetchHeads(f.video, f.audio, start.t);
                 }
@@ -5299,12 +5304,13 @@ export class OwnPlayer {
         var v = this.video;
         var ahead = bufferedEnd(bufferedOf(v), timeOf(v)) - timeOf(v);
         var now = Date.now();
-        var step = this.auto.step(now, ahead, f.bitrate, up ? up.bitrate : 0, engine.readahead);
+        // (a live stream at its head tells no speed: its segments come as they are made)
+        var step = this.auto.step(now, ahead, f.bitrate, up ? up.bitrate : 0, engine.readahead, !!engine.lagging && !engine.lagging());
         var to = step < 0 ? down : step > 0 ? up : null;
         if (!to) {
             return;
         }
-        this.auto.stepped(now);
+        this.auto.stepped(now, step < 0);
         note('auto quality', f.height + 'p' + f.fps + ' -> ' + to.height + 'p' + to.fps + ', ahead ' + ahead.toFixed(1) + ' s');
         engine.switchVideo(to, step < 0 ? undefined : QUALITY_SWITCH_S, step > 0, step < 0 && ahead < toContent(AUTO_SWITCH_S));
         this.format = to;
@@ -5726,19 +5732,26 @@ export class OwnPlayer {
     /** The stall watch's timer (watchStalls), set where it is not running and a video is open (a tile's preview plays
      * in the same element, `moving` left as the closed video had it); it stops itself where nothing can stall: no video
      * open, a picture that no longer moves (a start anew, whose own watch looks at it; the video stopped) or that does
-     * not play (paused, at its end), and the next 'playing' of a moving picture sets it again. Not a live stream: at its
-     * head, it waits for the broadcaster's next part */
+     * not play (paused, at its end), and the next 'playing' of a moving picture sets it again. A live stream is not
+     * watched for standing (at its head it waits for the broadcaster's next part): of the check it gets the quality
+     * on Auto alone, which follows the line as any video's (before, a stream too heavy for the line stalled on at the
+     * quality it began with) */
     private armStalls(): void {
-        if (this.stallTimer || !this.want || this.streams && this.streams.live) {
+        if (this.stallTimer || !this.want) {
             return;
         }
         var self = this;
         var v = this.video;
         var last = -1;
         var loaded = -1;
+        var live = !!(this.streams && this.streams.live);
         this.stallTimer = setInterval(function () {
             if (!self.want || !self.moving || self.held || v.paused || v.ended) {
                 self.restStalls();
+                return;
+            }
+            if (live) {
+                self.autoStep();
                 return;
             }
             var t = timeOf(v);

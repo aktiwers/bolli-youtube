@@ -60,6 +60,11 @@ export interface SabrAsk {
     audio: FormatId;
     /** The video height (keeps the resolution) */
     height: number;
+    /** How long the engine has been at this video, and since its last seek (ms); the speed its video answers came at
+     * (bytes/s; none measured yet: 0, not sent) */
+    elapsedMs?: number;
+    sinceSeekMs?: number;
+    bandwidth?: number;
     /** Dub id ('' the original audio), and stable volume */
     audioTrack: string;
     drc: boolean;
@@ -88,6 +93,8 @@ export interface SabrSegment {
     data: Uint8Array;
     /** Its media was handed out as it came (a reader's onMedia): this many bytes; data is empty then */
     streamed?: number;
+    /** (as its header comes: onHeader) Its media's length as the header tells (bytes; 0: not told) */
+    length?: number;
 }
 
 export interface SabrAnswer {
@@ -97,6 +104,8 @@ export interface SabrAnswer {
     ends: { [itag: number]: { segment: number; endMs: number } };
     /** Wait this long before the next request; the cookie to send back (null: keep the last) */
     backoffMs: number;
+    /** How far ahead of the playhead the server means to send the video (ms; 0: not told) */
+    readaheadMs: number;
     cookie: Uint8Array | null;
     /** Stream protection status (0 not given, 1 ok, 2 pending, 3 refused) and its retries */
     protection: number;
@@ -350,20 +359,46 @@ function formatId(id: FormatId): Writer {
     return id.xtags ? w.string(3, id.xtags) : w;
 }
 
+/** Tests on a TV (debug.ts sabrTry), by name: watch: 1, each answer's policy kept in sabrPolicies, and every answer
+ * read as it comes told in the play log; slow, slowAfter: a video answer held as a server sending slow times the
+ * video's own rate would send it, from slowAfter s on; ahead, aheadMb: how far and how many megabytes the engine loads
+ * ahead; cut: with less than this many seconds ahead an answer is read as it comes; whole: 1, only a start's or a
+ * seek's first is (as before 2026-12-05); keepWorker: 1, a worker that read megabytes is used again
+ * (player/sabr-engine.ts). Nothing set: nothing changed */
+export var sabrTried: { [name: string]: number } = {};
+/** The answers' policies while watched (sabrTried.watch): [when, audio readahead, video readahead, most ms between
+ * requests, wait, least audio readahead, least video readahead] (ms), and their protection status ([when, -1, status,
+ * retries]), the last 80 */
+export var sabrPolicies: number[][] = [];
+
+/** (a test) A row among the policies kept */
+function watched(row: number[]): void {
+    sabrPolicies.push(row);
+    if (sabrPolicies.length > 80) {
+        sabrPolicies.shift();
+    }
+}
+
 /** Encodes the request */
 export function sabrRequest(ask: SabrAsk): Uint8Array {
+    // (LuanRT/googlevideo's client_abr_state.proto: 23 bandwidth_estimate, bytes/s; 29 time_since_last_seek, 36
+    // elapsed_wall_time_ms, 39 time_since_last_action_ms: the server's readahead grows with them, 15 s while they are 0)
+    var sinceSeek = Math.max(0, Math.round(ask.sinceSeekMs || 0));
     var abr = new Writer()
         .varint(16, ask.height)
-        .varint(21, ask.height)
-        .varint(28, Math.max(0, Math.round(ask.playerMs)))
-        .varint(29, 0)
+        .varint(21, ask.height);
+    if (ask.bandwidth) {
+        abr.varint(23, Math.round(ask.bandwidth));
+    }
+    abr.varint(28, Math.max(0, Math.round(ask.playerMs)))
+        .varint(29, sinceSeek)
         .varint(34, 2);
     // (playback_rate, a float: LuanRT/googlevideo's client_abr_state.proto)
     if (ask.rate && ask.rate !== 1) {
         abr.float(35, ask.rate);
     }
-    abr.varint(36, 0)
-        .varint(39, 0)
+    abr.varint(36, Math.max(0, Math.round(ask.elapsedMs || 0)))
+        .varint(39, sinceSeek)
         .varint(40, ask.tracks)
         .varint(46, ask.drc ? 1 : 0)
         .varint(71, 1)
@@ -451,7 +486,7 @@ var CUE_STOP = 3;
  * data yet) and the segment once complete (onSegment); everything else is collected in answer */
 export class SabrReader {
     answer: SabrAnswer = {
-        segments: [], ends: {}, backoffMs: 0, cookie: null, protection: 0, retries: 0, redirect: '', error: '', reload: false, reloadToken: '',
+        segments: [], ends: {}, backoffMs: 0, readaheadMs: 0, cookie: null, protection: 0, retries: 0, redirect: '', error: '', reload: false, reloadToken: '',
         contexts: [], start: [], stop: [], discard: [], live: null, ads: [], adsOver: []
     };
     /** Bytes received but not yet read (an incomplete part), and their count; all received */
@@ -567,7 +602,7 @@ export class SabrReader {
         switch (type) {
             case MEDIA_HEADER:
                 f = fields(data);
-                var header = { itag: num(f, 3), init: !!num(f, 8), num: num(f, 9), startMs: num(f, 11), durationMs: num(f, 12), data: new Uint8Array(0) };
+                var header = { itag: num(f, 3), init: !!num(f, 8), num: num(f, 9), startMs: num(f, 11), durationMs: num(f, 12), data: new Uint8Array(0), length: num(f, 14) };
                 this.current = num(f, 1);
                 this.open[this.current] = { segment: header, pieces: [], size: 0, length: num(f, 14), given: 0 };
                 if (this.onHeader) {
@@ -623,12 +658,20 @@ export class SabrReader {
             case NEXT_REQUEST_POLICY:
                 f = fields(data);
                 a.backoffMs = num(f, 4);
+                a.readaheadMs = num(f, 2);
                 a.cookie = copy(bytes(f, 7));
+                if (sabrTried.watch) {
+                    watched([Date.now(), num(f, 1), num(f, 2), num(f, 3), num(f, 4), num(f, 5), num(f, 6)]);
+                }
                 break;
             case STREAM_PROTECTION_STATUS:
                 f = fields(data);
                 a.protection = num(f, 1);
                 a.retries = num(f, 2);
+                if (sabrTried.watch) {
+                    // (a test: the protection status among the policies, marked -1)
+                    watched([Date.now(), -1, a.protection, a.retries, 0, 0, 0]);
+                }
                 break;
             case SABR_REDIRECT:
                 a.redirect = text(bytes(fields(data), 1));

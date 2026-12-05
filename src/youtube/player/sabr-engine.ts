@@ -5,10 +5,16 @@
 // segment once, then whole segments from the playhead up to the server's readahead (~15 s).
 // Each track requests on its own, one request at a time: in a combined answer the audio came
 // after all video segments (9-22 MB in 4K), delaying the start.
-// The video track's first answer after a start or seek is read as it arrives (as text: Chrome
-// 38's XMLHttpRequest has no streamed binary; x-user-defined keeps each byte) until its first
-// segment is complete, then aborted; the rest comes with the next request as bytes (converting
-// a whole 4K answer from text blocked the main thread for over a second). That first segment's
+// The video track's first answer after a start or seek is read as it arrives: by a worker of
+// youtube.com's page where one can be had (api/sabr-stream.ts), each segment after the first
+// into the buffer as it is whole; else as text (Chrome 38's XMLHttpRequest has no
+// streamed binary; x-user-defined keeps each byte) until its first segment is complete, then
+// aborted, the rest coming with the next request as bytes (converting a whole 4K answer from
+// text blocked the main thread for over a second). Where a worker reads, so is every video
+// answer asked with little loaded ahead (CUT_S), and a segment that carries on what is loaded
+// goes into the buffer as it comes: the server sends in bursts only for a while after a start
+// or a seek, then about as fast as the video plays, and an answer taken whole is of use only
+// once all of it has come. With more ahead an answer is taken whole, as bytes. That first segment's
 // media goes into the buffer as it comes (media: its first piece, then each time as much again
 // has come), so the picture shows with its first frames in, as dash.ts's first piece, not once
 // its 15-22 MB (4K) are whole. Each read of the text costs as much as all of it so far (on the
@@ -27,13 +33,15 @@
 // the real length, and the audio segment across the window appended again from the cut on (kept: not asked of the
 // server again; its frames from the cut on only, containers.ts framesFrom: else the TV plays ~46 ms of sound twice,
 // late after it).
+// The TV's video buffer takes about 90 MB: the megabytes loaded ahead leave it room (SABR_AHEAD_MB), and before a
+// seek to where nothing is loaded what lies far from there is removed (makeRoom): once the TV seeks nothing may be.
 // A seek has its window too (quick jumps: engine.ts QUICK_MIN_S; narrow): what is buffered past it is removed first
 // (never during a seek on its way: waitSeek), its segments forgotten (asked of the server again), then the seek, then
 // the length told; it lifts once the picture moves (land). The audio segment across its end, sent again, goes in from
 // the cut on only (resume).
 
 import { fakedRequest } from '../core/fake-net.js';
-import { base64Bytes, BufferedRange, FormatId, SabrAnswer, SabrKept, SabrReader, sabrRequest, SabrSegment } from '../api/sabr.js';
+import { base64Bytes, BufferedRange, FormatId, SabrAnswer, SabrKept, SabrReader, sabrRequest, SabrSegment, sabrTried } from '../api/sabr.js';
 import { streamRequest } from '../api/sabr-stream.js';
 import { Format, Sabr } from '../api/streams.js';
 import { youtubePage } from '../api/youtube.js';
@@ -44,10 +52,87 @@ import { lineAnswered, networkFailed, onNetwork, stallWatch } from './networks.j
 import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, spoilingFail } from './pipeline.js';
 import { note } from './play-log.js';
 
-/** Request more once less than this is buffered ahead of the playhead (s), unless more than AHEAD_MB of the track is
- * (engine.ts roomAhead);
- * trimmed to half once BEHIND_S or BEHIND_MB lie behind it */
-var READAHEAD_S = 10;
+/** Request more once less than this is buffered ahead of the playhead (s; no more than the server means to send:
+ * loadAhead), unless more than SABR_AHEAD_MB of the track is (engine.ts roomAhead); trimmed to half once BEHIND_S or
+ * BEHIND_MB lie behind it. It was 10 s, with the megabytes all engines have (32: 11 s of a 4K60 video): the server
+ * sends in bursts, and now and then, for 8-30 s, only about as fast as the video plays (seen on the TV, 2026-12-04:
+ * 17-30 Mbit/s for a 22.6 Mbit/s video on a 94 Mbit/s line that carried nothing else), and an answer taken whole is
+ * of use only once all of it has come: with the server held to 1.1 times the video's rate (sabrTried.slow) the picture
+ * stood 3 times in 110 s, 0.1 s ahead at the least; loading 20 s ahead never (7.0 s at the least, 13.4 s the median).
+ * No more megabytes than leave the TV's video buffer room: it takes about 90 MB (a 4K60 video loaded as far as it
+ * would go, 2026-12-05: "full" with 88 and 91 MB in it), and holds what lies behind (BEHIND_MB), this, and the
+ * segment coming (13-17 MB of a 4K60 video). With 56 MB ahead it was full again and again as it played, and a jump
+ * forward past what was loaded, all of it behind then, had its landing's first piece refused: nothing may be removed
+ * while the TV seeks, and the picture hung until the next key (19 s; makeRoom). Not fewer: a track asks when a
+ * segment's end is passed, and with 40 MB a 22.6 Mbit/s video's asks came with 10-11 s ahead, each read by the worker
+ * (CUT_S) */
+var READAHEAD_S = 20;
+var SABR_AHEAD_MB = 48;
+/** Before a seek whose landing does not fit into the video's buffer with what it holds, that is brought down to this
+ * (megabytes; makeRoom): room for the landing and what follows it until the picture moves and trim does its work */
+var ROOM_MB = 40;
+/** A seek still on its way when room is to be made is waited for this long from when it was asked (ms; looked at by
+ * the engine's tick where no 'seeked' comes: half a second more at the most): nothing may be removed during it. Then
+ * the next seek goes without (trim's last resort is left) */
+var ROOM_WAIT_MS = 1000;
+/** Until its first answer tells, the server is taken to send this far ahead of the playhead (ms), and the engine
+ * asks only from AHEAD_SLACK_S short of what it means to send: asked with more ahead it sends nothing and has the
+ * engine wait 2 s */
+var SERVER_AHEAD_MS = 15000;
+var AHEAD_SLACK_S = 1;
+var READAHEAD_MIN_S = 10;
+/** With less than this loaded ahead of the playhead (s; whole segments) a video answer is read by the worker as it
+ * comes, where one can be had, each segment that carries on what is loaded into the buffer by its parts (parts): the
+ * server sends in bursts only for a while after a start or a seek, then about as fast as the video plays (a 22.6
+ * Mbit/s video's answers on the TV's 94 Mbit/s line, 2026-12-04: 19 of 45 in five minutes at 0.9 to 1.8 times its
+ * rate, a 28 MB one in 9.4 s), and an answer taken whole is of use only once all of it has come: asked with 5.4 s
+ * ahead after a jump, 6.2 s of video came in 6.5 s and the picture stood 1.9 s. With this much ahead an answer is cut
+ * at its next segment, and the next is taken whole, as bytes: more than such an answer takes to come at the video's
+ * own rate. The worker reads an answer as text, each read costing as much as all the text so far
+ * (api/sabr-stream.ts), its memory twice the answer's bytes and as much again for each copy a read leaves behind:
+ * one that has brought TEXT_MOST is cut at its next segment too, and asked on in a new request (a dense video's
+ * answer: one segment, 13-17 MB of a 4K60 one; with answers of two, up to 32 MB, the TV's free memory fell to 119 MB
+ * at the least in 200 s of jumps under a server held to the video's rate, against 214 MB with answers taken whole) */
+var CUT_S = 12;
+var TEXT_MOST = 12 * MB;
+/** And only where it is needed: the server has paced an answer within PACED_MS (one that took a second or more came
+ * at under NEAR_PACE times the format's rate: its bursts are spent, and the answers after a seek come no faster
+ * either), or less than THIN_S lies ahead (an answer taken whole takes 1.5-3 s to come in a burst). Where the server
+ * sends in bursts an answer is taken whole, as before: read as it comes whenever under CUT_S lay ahead, the page was
+ * at its parts and appends as a second jump came a second after the first, and that jump's requests were 50 to 140 ms
+ * later (the TV, 2026-12-05: 70 jumps of the released build against 48, the second request's header after 253 ms
+ * against 136) */
+var THIN_S = 5;
+var PACED_MS = 60000;
+/** A start's or a seek's first answer runs on to twice that: its second segment comes while the start's window is
+ * still up, whole in any case, and cut after the first it cost a request of its own before the picture had moved
+ * (the first answers ran through two segments before: 22-33 MB) */
+var FIRST_TEXT_MOST = 24 * MB;
+/** A segment goes into the buffer by its parts only where all of it fits with what the track holds under this
+ * (megabytes): the TV's video buffer says "full" at about 90, and full with a segment half in nothing may be removed
+ * from it (a removal then makes the TV drop the segment's rest). One that does not fit comes whole, and waits */
+var FIT_MB = 84;
+/** The buffer said full with a segment half in all the same: from then on only what fits under what it held, less
+ * this (megabytes; never under ROOM_MB: the buffer may hold megabytes no segment of the track counts any more) */
+var FIT_SLACK_MB = 6;
+/** While less than NEAR_S is in the buffer ahead of the playhead and an answer the worker reads comes at under
+ * NEAR_PACE times the format's rate (a server pacing it; judged every NEAR_RATE_MS by the bytes that came), the
+ * worker is told to read each time a third of what is in the buffer has come, NEAR_STEP_S to NEAR_STEP_MOST_S of the
+ * format (NEAR_MIN bytes at least), not by its own steps, megabytes apart (a step that takes as long to come as it
+ * plays reaches the buffer as the one before it runs out; and the next segment's header, which the page must see to
+ * take it by its parts, lies in such a step). No oftener: each read costs as much as all the text so far, and leaves
+ * a copy of it behind. Not while a start's or a jump's first piece is still to come whole, and not in a burst: a
+ * start's reads stay as they were measured */
+var NEAR_S = 3;
+var NEAR_PACE = 1.5;
+var NEAR_RATE_MS = 200;
+var NEAR_STEP_S = 0.3;
+var NEAR_STEP_MOST_S = 1;
+var NEAR_MIN = 64 * 1024;
+/** What lies loaded ahead of the playhead beyond its own run of segments (left by a jump back to before it) is let go
+ * from the far end once the two hold more than this (megabytes: about what the run alone may hold, SABR_AHEAD_MB and
+ * half a segment): a 4K60 video's old megabytes stayed in the buffer beside as much again, more than it takes */
+var STRAY_MB = 56;
 /** A streamed answer's text is read at once (for a segment's header; at each progress until the video segment's has
  * come, where a resume start or a jump waits for it to ask for the sound: read only when due, that request went out a
  * progress event or two later, 50-100 ms), when the segment coming in is whole (the header
@@ -74,16 +159,19 @@ var PIECE_SLACK = 1024;
 var FIRST_S = 0.45;
 var FIRST_MIN = 384 * 1024;
 var FIRST_MAX = 1600 * 1024;
-/** The first video answer of a run of the app (none has come whole yet: warm) brings its first second slower than a
- * dense format plays, on a connection just made. With FIRST_S of 4K60 in HDR (29 Mbit/s) in, the TV's picture ran dry
- * 0.6 s in and stood 1.7 to 2.7 s, in five of seven first starts (2026-11-25; the starts after it, three of three,
- * did not, nor the same video's SDR copy or its 1080p). So a dense format's first piece (one of DENSE_BYTES or more:
- * about 18 Mbit/s up) is then FIRST_COLD_S of it, FIRST_COLD_MAX bytes at most: the picture a moment later, and
- * enough behind it to last until the line has come up */
+/** A video answer brings its first second slower than a dense format plays: the connection is new at each. With
+ * FIRST_S of 4K60 in HDR (29 Mbit/s) in, the TV's picture ran dry 0.6 s in and stood 1.7 to 2.7 s, in five of seven
+ * first starts of a run of the app (2026-11-25); in the starts after them too, shorter: with 0.22 s of a 22 Mbit/s
+ * video in, the next part 0.4-0.6 s behind, the picture stood at 0.1-0.3 s in 3 of 14 starts (2026-12-04). So a dense
+ * format's first piece (one of DENSE_BYTES or more: about 18 Mbit/s up) is FIRST_COLD_S of it, FIRST_COLD_MAX bytes at
+ * most: the picture a moment later, and enough behind it to last until the line has come up. Not at a jump's landing
+ * while the answers come fast (SabrEngine.small: none under QUICK_SPEED times the format's rate): with FIRST_S of it
+ * a jump to where nothing was loaded lands 0.61 s after the key, with FIRST_COLD_S 0.97 s (the medians of 7 jumps
+ * each, 2026-12-05), and none of 13 stood; where they come about as fast as the video plays, FIRST_COLD_S is what
+ * the picture lives on until the next part is in */
 var FIRST_COLD_S = 1.2;
 var FIRST_COLD_MAX = 5 * MB;
 var DENSE_BYTES = MB;
-var warm = false;
 /** A sound's switch in place is made within a segment only with this much of the segment left after its point (s):
  * nearer its end, from the end */
 var SOUND_CUT_MIN_S = 0.5;
@@ -94,6 +182,11 @@ var REST_MS = 30;
 var REDIRECTS = 3;
 /** Answers in a row that bring a track nothing new before it gives up */
 var EMPTY_ANSWERS = 5;
+/** A track the server had nothing new for that often, with media ahead, is asked again once the playhead has moved
+ * this far (s) */
+var STILL_MOVED_S = 1;
+/** The video's buffer full while a seek is on its way: what lies behind is removed after this long (ms; trim) */
+var FULL_SEEK_MS = 1500;
 /** The video answers whose speeds judge the line for a seek's window (their median: one alone may be a pause of the
  * page) */
 var SPEEDS = 3;
@@ -138,20 +231,29 @@ class Track {
     /** Bumped by a seek outside its data and by stop: an answer still in flight is ignored */
     gen = 0;
     /** A media segment coming in whose parts go into the buffer as they come (SabrEngine.media): its number, the parts
-     * waiting for the buffer, the bytes that came so far, and whether it is whole (null: none) */
-    streamed: { num: number; parts: Uint8Array[]; bytes: number; whole: boolean } | null = null;
+     * waiting for the buffer, the bytes that came so far, whether it is whole, whether it carries on what is
+     * loaded (on: in as it comes, no first piece waited for), and how many bytes it will be (null: none) */
+    streamed: { num: number; parts: Uint8Array[]; bytes: number; whole: boolean; on: boolean; length: number } | null = null;
+    /** The rest of segments that came whole by their parts, still to go into the buffer when the next one began to
+     * come so (SabrEngine.parts), and their numbers (from the first to the last): appended first, alone (feed) */
+    tail: { from: number; to: number; parts: Uint8Array[] } | null = null;
+    /** Its request in flight: its number among the engine's (SabrEngine.rn) */
+    rn = 0;
+    /** The server had nothing new for it EMPTY_ANSWERS times with media ahead: where the playhead was (s; -1: not
+     * so). Asked again once it has moved on (pump) */
+    stillAt = -1;
 
     /** A segment that came in by its parts was let go half in the buffer: the buffer's parser is reset before the
      * next append (SabrEngine.feed) */
     torn = false;
 
-    /** The bytes of a segment coming in by its parts that go in first, as one piece (FIRST_S of the format) */
-    firstPiece(): number {
-        return warm ? this.piece : this.cold;
+    /** The bytes of a segment coming in by its parts that go in first, as one piece: FIRST_S of the format (small),
+     * else FIRST_COLD_S of a dense one */
+    firstPiece(small: boolean): number {
+        return small ? this.piece : this.cold;
     }
 
     private piece: number;
-    /** The same for the run's first video answer (FIRST_COLD_S of a dense format) */
     private cold: number;
 
     constructor(public format: Format, public kind: number) {
@@ -170,6 +272,7 @@ class Track {
         }
         this.waitUntil = 0;
         this.empty = 0;
+        this.stillAt = -1;
     }
 
     /** Another format of the same kind from here on (SabrEngine.switchVideo): named in the requests, its init still
@@ -238,6 +341,13 @@ class Track {
         return !!by && this.pieces.some(function (p) { return p.num === by!.num && p.appended; });
     }
 
+    /** A segment that came or comes by its parts is half in the buffer: a removal then makes the TV drop the rest of
+     * it (not one whose every part is in, nor one with none in yet) */
+    halfIn(): boolean {
+        var by = this.streamed;
+        return !!this.tail || !!by && this.started() && (!by.whole || by.parts.length > 0);
+    }
+
     /** Queues a new segment and records it among its pieces; false if it already has it */
     take(seg: SabrSegment): boolean {
         if (this.pieces.some(function (p) { return p.num === seg.num; })) {
@@ -285,12 +395,25 @@ class Track {
         this.streamed = null;
     }
 
+    /** The rest still to go in of segments that came by their parts (tail) let go: those segments forgotten (asked
+     * for again), the buffer's parser reset before the next append (feed) */
+    private dropTail(): void {
+        var tail = this.tail;
+        if (!tail) {
+            return;
+        }
+        this.torn = true;
+        this.pieces = this.pieces.filter(function (p) { return p.num < tail!.from || p.num > tail!.to; });
+        this.tail = null;
+    }
+
     /** Drops the request in flight and queued, unappended segments (a seek outside its data) */
     restart(): void {
         this.unask();
         this.queue = this.queue.filter(function (q) { return q.init; });
         // (one coming in by its parts is not whole in the buffer: asked for again, written over what is there of it)
         this.dropStreamed();
+        this.dropTail();
         this.pieces = this.pieces.filter(function (p) { return p.appended; });
     }
 }
@@ -352,17 +475,124 @@ function joined(parts: Uint8Array[]): Uint8Array {
 
 /** Marks a track's piece of a media segment as in the buffer */
 function markAppended(track: Track, seg: SabrSegment): void {
+    if (!seg.init) {
+        markNums(track, seg.num, seg.num);
+    }
+}
+
+/** Marks a track's pieces of the segments numbered from..to as in the buffer */
+function markNums(track: Track, from: number, to: number): void {
     track.pieces.forEach(function (p) {
-        if (!seg.init && p.num === seg.num) {
+        if (p.num >= from && p.num <= to) {
             p.appended = true;
         }
     });
+}
+
+/** The bytes of the segments a track holds, in its buffer or waiting for it (one still coming by its parts: none yet) */
+function held(track: Track): number {
+    var bytes = 0;
+    for (var i = 0; i < track.pieces.length; i++) {
+        bytes += track.pieces[i].size;
+    }
+    return bytes;
+}
+
+/** (a test on a TV, sabrTried.watch) Why a segment an answer read as it comes brought does not go in by its parts */
+function notByParts(h: SabrSegment, why: string): void {
+    if (sabrTried.watch) {
+        note('sabr whole', '#' + h.num + ': ' + why);
+    }
+}
+
+/** How many bytes the segment h of track will be: as its header tells, else by the format's rate */
+function lengthOf(track: Track, h: SabrSegment): number {
+    return h.length || Math.round(track.format.bitrate / 8 * h.durationMs / 1000);
+}
+
+/** The buffer's parser reset (a segment that came by its parts was let go half in: Track.torn) */
+function resetParser(sb: SourceBuffer): void {
+    try {
+        sb.abort();
+    } catch (e) {
+        // (the source no longer open: stop is near)
+    }
+}
+
+/** A test on a TV (api/sabr.ts sabrTried.slow, slowAfter; made for a video request while slow is set): the answer held
+ * to slow times the video's own rate from slowAfter s into the engine's life (born) on, as a server that sends no
+ * faster than the video plays. What the worker read is handed on at that rate (take: of the chunks given and those
+ * kept, what may go now, read bytes having gone; again is called when more may; held: some are kept); an answer
+ * taken whole waits until it would have come (wait: ms from now) */
+interface Pacer {
+    take(chunks: Uint8Array[], read: number): Uint8Array[];
+    held(): boolean;
+    wait(bytes: number): number;
+}
+function pacer(bitrate: number, born: number, asked: number, again: () => void): Pacer {
+    var kept: Uint8Array[] = [];
+    var timer = 0;
+    var on = function (): boolean {
+        return Date.now() - born > (sabrTried.slowAfter || 0) * 1000;
+    };
+    // (bytes a ms)
+    var rate = function (): number {
+        return bitrate * (sabrTried.slow || 1) / 8000;
+    };
+    return {
+        take: function (chunks: Uint8Array[], read: number): Uint8Array[] {
+            kept = kept.concat(chunks);
+            var may = on() ? Math.floor(rate() * (Date.now() - asked)) - read : Infinity;
+            var out: Uint8Array[] = [];
+            while (kept.length && may > 0) {
+                var c = kept[0];
+                if (c.length <= may) {
+                    kept.shift();
+                } else {
+                    kept[0] = c.subarray(may);
+                    c = c.subarray(0, may);
+                }
+                out.push(c);
+                may -= c.length;
+            }
+            if (kept.length && !timer) {
+                timer = setTimeout(function () {
+                    timer = 0;
+                    again();
+                }, 100) as unknown as number;
+            }
+            return out;
+        },
+        held: function (): boolean {
+            return kept.length > 0;
+        },
+        wait: function (bytes: number): number {
+            return on() ? bytes / rate() - (Date.now() - asked) : 0;
+        }
+    };
 }
 
 export class SabrEngine implements Engine {
     /** Engine.bySabr: the account's streams */
     bySabr = true;
     loaded?: (bytes: number, ms: number) => void;
+    /** When it was made, and when it last sought (the requests tell the server how long ago: its readahead grows with
+     * them); how far ahead of the playhead the server's last answer said it means to send the video (ms; 0: none yet) */
+    private born = Date.now();
+    private sought = Date.now();
+    private serverAheadMs = 0;
+    /** The number of the last request asked before the last seek (go): a video request with it or a lower one is from
+     * before that seek (narrow) */
+    private before = 0;
+    /** The picture goes with the small first piece (Track.firstPiece): a jump's landing while the answers come fast */
+    private small = false;
+    /** A seek waits for the one on its way to end, to make room first (makeRoom) */
+    private roomWaits = false;
+    /** When the server last paced an answer (ms; -1: not seen to): paced */
+    private pacedAt = -1;
+    /** What a segment that goes in by its parts must fit under with what the track holds (megabytes: FIT_MB, less
+     * once the buffer said full below it) */
+    private fits = FIT_MB;
     private tracks: Track[] = [];
     /** How many of the start's segments the play log was told of (tell) */
     private told = 0;
@@ -516,7 +746,7 @@ export class SabrEngine implements Engine {
                 self.seekedAt = Date.now();
                 // (a seek that waited for this one: waitSeek; or one asked while this one's window was up, its
                 // landing held back by that window: nothing updates to bring settle again)
-                if (self.waits > 0 || self.behind()) {
+                if (self.waits > 0 || self.roomWaits || self.behind()) {
                     self.settle();
                 }
             });
@@ -538,7 +768,7 @@ export class SabrEngine implements Engine {
                 self.hop();
                 // (a quick jump still waiting: its landing may have come without a buffer's update, or since the seek
                 // before it ended)
-                if (self.pending >= 0 && (self.quick || self.startSeek())) {
+                if (self.pending >= 0 && (self.quick || self.roomWaits || self.startSeek())) {
                     self.settle();
                 }
                 self.pump();
@@ -567,11 +797,20 @@ export class SabrEngine implements Engine {
         if (!this.tracks.length) {
             return;
         }
+        this.sought = Date.now();
+        // (the server's readahead starts anew at a seek, as the time since it the requests tell: 15 s again after
+        // 72 s, seen on the TV; kept, the tracks asked with more ahead than it sends and got nothing and a 2 s wait)
+        this.serverAheadMs = 0;
         this.ahead = false;
-        // (a segment still coming in by its parts: let go, asked for anew where the seek needs it; a seek's window
-        // and its removals deal in whole segments)
+        // (a segment still coming in by its parts, or one whose rest is still to go in: let go, asked for anew where
+        // the seek needs it; a seek's window and its removals deal in whole segments)
+        this.roomWaits = false;
         this.tracks.forEach(function (track) {
-            if (track.streamed) {
+            var by = track.streamed;
+            if (by && by.whole && !by.parts.length && !track.tail) {
+                // (all of it in the buffer, only not seen so by feed yet: kept)
+                track.streamed = null;
+            } else if (by || track.tail) {
                 track.restart();
             }
         });
@@ -592,7 +831,9 @@ export class SabrEngine implements Engine {
         this.snap = from >= 0;
         this.snapFrom = from;
         this.snapPast = !!past;
+        this.small = from >= 0 && !this.paced();
         this.restart(t);
+        this.before = this.rn;
         this.settle();
         this.pump();
     }
@@ -674,7 +915,7 @@ export class SabrEngine implements Engine {
     private free(track: Track | undefined): boolean {
         var sb = track && track.sb;
         return !!sb && !this.stopped && this.pending < 0 && !this.going && !this.window && this.landed < 0 && !this.video.seeking && !track!.streamed &&
-            !sb.updating;
+            !track!.tail && !sb.updating;
     }
 
     /** track switched in place to f from s on: its request in flight dropped (it brings the old format, its answer
@@ -864,8 +1105,10 @@ export class SabrEngine implements Engine {
         var now = Date.now();
         this.tracks.forEach(function (track) {
             var ahead = track.ahead(t);
-            if (!track.doneFrom(t) && roomAhead(ahead.end - t, ahead.bytes, self.most || READAHEAD_S * aheadPace()) && !track.xhr && now >= track.waitUntil &&
-                !(self.snap && track.kind === SOUND)) {
+            // (not one the server had nothing new for, time after time, while the playhead stays where it was: a
+            // paused video's server is not asked every few seconds for as long as the pause lasts)
+            if (!track.doneFrom(t) && roomAhead(ahead.end - t, ahead.bytes, self.most || self.loadAhead(), undefined, sabrTried.aheadMb || SABR_AHEAD_MB) && !track.xhr && now >= track.waitUntil &&
+                !(self.snap && track.kind === SOUND) && !(track.stillAt >= 0 && Math.abs(t - track.stillAt) < STILL_MOVED_S)) {
                 self.ask(track);
             }
         });
@@ -876,10 +1119,61 @@ export class SabrEngine implements Engine {
         this.pump();
     }
 
-    /** Engine.readahead: at most this much is loaded ahead (a video loaded ahead of its start: what it holds), which
-     * Auto judges what is loaded against (it had waited for 15 s ahead to step up, which never comes) */
+    /** Whether enough of track is loaded for its answers to be taken whole, as bytes (one the worker reads as it
+     * comes is cut then, the rest coming with the next request): CUT_S ahead of the playhead (of the clock: more of
+     * a video played faster), or what a video loaded ahead of its start holds (hold: no more, for a tile the focus
+     * only rests on) */
+    private loadedEnough(track: Track): boolean {
+        var t = this.playhead;
+        return track.ahead(t).end - t >= (this.most || (sabrTried.cut || CUT_S) * aheadPace());
+    }
+
+    /** The server paced an answer within PACED_MS */
+    private paced(): boolean {
+        return this.pacedAt >= 0 && Date.now() - this.pacedAt < PACED_MS;
+    }
+
+    /** A video answer took ms to bring bytes (so far): the server paces where one that took a second or more came at
+     * under NEAR_PACE times the format's rate (a shorter one tells of the round trip, not of the server) */
+    private pacing(bytes: number, ms: number): void {
+        if (ms >= 1000 && bytes * 8000 < ms * this.tracks[0].format.bitrate * NEAR_PACE) {
+            this.pacedAt = Date.now();
+        }
+    }
+
+    /** track's answers are to be read as they come, its segments in by their parts: too little is loaded for one
+     * taken whole (loadedEnough), and the server paces (paced) or under THIN_S lies ahead */
+    private thin(track: Track): boolean {
+        var t = this.playhead;
+        return !this.loadedEnough(track) && (this.paced() || track.ahead(t).end - t < THIN_S * aheadPace());
+    }
+
+    /** Engine.readahead: what Auto judges what is loaded against (a video loaded ahead of its start: what it holds):
+     * READAHEAD_MIN_S, the least the tracks load ahead, as it was when that was all they loaded (it had waited for
+     * 15 s ahead to step up, which never came); not what they load now: low would be 7 to 10 s then, and a server
+     * pacing its answers at the video's rate a slow line */
     get readahead(): number {
-        return this.most || READAHEAD_S * aheadPace();
+        return this.most || READAHEAD_MIN_S * aheadPace();
+    }
+
+    /** How far ahead of the playhead the tracks load (s): READAHEAD_S (of the clock: more of a video played faster),
+     * and no further than the server means to send (its last answer's word, which grows with the time the requests
+     * tell it of: 15 s at a start, 20 s a few seconds in; whatever the speed: asked with more ahead it sends nothing),
+     * never less than READAHEAD_MIN_S */
+    private loadAhead(): number {
+        var most = sabrTried.ahead || READAHEAD_S;
+        return Math.max(READAHEAD_MIN_S, Math.min(most * aheadPace(), (this.serverAheadMs || SERVER_AHEAD_MS) / 1000 - AHEAD_SLACK_S));
+    }
+
+    /** track's first piece (Track.firstPiece) */
+    private first(track: Track): number {
+        return track.firstPiece(this.small);
+    }
+
+    /** How much is in the buffer ahead of the playhead (s) */
+    private inBuffer(): number {
+        var t = timeOf(this.video);
+        return bufferedEnd(bufferedOf(this.video), t) - t;
     }
 
     private ask(track: Track): void {
@@ -890,6 +1184,7 @@ export class SabrEngine implements Engine {
             note('sabr asks', track.kind === PICTURE ? 'video' : 'audio');
         }
         var self = this;
+        var askedAt = Date.now();
         var gen = track.gen;
         var sent = this.kept.sent();
         var video = this.tracks[0];
@@ -901,6 +1196,9 @@ export class SabrEngine implements Engine {
             video: video.id,
             audio: audio.id,
             height: video.format.height,
+            elapsedMs: Date.now() - this.born,
+            sinceSeekMs: Date.now() - this.sought,
+            bandwidth: Math.round(this.speed() / 8),
             audioTrack: audio.format.track || '',
             drc: !!audio.format.drc,
             initialized: this.tracks.filter(function (t) { return t.inited; }).map(function (t) { return t.id; }),
@@ -912,8 +1210,16 @@ export class SabrEngine implements Engine {
             unsent: sent.unsent
         });
         var url = onNetwork(this.url) + '&rn=' + (++this.rn);
-        // The video track's first answer after a start or seek is read as it arrives, until its first new segment is complete
-        var streaming = track.kind === PICTURE && track.at(this.playhead) < 0;
+        track.rn = this.rn;
+        // The video track's first answer after a start or seek is read as it arrives (first; by the page itself where
+        // no worker is to be had, until its first new segment is complete); so is, by a worker alone, one asked with
+        // little loaded ahead where that is needed (thin)
+        var first = track.kind === PICTURE && track.at(this.playhead) < 0;
+        var thin = first || track.kind === PICTURE && !sabrTried.whole && this.thin(track);
+        var streaming = first;
+        // (the answer's bytes read so far, and how many it may bring before it is cut at a segment's end)
+        var read = 0;
+        var most = first ? FIRST_TEXT_MOST : TEXT_MOST;
         var enough = false;
         var taken = 0;
         var reader = new SabrReader(function (seg) {
@@ -925,10 +1231,11 @@ export class SabrEngine implements Engine {
             }
         }, function (header) {
             if (gen === track.gen) {
-                self.header(header, streaming ? track : null);
+                // (by its parts no more once the answer has brought its most of text: cut at this segment, onprogress)
+                self.header(header, streaming && read < most ? track : null);
             }
-        }, streaming ? function (header, part) {
-            var took = gen === track.gen && self.media(track, header, part);
+        }, thin ? function (header, part) {
+            var took = streaming && gen === track.gen && self.media(track, header, part);
             if (took) {
                 parts++;
                 largest = Math.max(largest, part.length);
@@ -955,28 +1262,44 @@ export class SabrEngine implements Engine {
                 // page where one can be had (api/sabr-stream.ts: the page's thread stays free for the appends and the
                 // picture), else by the page itself, as text
                 var faked = fakedRequest();
-                var stream = streaming && !faked ? streamRequest(w) : null;
+                var stream = thin && !faked ? streamRequest(w) : null;
+                // (one asked with little ahead: read as it comes only where a worker does the reading)
+                streaming = first || !!stream;
                 if (stream) {
                     // (whatever comes while a start's keyframe is waited for: its header may come after a sound
                     // segment's media)
-                    stream.reads = { early: self.snap ? SNAP_READ : 0, first: track.firstPiece(), most: READ_EVERY };
+                    stream.reads = { early: self.snap ? SNAP_READ : 0, first: self.first(track), most: READ_EVERY };
+                    stream.keep = !!sabrTried.keepWorker;
                 }
                 var xhr = track.xhr = faked || stream as unknown as XMLHttpRequest || new (w as unknown as { XMLHttpRequest: typeof XMLHttpRequest }).XMLHttpRequest();
                 xhr.open('POST', url, true);
                 var asked = Date.now();
-                var read = 0;
+                // (whether the answer comes slowly: NEAR_PACE; one asked with little ahead until its bytes tell)
+                var slow = !first;
+                var firstTold = false;
+                var paceAt = asked;
+                var paceLoaded = 0;
                 // The streamed text's next read is due once this much of the answer is in (0: at the next progress)
                 var due = 0;
                 // (for the play log: its reads, those after which no segment's end was known, and their time)
                 var reads = 0;
                 var untold = 0;
                 var readMs = 0;
+                // (a test on a TV: the answer held as a slow server sends it, pacer)
+                var pace = sabrTried.slow && track.kind === PICTURE ? pacer(track.format.bitrate, self.born, asked, function () {
+                    if (gen === track.gen && track.xhr === xhr && xhr.onprogress) {
+                        xhr.onprogress({ loaded: 0 } as ProgressEvent);
+                    }
+                }) : null;
                 // Reads what has come since the last read, at most `most` bytes of it (0: all)
                 var more = function (most: number): void {
                     var t0 = Date.now();
                     if (stream) {
                         // (the worker's: bytes already, as it read them)
                         var chunks = stream.take();
+                        if (pace) {
+                            chunks = pace.take(chunks, read);
+                        }
                         reads += chunks.length;
                         for (var c = 0; c < chunks.length; c++) {
                             read += chunks[c].length;
@@ -1007,12 +1330,12 @@ export class SabrEngine implements Engine {
                 // late)
                 var step = function (): number {
                     var by = track.streamed;
-                    var first = track.firstPiece();
-                    return !by ? 0 : by.bytes < first ? first - by.bytes : Math.min(READ_EVERY, by.bytes);
+                    var piece = self.first(track);
+                    return !by ? 0 : by.bytes < piece ? piece - by.bytes : Math.min(READ_EVERY, by.bytes);
                 };
                 var taking = function (): boolean {
                     var by = track.streamed;
-                    return !!by && (track.started() || by.bytes >= track.firstPiece()) && (by.parts.length > 0 || !!track.sb && track.sb.updating);
+                    return !!by && (track.started() || by.bytes >= self.first(track)) && (by.parts.length > 0 || !!track.sb && track.sb.updating);
                 };
                 var done = function (): void {
                     track.failures = 0;
@@ -1021,19 +1344,24 @@ export class SabrEngine implements Engine {
                     var bytes = streaming ? read : (xhr.response as ArrayBuffer).byteLength;
                     var ms = Date.now() - asked;
                     if (track.kind === PICTURE && bytes >= SPEED_BYTES && ms > 0) {
-                        // (a video answer has come whole: the line is up for the starts after this one)
-                        warm = true;
                         self.speeds.push(bytes * 8000 / ms);
                         if (self.speeds.length > SPEEDS) {
                             self.speeds.shift();
+                        }
+                        // (one read as it comes was judged as it came: the server may hold an answer open after its
+                        // last segment, and its end tells nothing of its pace)
+                        if (!stream) {
+                            self.pacing(bytes, ms);
                         }
                     }
                     // (the connection's speed for the player's Auto quality, as the guest's engine tells it)
                     if (track.kind === PICTURE && self.loaded) {
                         self.loaded(bytes, ms);
                     }
-                    if (streaming) {
-                        note('sabr streamed', Math.round(read / 1024) + ' KB, ' + reads + ' reads (' + untold + ' no end known) ' + readMs + ' ms' + (stream ? ' (read by the worker, first bytes after ' + stream.first + ' ms)' : '') +
+                    // (a start's or a seek's; those asked with little ahead only while a test watches: one every few
+                    // seconds for as long as a server paces its answers)
+                    if (first || streaming && sabrTried.watch) {
+                        note('sabr streamed', Math.round(read / 1024) + ' KB, ' + reads + ' reads (' + untold + ' no end known) ' + readMs + ' ms' + (stream ? ' (read by the worker, first bytes after ' + stream.first + ' ms, on the page ' + stream.firstPage + ' ms after it was sent, ' + (asked - askedAt) + ' ms after it was asked)' : '') +
                             (parts ? ', in as it came: ' + parts + ' parts, the largest ' + Math.round(largest / 1024) + ' KB' : ''));
                     }
                     if (!taken) {
@@ -1059,7 +1387,7 @@ export class SabrEngine implements Engine {
                     if (gen !== track.gen || track.xhr !== xhr) {
                         return;
                     }
-                    if (!stream && !enough && read < xhr.responseText.length) {
+                    if (!stream && !enough && read < xhr.responseText.length || pace && pace.held()) {
                         setTimeout(rest, REST_MS);
                         return;
                     }
@@ -1072,13 +1400,37 @@ export class SabrEngine implements Engine {
                         if (gen !== track.gen || xhr.status < 200 || xhr.status >= 300 || track.xhr !== xhr || !stream && (e.loaded < due || taking())) {
                             return;
                         }
+                        var now = Date.now();
+                        // (a start's or a jump's requests, as their headers are told: where their first bytes' time went)
+                        if (stream && !firstTold && stream.firstPage >= 0 && self.told < TOLD) {
+                            firstTold = true;
+                            note('sabr first', 'bytes ' + stream.first + ' ms after the worker sent it, on the page ' + stream.firstPage + ' ms after it was handed over, ' + (asked - askedAt) + ' ms after it was asked');
+                        }
+                        // (what has come: as the worker tells; under a test's slow server, what that has let through)
+                        var loaded = pace ? read : e.loaded;
+                        if (stream && loaded > paceLoaded && now - paceAt >= NEAR_RATE_MS) {
+                            slow = (loaded - paceLoaded) * 8000 < (now - paceAt) * track.format.bitrate * NEAR_PACE;
+                            paceAt = now;
+                            paceLoaded = loaded;
+                            // (from its first bytes on: the wait for them is the round trip, not the server's pace)
+                            self.pacing(loaded, now - asked - Math.max(0, stream.firstPage));
+                        }
                         more(step());
                         // (asked anew in this request's place meanwhile: as in rest)
                         if (gen !== track.gen || track.xhr !== xhr) {
                             return;
                         }
-                        if (enough) {
-                            // The rest comes with the next request
+                        var by = track.streamed;
+                        if (enough && (!stream || (!by || by.whole) && (read >= most || self.loadedEnough(track)))) {
+                            // The rest comes with the next request. Read as text by the page: after its first
+                            // segment (each megabyte more of text costs the page's thread). Read by the worker:
+                            // once enough lies ahead for an answer taken whole, as bytes (loadedEnough), or the
+                            // answer's text has grown large (most), and at a segment's end, none half in by
+                            // its parts (parts takes no more so then); each segment until there went into the
+                            // buffer as it came, or as it was whole. Cut after the first, the next request's answer
+                            // went in only once all of it had come, 3-5 s on a 94 Mbit/s line, and a video whose
+                            // first segment is shorter than that stood at its end (seen on the TV, 2026-12-04: a
+                            // first segment of 3.1 s, the picture standing at 2.9 s for 1.5 s at every start)
                             track.xhr = null;
                             xhr.abort();
                             done();
@@ -1087,10 +1439,19 @@ export class SabrEngine implements Engine {
                         if (stream) {
                             // (the worker reads by its own steps; where the start's first piece is whole, or the
                             // segment coming in, at once: its steps count the answer's bytes, sound and headers too)
-                            var by = track.streamed;
-                            var piece = by && !by.whole && !track.started() ? read + track.firstPiece() - by.bytes + PIECE_SLACK : -1;
+                            // (a first piece still to come whole: a start's or a jump's landing)
+                            var waiting = !!by && !by.whole && !by.on && !track.started();
+                            var piece = waiting ? read + self.first(track) - by!.bytes + PIECE_SLACK : -1;
                             var whole = reader.segmentEnd();
                             var at = piece > read && (whole < 0 || piece < whole) ? piece : whole;
+                            // (an answer the server paces, little in the buffer: NEAR_S)
+                            if (slow && !waiting) {
+                                var near = self.inBuffer();
+                                if (near < NEAR_S) {
+                                    var soon = read + Math.max(NEAR_MIN, Math.round(track.format.bitrate / 8 * Math.min(NEAR_STEP_MOST_S, Math.max(NEAR_STEP_S, near / 3))));
+                                    at = at > read && at < soon ? at : soon;
+                                }
+                            }
                             if (at > read) {
                                 stream.readAt(at);
                             }
@@ -1122,9 +1483,22 @@ export class SabrEngine implements Engine {
                         // (its request counts as on its way until its text is read: nothing asked meanwhile)
                         rest();
                     } else {
-                        track.xhr = null;
-                        self.read(reader, [new Uint8Array(xhr.response as ArrayBuffer)]);
-                        done();
+                        var whole = function (): void {
+                            track.xhr = null;
+                            self.read(reader, [new Uint8Array(xhr.response as ArrayBuffer)]);
+                            done();
+                        };
+                        // (a test on a TV: held until it would have come from a slow server, pacer)
+                        var held = pace ? pace.wait((xhr.response as ArrayBuffer).byteLength) : 0;
+                        if (held > 0) {
+                            setTimeout(function () {
+                                if (gen === track.gen && track.xhr === xhr) {
+                                    whole();
+                                }
+                            }, held);
+                        } else {
+                            whole();
+                        }
                     }
                 };
                 xhr.ontimeout = function () {
@@ -1156,7 +1530,7 @@ export class SabrEngine implements Engine {
 
     /** Failed request: retried after a delay while the buffer plays, else a 'network' failure */
     private retry(track: Track): void {
-        var ahead = bufferedEnd(bufferedOf(this.video), timeOf(this.video)) - timeOf(this.video);
+        var ahead = this.inBuffer();
         if (++track.failures > RETRIES && ahead < STILL_AHEAD) {
             this.onFail('network');
             return;
@@ -1192,6 +1566,9 @@ export class SabrEngine implements Engine {
             track.redirects = 0;
         }
         this.kept.take(a);
+        if (a.readaheadMs && track.kind === PICTURE) {
+            this.serverAheadMs = a.readaheadMs;
+        }
         this.tracks.forEach(function (t) {
             var end = a.ends[t.format.itag];
             if (end && end.segment) {
@@ -1200,10 +1577,16 @@ export class SabrEngine implements Engine {
         });
         // Nothing new (attestation still pending, or nothing the track lacks): retried after a growing wait, a few times
         track.empty = taken || redirected ? 0 : track.empty + 1;
-        // (paced, with media buffered ahead of a picture that does not move on, the server rightly has nothing new: the
-        // picture is the TV's decoder's to move, which the player watches for, own-player.ts freezes; not YouTube's)
-        if (track.empty > EMPTY_ANSWERS && pace() !== 1 && bufferedEnd(bufferedOf(this.video), timeOf(this.video)) - timeOf(this.video) >= STILL_AHEAD) {
+        if (!track.empty) {
+            track.stillAt = -1;
+        }
+        // (with media buffered ahead the server rightly has nothing new: asked with as much ahead as it means to send;
+        // or, paced, ahead of a picture that does not move on, which is the TV's decoder's to move, the player watching
+        // for it, own-player.ts freezes; not YouTube's. No failure, and asked again only once the playhead has moved
+        // on: pump)
+        if (track.empty > EMPTY_ANSWERS && this.inBuffer() >= STILL_AHEAD) {
             track.empty = EMPTY_ANSWERS;
+            track.stillAt = this.playhead;
         }
         if (track.empty > EMPTY_ANSWERS) {
             this.onFail('sabr nothing came');
@@ -1314,25 +1697,73 @@ export class SabrEngine implements Engine {
      * still up, which that seek's own lifts first: narrow. Refused then, as it was, a jump made while the one before was
      * on its way waited for its whole segment before its seek: 25 MB of a 4K60 video in HDR, 3.2 s, the picture 5 s
      * after the last key). Its piece counts from here: the seek, its window and the sound's requests go by it, the server is not
-     * asked for it again. */
+     * asked for it again.
+     * So does one that carries on what is loaded ahead of the playhead while little of that is (carriesOn): the
+     * server may send it no faster than it plays, and whole it would be of use only once the playhead has reached
+     * where it begins. The one before it may still have its last parts waiting for the buffer: they go in first, as
+     * the track's tail (feed). */
     private parts(track: Track, h: SabrSegment): void {
         var start = h.startMs / 1000;
         var end = (h.startMs + h.durationMs) / 1000;
-        if (track.streamed || track.queue.some(function (q) { return !q.init; }) || track.pieces.some(function (p) { return p.num === h.num; })) {
+        var by = track.streamed;
+        if (by && !by.whole || track.queue.some(function (q) { return !q.init; }) || track.pieces.some(function (p) { return p.num === h.num; })) {
+            notByParts(h, by && !by.whole ? 'the one before is not whole' : 'one waits for the buffer, or it is known');
             return;
         }
+        // (an init still queued, with the last parts of the segment before: they go in together, the init first,
+        // and this one whole behind them. As the track's tail those parts went in before the init: a quality
+        // switched with little ahead, the new format's init, its first segment and the next one's header in one
+        // read, failed as 'media')
+        if (by && by.parts.length && track.queue.length) {
+            notByParts(h, 'an init waits');
+            return;
+        }
+        var on = false;
         if (this.going || this.landed >= 0) {
             // (a landing between keyframes: whole, then the seek; asked before its target is in, the TV took 9 s)
-            if (!this.going || this.pending < start || this.pending > start + KEYFRAME_IN + 0.001) {
+            if (by || !this.going || this.pending < start || this.pending > start + KEYFRAME_IN + 0.001) {
+                notByParts(h, 'a seek on its way or its window up, and not its landing');
                 return;
             }
         } else if (track.pieces.length) {
-            return;
+            var why = this.carriesOn(track, h);
+            if (why) {
+                notByParts(h, why);
+                return;
+            }
+            on = true;
         } else if (this.window && end > this.window + 0.01) {
             this.lift();
         }
-        track.streamed = { num: h.num, parts: [], bytes: 0, whole: false };
+        if (by && by.parts.length) {
+            var had = track.tail;
+            track.tail = { from: had ? had.from : by.num, to: by.num, parts: had ? had.parts.concat(by.parts) : by.parts };
+        }
+        track.streamed = { num: h.num, parts: [], bytes: 0, whole: false, on: on, length: lengthOf(track, h) };
         track.record(h, 0);
+    }
+
+    /** Why the segment h does not go in by its parts ('': it does): it carries on what is loaded ahead of the
+     * playhead, where answers are to be read as they come (thin); no window up (a start's, a seek's: nothing goes in
+     * past it); the buffer has not said full since its last append; and all of it fits into the buffer with what
+     * the track holds (fits; its length as its header tells, else by the format's rate) */
+    private carriesOn(track: Track, h: SabrSegment): string {
+        var t = this.playhead;
+        if (this.window) {
+            return 'a window up';
+        }
+        if (track.at(t) < 0 || Math.abs(track.ahead(t).end - h.startMs / 1000) >= 0.05) {
+            return 'not where what is loaded ends';
+        }
+        if (!this.thin(track)) {
+            return 'enough loaded, or no pacing';
+        }
+        // (full, and not appended to since: whole, to wait for room; by its parts it would be half in and full
+        // again, let go again and asked again, with no end)
+        if (track.full) {
+            return 'the buffer is full';
+        }
+        return held(track) + lengthOf(track, h) <= this.fits * MB ? '' : 'no room: ' + Math.round(held(track) / MB) + ' MB held';
     }
 
     /** A start's first segments are written in the play log as their headers come and as they are whole (TOLD of them:
@@ -1405,11 +1836,7 @@ export class SabrEngine implements Engine {
         }
         if (track.torn) {
             track.torn = false;
-            try {
-                sb.abort();
-            } catch (e) {
-                // (the source no longer open: stop is near)
-            }
+            resetParser(sb);
         }
         if (track.kind === SOUND && this.tails.length && this.resume(track, sb)) {
             return;
@@ -1424,22 +1851,25 @@ export class SabrEngine implements Engine {
             var part = again ? framesFrom(again.data, this.cutAt, track.scale, dropped) : null;
             if (again && part && part.byteLength) {
                 sb.appendWindowStart = dropped ? 0 : this.cutAt;
-                try {
-                    sb.appendBuffer(part);
-                    track.full = false;
-                } catch (e) {
-                    // Full: again once more is trimmed (trim leaves a track with segments waiting alone unless full)
+                // (full: again once more is trimmed)
+                if (!this.put(track, sb, part)) {
                     this.cut = again;
-                    if ((e as Error).name !== 'QuotaExceededError') {
-                        this.onFail('media');
-                    } else {
-                        track.full = true;
-                    }
                 }
                 return;
             }
             sb.appendWindowStart = 0;
             this.cutAt = -1;
+        }
+        // The rest of a segment that came by its parts, the next one coming so already (parts): first, and alone
+        // (after it no segment is half in the buffer, the moment trim waits for)
+        var tail = track.tail;
+        if (tail) {
+            // (full: again once more is trimmed)
+            if (this.put(track, sb, joined(tail.parts))) {
+                track.tail = null;
+                markNums(track, tail.from, tail.to);
+            }
+            return;
         }
         var seg = track.queue[0];
         // The init goes in with what is at hand behind it, as one append (each is a round of the TV's, 10-25 ms: a
@@ -1448,31 +1878,20 @@ export class SabrEngine implements Engine {
         // A segment coming in by its parts (media): what has come of it since goes in, after the init and before any
         // segment queued behind it; its piece counts as in the buffer from its first part there (a restart drops it).
         // Its first piece as one: not what a read before it brought of it
+        // (one that carries on what is loaded: as it comes)
         var by = track.streamed;
-        var piece = !!by && by.parts.length > 0 && (by.whole || track.started() || by.bytes >= track.firstPiece());
+        var piece = !!by && by.parts.length > 0 && (by.whole || by.on || track.started() || by.bytes >= this.first(track));
         if (by && (piece || !init)) {
             if (piece) {
-                try {
-                    sb.appendBuffer(joined(init ? [init.data].concat(by.parts) : by.parts));
-                    track.full = false;
-                } catch (e) {
-                    // Full: again once more is trimmed (trim leaves a track with segments waiting alone unless full)
-                    if ((e as Error).name === 'QuotaExceededError') {
-                        track.full = true;
-                    } else {
-                        this.onFail('media');
-                    }
+                // (full: again once more is trimmed; trim leaves a track with segments waiting alone unless full)
+                if (!this.put(track, sb, joined(init ? [init.data].concat(by.parts) : by.parts))) {
                     return;
                 }
                 if (init) {
                     track.queue.shift();
                 }
                 by.parts = [];
-                track.pieces.forEach(function (p) {
-                    if (p.num === by!.num) {
-                        p.appended = true;
-                    }
-                });
+                markNums(track, by.num, by.num);
                 return;
             }
             if (by.parts.length || !by.whole) {
@@ -1510,26 +1929,32 @@ export class SabrEngine implements Engine {
                 }
             }
         }
-        track.queue.splice(0, both ? 2 : 1);
-        try {
-            sb.appendBuffer(both ? joined([seg.data, both.data]) : seg.data);
-            track.full = false;
-        } catch (e) {
-            if ((e as Error).name === 'QuotaExceededError') {
-                // Full: retried (pump) once more is trimmed
-                if (both) {
-                    track.queue.unshift(both);
-                }
-                track.queue.unshift(seg);
-                track.full = true;
-                return;
-            }
-            this.onFail('media');
+        if (!this.put(track, sb, both ? joined([seg.data, both.data]) : seg.data)) {
+            // (full: they wait, retried (pump) once more is trimmed)
             return;
         }
+        track.queue.splice(0, both ? 2 : 1);
         markAppended(track, seg);
         if (both) {
             markAppended(track, both);
+        }
+    }
+
+    /** data into track's buffer. False where it is not taken: the buffer is full (track.full: again once more is
+     * trimmed), or the append fails (the engine's failure, 'media'). Apart from feed: a function with a try in it is
+     * never compiled for speed by this browser, and feed runs at every tick and every update */
+    private put(track: Track, sb: SourceBuffer, data: Uint8Array | ArrayBuffer): boolean {
+        try {
+            sb.appendBuffer(data as Uint8Array);
+            track.full = false;
+            return true;
+        } catch (e) {
+            if ((e as Error).name === 'QuotaExceededError') {
+                track.full = true;
+            } else {
+                this.onFail('media');
+            }
+            return false;
         }
     }
 
@@ -1648,6 +2073,10 @@ export class SabrEngine implements Engine {
             }
         }
         this.ahead = ahead;
+        // (room first for what the seek lands on, where that is still to go into the buffer: makeRoom)
+        if (this.going && this.makeRoom(t)) {
+            return;
+        }
         var w = this.going ? this.narrow(t) : 0;
         if (w < 0) {
             return;
@@ -1725,6 +2154,15 @@ export class SabrEngine implements Engine {
                     sb.remove(from, last);
                     removing = true;
                     this.forget(track, from);
+                    // (the video's answer still coming from before this jump, one the worker reads on: it
+                    // brings segments past those forgotten here, which could not be asked for until it ended, a
+                    // hole before them meanwhile; dropped, the pump asks anew with what the buffer holds. Not the
+                    // jump's own answer, asked since its seek (before): its landing's segment, and what follows
+                    // it; told apart by its segment coming in by its parts, one whose first segment was whole
+                    // before the sound's came was dropped too)
+                    if (!i && track.xhr && track.rn <= this.before) {
+                        track.unask();
+                    }
                     if (i) {
                         this.keepTail(w);
                     }
@@ -1876,42 +2314,140 @@ export class SabrEngine implements Engine {
      * waiting on a full buffer does not block it) */
     private trim(): void {
         var t = timeOf(this.video);
+        var self = this;
         if (this.video.seeking || this.pending >= 0) {
+            // The video's buffer full with the seek on its way, what it lands on refused: nothing would ever come to
+            // end the seek. What lies behind where it goes is let go all the same (a removal during a seek is what
+            // the TV may hang on; it hangs as it is). makeRoom is there to keep it from coming to this.
+            var video = this.tracks[0];
+            var vsb = this.removable(video);
+            if (vsb && video.full && this.video.seeking && this.pending < 0 && Date.now() - this.soughtAt >= FULL_SEEK_MS &&
+                (this.trimBehind(video, vsb, t) || this.strays(video, vsb, t, ROOM_MB))) {
+                note('sabr full', 'the video\'s buffer, the seek to ' + t.toFixed(2) + ' on its way: what lies far from it removed');
+            }
             return;
         }
         this.tracks.forEach(function (track) {
-            var sb = track.sb;
-            // (not with a segment half in, coming by its parts: a removal then makes the TV drop the rest of it)
-            if (!sb || sb.updating || track.queue.length && !track.full || !sb.buffered.length || track.streamed) {
+            // The buffer full with a segment half in, coming by its parts: nothing may be removed then, and its rest
+            // would never go in, nor anything behind it. Let go (asked again, whole: what fits is counted lower from
+            // here, carriesOn), so that what lies behind can be removed
+            if (track.full && track.halfIn()) {
+                track.restart();
+                // (what it holds now is whole in the buffer; the half segment's part lay on top of that)
+                self.fits = Math.max(ROOM_MB, Math.min(self.fits, held(track) / MB - FIT_SLACK_MB));
+                note('sabr full', (track.kind === PICTURE ? 'video' : 'audio') + ' with a segment half in: let go; by its parts under ' + Math.round(self.fits) + ' MB from here');
+            }
+            var sb = self.removable(track);
+            if (!sb || track.queue.length && !track.full) {
                 return;
             }
-            var behind = track.pieces.filter(function (p) { return p.endMs / 1000 <= t; });
-            var bytes = behind.reduce(function (sum, p) { return sum + p.size; }, 0);
-            if (t - sb.buffered.start(0) <= BEHIND_S && bytes <= BEHIND_MB * MB) {
+            if (track.kind === PICTURE && !track.xhr && self.strays(track, sb, t, STRAY_MB)) {
                 return;
             }
-            // From the oldest on, until what is left behind is half the limits
-            var cut = 0;
-            for (var i = 0; i < behind.length; i++) {
-                if (t - behind[i].startMs / 1000 <= BEHIND_S / 2 && bytes <= BEHIND_MB * MB / 2) {
-                    break;
-                }
-                bytes -= behind[i].size;
-                cut = i + 1 < behind.length ? behind[i + 1].startMs / 1000 : behind[i].endMs / 1000;
-            }
-            cut = Math.min(cut, t - 1);
-            if (cut > sb.buffered.start(0)) {
-                sb.remove(sb.buffered.start(0), cut);
-                track.pieces = track.pieces.filter(function (p) { return p.startMs / 1000 >= cut; });
-            }
+            self.trimBehind(track, sb, t);
         });
+    }
+
+    /** track's buffer where something may be removed from it now (null: not): it holds something, is not updating,
+     * and no segment is half in, coming by its parts (a removal then makes the TV drop the rest of it) */
+    private removable(track: Track | undefined): SourceBuffer | null {
+        var sb = track && track.sb;
+        return sb && !sb.updating && sb.buffered.length && !track!.halfIn() ? sb : null;
+    }
+
+    /** What lies behind t (s) of track, over BEHIND_S or BEHIND_MB of it: removed from the oldest on until half of
+     * those are left, at a segment's start. True: a removal began. */
+    private trimBehind(track: Track, sb: SourceBuffer, t: number): boolean {
+        var behind = track.pieces.filter(function (p) { return p.endMs / 1000 <= t; });
+        var bytes = behind.reduce(function (sum, p) { return sum + p.size; }, 0);
+        if (t - sb.buffered.start(0) <= BEHIND_S && bytes <= BEHIND_MB * MB) {
+            return false;
+        }
+        // From the oldest on, until what is left behind is half the limits
+        var cut = 0;
+        for (var i = 0; i < behind.length; i++) {
+            if (t - behind[i].startMs / 1000 <= BEHIND_S / 2 && bytes <= BEHIND_MB * MB / 2) {
+                break;
+            }
+            bytes -= behind[i].size;
+            cut = i + 1 < behind.length ? behind[i + 1].startMs / 1000 : behind[i].endMs / 1000;
+        }
+        cut = Math.min(cut, t - 1);
+        if (cut <= sb.buffered.start(0)) {
+            return false;
+        }
+        sb.remove(sb.buffered.start(0), cut);
+        track.pieces = track.pieces.filter(function (p) { return p.startMs / 1000 >= cut; });
+        return true;
+    }
+
+    /** Before a seek to t (s) whose landing is still to go into the video's buffer (a jump past what is loaded, or back
+     * to before it) and does not fit there with what the buffer holds (fits): that is brought down to ROOM_MB, what
+     * lies behind t first (as trim leaves it), then what lies loaded ahead of it from the far end on. All that was
+     * loaded lies behind a jump forward, and the buffer, full of it, refused the landing's first piece; nothing may be
+     * removed once the TV seeks. Only where it does not fit: a removal is a round of the TV's before the seek, 0.2 s
+     * of a jump's landing. A seek still
+     * on its way is waited for (ROOM_WAIT_MS at the most); not with a segment half in. True: a removal began, or the
+     * wait (settle comes again at its end). */
+    private makeRoom(t: number): boolean {
+        var track = this.tracks[0];
+        var sb = this.removable(track);
+        this.roomWaits = false;
+        if (!sb) {
+            return false;
+        }
+        var at = track.at(t);
+        var by = track.streamed;
+        // (the landing's segment: one coming by its parts counts with what it will be; one whole and waiting is held)
+        if (at >= 0 && track.pieces[at].appended || held(track) + (by && !by.whole ? by.length : 0) <= this.fits * MB) {
+            return false;
+        }
+        if (this.video.seeking) {
+            // (once the seek on its way has ended: 'seeked', or the engine's tick; not one whose landing this seek
+            // has let go of, a jump made before the last one's first piece was in: it cannot end)
+            this.roomWaits = track.at(timeOf(this.video)) >= 0 && Date.now() - this.soughtAt < ROOM_WAIT_MS;
+            return this.roomWaits;
+        }
+        return this.trimBehind(track, sb, t) || this.strays(track, sb, t, ROOM_MB);
+    }
+
+    /** What is loaded of the video ahead of the playhead beyond its own run of segments (a jump back to before what
+     * was loaded leaves that where it is: no window there, nothing removed; of use again once the playhead's run
+     * reaches it) is let go from its far end on once the run and it hold more than `most` megabytes: removed and
+     * forgotten (asked of the server again if the playhead gets there). As it plays between requests (trim: none on
+     * its way, whose answer would bring what follows it); before a seek, makeRoom. True: a removal began. */
+    private strays(track: Track, sb: SourceBuffer, t: number, most: number): boolean {
+        var run = track.ahead(t);
+        var bytes = run.bytes;
+        var from = -1;
+        for (var i = 0; i < track.pieces.length && from < 0; i++) {
+            var p = track.pieces[i];
+            if (p.appended && p.startMs / 1000 > run.end + 0.05) {
+                bytes += p.size;
+                if (bytes > most * MB) {
+                    from = p.startMs / 1000;
+                }
+            }
+        }
+        if (from < 0) {
+            return false;
+        }
+        var b = sb.buffered;
+        var last = b.length ? b.end(b.length - 1) : 0;
+        if (last <= from + 0.05) {
+            return false;
+        }
+        note('sabr lets go', 'of the video from ' + from.toFixed(2) + ' on: ' + Math.round(bytes / MB) + ' MB ahead with it, the playhead at ' + t.toFixed(2));
+        sb.remove(from, last);
+        this.forget(track, from);
+        return true;
     }
 
     /** Signals end of stream once both formats have all their segments in */
     private endIfDone(): void {
         var t = timeOf(this.video);
         // (not while the last segment still comes in by its parts: counted from its first part, not in the queue)
-        var all = this.tracks.every(function (track) { return track.doneFrom(t) && !track.queue.length && !track.streamed && !!track.sb && !track.sb.updating; });
+        var all = this.tracks.every(function (track) { return track.doneFrom(t) && !track.queue.length && !track.streamed && !track.tail && !!track.sb && !track.sb.updating; });
         if (all && this.pipe && this.pipe.source.readyState === 'open') {
             this.pipe.source.endOfStream();
         }

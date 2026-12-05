@@ -28,6 +28,8 @@ export interface StreamRequest {
     status: number;
     timeout: number;
     reads: StreamReads;
+    /** (a test on a TV) Its worker is used again whatever it read (FRESH_BYTES) */
+    keep: boolean;
     onprogress: ((e: { loaded: number }) => void) | null;
     onload: (() => void) | null;
     onerror: (() => void) | null;
@@ -42,8 +44,10 @@ export interface StreamRequest {
     /** The answer is to be read once this many bytes of it are in (where a start's first piece or the segment coming
      * in is whole), whatever the worker's own steps */
     readAt(bytes: number): void;
-    /** How long after the worker sent the request its first bytes came (ms; -1: none yet), for the play log */
+    /** How long after the worker sent the request its first bytes came (ms; -1: none yet), for the play log; and how
+     * long after the page handed the request to the worker they reached the page */
     first: number;
+    firstPage: number;
 }
 
 /** Workers kept at hand: one for a request, one for the request that takes its place before it has let go */
@@ -55,6 +59,25 @@ var SPARE_MS = 1500;
 /** A worker whose request was cut short is used again if it says within this long that it let it go (ms); else it is
  * busy with what it read, and ended */
 var FREE_MS = 200;
+
+/** A worker whose request brought this many bytes or more is spent: what it read stays in its memory as text, and
+ * copies of it (each twice the bytes), until it next has work to do; ended, the memory is free at once (the TV's free
+ * memory at the median 495 MB against 397 MB, 170 s of a 4K60 video with 14 jumps). It serves on, as any, until the
+ * workers have had no request for QUIET_MS; then one is made in its place, and once that is ready (renew: its warm
+ * request over) the spent ones are ended. Not at a request's end: a jump's requests follow one another within a
+ * moment (its landing's, then the next keyframe's, and an answer may be on its way by a worker when the jump comes),
+ * and a spent one ended there, or one made in its place there, had the second of them 0.1 to 0.6 s late with its
+ * first bytes (a worker made holds the page's thread about 40 ms, and its start takes the TV's processor) */
+var FRESH_BYTES = 4 * 1024 * 1024;
+var QUIET_MS = 4000;
+
+/** A worker's first request is slow (seen on the TV, 2026-12-05: a jump's first answer by a worker that had never run
+ * one reached the page about 0.1 s later, and the jump landed 0.15 s later: 1.03 s against 0.88 s at the median of 7).
+ * So a worker is given one as it is made that goes nowhere (warm): its own script read back (the blob it was made
+ * from, the page's own: nothing is sent), the path a real one takes, its looks and its end; a real request that comes
+ * meanwhile takes its place, and what the warm one tells is no request's (its number). Not a made-up address: this
+ * browser notes a refused one in the console. It may take this long (ms) */
+var WARM_MS = 2000;
 
 /** A lull this long in an answer's coming has the worker hand over what it has (ms): an answer the server holds open
  * after a small segment would else wait for bytes that do not come */
@@ -76,7 +99,8 @@ var PROGRESS_MS = 250;
 /** The worker's script: one request at a time (n: its number, told back with all that is said of it), its text
  * looked at every LOOK_MS and read when due (its own steps, or where the page says a piece is whole: readAt; or after
  * a lull), the new bytes posted (transferred); every progress told (the page watches for a stall), the end with the
- * status, a failure as 'error' or 'timeout'; a request cut short (abort) is let go and said free. The text's chars
+ * status, a failure as 'error' or 'timeout'; a request cut short (abort) is let go and said free. A request marked
+ * warm reads the address back and sends nothing (WARM_MS). The text's chars
  * become bytes in a function of its own, four at a time: a loop inside the handler ran six times slower on the TV
  * (the browser compiles only plain functions for speed); run a few times at the worker's start, so that it is
  * compiled before the first answer. */
@@ -118,7 +142,9 @@ var SCRIPT = [
     '      postMessage({ n: n, status: x.status, bytes: b.buffer, loaded: to, after: now - mine.sent }, [b.buffer]);',
     '    }',
     '  };',
-    '  x.open("POST", m.url, true);',
+    // (a warm request an engine refuses outright, its address a blob's: over, as one that failed; uncaught, the
+    // error would reach the request that has taken the worker meanwhile, and fail it)
+    '  if (m.warm) { try { x.open("GET", m.url, true); } catch (e) { over(); postMessage({ n: n, failed: "error" }); return; } } else { x.open("POST", m.url, true); }',
     '  x.overrideMimeType("text/plain; charset=x-user-defined");',
     '  x.timeout = m.timeout;',
     '  x.onprogress = function (p) { var now = Date.now(); if (s === mine && now - mine.told >= ' + PROGRESS_MS + ') { mine.told = now; postMessage({ n: n, status: x.status, loaded: p.loaded }); } };',
@@ -133,7 +159,7 @@ var SCRIPT = [
     '  var tick = function () { if (s === mine && x.readyState >= 3 && ok()) { mine.look(false); if (!mine.calm && mine.read >= m.first) { mine.calm = true; clearInterval(mine.timer); mine.timer = setInterval(tick, ' + CALM_MS + '); } } };',
     '  mine.timer = setInterval(tick, ' + LOOK_MS + ');',
     // (a view: an ArrayBuffer itself is deprecated there, a warning in webOS 2's log)
-    '  x.send(new Uint8Array(m.body));',
+    '  if (m.warm) { try { x.send(null); } catch (e) { if (s === mine) { over(); } postMessage({ n: n, failed: "error" }); } } else { x.send(new Uint8Array(m.body)); }',
     '};'
 ].join('\n');
 
@@ -149,13 +175,31 @@ interface Reply {
     free?: boolean;
 }
 
-/** The workers of a page: how one is made there, those at hand, and how many are out with a request (or with a cut
- * one they have not let go yet) */
+/** The workers of a page: how one is made there, those at hand, how many are out with a request (or with a cut one
+ * they have not let go yet), and whether one is being made in a spent one's place (renew) */
 interface Workers {
     page: Window;
     idle: Worker[];
     out: number;
+    renewing: boolean;
+    /** The timer that looks whether the workers have been quiet (0: none), and when a request last took one (ms) */
+    quiet: number;
+    last: number;
     make(): Worker;
+}
+
+/** A worker, spent once a request of its brought megabytes (FRESH_BYTES) */
+interface Spent extends Worker {
+    spent?: boolean;
+}
+
+/** Those at hand that are not spent */
+function unspent(mine: Workers): number {
+    var n = 0;
+    for (var i = 0; i < mine.idle.length; i++) {
+        n += (mine.idle[i] as Spent).spent ? 0 : 1;
+    }
+    return n;
 }
 
 var made: Workers | null = null;
@@ -182,17 +226,22 @@ class Request implements StreamRequest {
     status = 0;
     timeout = 0;
     reads: StreamReads = { early: 0, first: 0, most: 0 };
+    keep = false;
     onprogress: ((e: { loaded: number }) => void) | null = null;
     onload: (() => void) | null = null;
     onerror: (() => void) | null = null;
     ontimeout: (() => void) | null = null;
     first = -1;
+    firstPage = -1;
+    private sentAt = 0;
     private n = ++requests;
     private url = '';
     private chunks: Uint8Array[] = [];
     private listeners: { [type: string]: (() => void)[] } = {};
     private over = false;
     private hint = -1;
+    /** The bytes it brought so far */
+    private got = 0;
     /** Cut short, its worker not yet heard to have let it go: the timer that ends that worker */
     private freeing = 0;
 
@@ -211,6 +260,7 @@ class Request implements StreamRequest {
     }
 
     send(body: Uint8Array): void {
+        this.sentAt = Date.now();
         // (the body's bytes are the worker's from here, a request built anew for each ask: its own buffer, of its length)
         this.worker.postMessage({ n: this.n, url: this.url, body: body.buffer, timeout: this.timeout, early: this.reads.early, first: this.reads.first, most: this.reads.most }, [body.buffer]);
     }
@@ -268,9 +318,11 @@ class Request implements StreamRequest {
         }
         this.status = m.status || this.status;
         if (m.bytes) {
+            this.got += m.bytes.byteLength;
             this.chunks.push(new Uint8Array(m.bytes));
             if (this.first < 0) {
                 this.first = m.after || 0;
+                this.firstPage = Date.now() - this.sentAt;
             }
         }
         if (m.failed) {
@@ -316,23 +368,29 @@ class Request implements StreamRequest {
         this.tell('loadend');
     }
 
-    /** Its worker back among those at hand (one more than are kept: ended) */
+    /** Its worker back among those at hand (one more than are kept: ended). One that read megabytes is spent
+     * (FRESH_BYTES): replaced once the workers are quiet (later) */
     private back(): void {
         var from = this.from;
+        var worker = this.worker as Spent;
         from.out--;
+        worker.spent = worker.spent || this.got >= FRESH_BYTES && !this.keep;
         if (made === from && from.idle.length < POOL) {
-            this.worker.onmessage = null;
-            this.worker.onerror = null;
-            from.idle.push(this.worker);
+            worker.onmessage = null;
+            worker.onerror = null;
+            from.idle.push(worker);
         } else {
-            end(this.worker);
+            end(worker);
         }
+        later(from);
     }
 
     /** Its worker ended (busy with a cut request, or failed) */
     private gone(): void {
         this.from.out--;
         end(this.worker);
+        spare(this.from);
+        later(this.from);
     }
 
     private tell(type: string): void {
@@ -341,6 +399,98 @@ class Request implements StreamRequest {
             all[i]();
         }
     }
+}
+
+/** The workers missing from those kept at hand are made SPARE_MS on: off a request's own moment (taken after those
+ * that have run a request: the next one pops the last) */
+function spare(mine: Workers): void {
+    if (made !== mine) {
+        return;
+    }
+    setTimeout(function () {
+        try {
+            while (made === mine && mine.idle.length + mine.out < POOL) {
+                mine.idle.unshift(mine.make());
+            }
+        } catch (e) {
+            // (made when asked for, or not at all: the page reads then)
+        }
+    }, SPARE_MS);
+}
+
+/** Once the workers have had no request for QUIET_MS, with none out and a spent one at hand: one is made in its place
+ * (renew). Looked at QUIET_MS after a request's end (one timer; with a request out its end looks again) */
+function later(mine: Workers): void {
+    if (mine.quiet || made !== mine || unspent(mine) === mine.idle.length) {
+        return;
+    }
+    mine.quiet = setTimeout(function () {
+        mine.quiet = 0;
+        if (made !== mine || mine.out > 0) {
+            return;
+        }
+        if (Date.now() - mine.last < QUIET_MS) {
+            later(mine);
+        } else {
+            renew(mine);
+        }
+    }, QUIET_MS) as unknown as number;
+}
+
+/** A worker made in a spent one's place (one at a time). Once it is ready, its warm request over (or WARM_MS and a
+ * little on), it is at hand, and the spent ones at hand then are ended; one out with a request then is replaced
+ * once the workers are quiet again (back) */
+function renew(mine: Workers): void {
+    if (mine.renewing || made !== mine) {
+        return;
+    }
+    var fresh: Worker;
+    try {
+        fresh = mine.make();
+    } catch (e) {
+        // (none to be had now: the spent one serves on)
+        return;
+    }
+    mine.renewing = true;
+    var ready = function (): void {
+        if (!fresh.onmessage) {
+            return;
+        }
+        clearTimeout(timer);
+        fresh.onmessage = null;
+        fresh.onerror = null;
+        mine.renewing = false;
+        if (made !== mine) {
+            end(fresh);
+            return;
+        }
+        mine.idle = mine.idle.filter(function (w) {
+            if ((w as Spent).spent) {
+                end(w);
+                return false;
+            }
+            return true;
+        });
+        if (mine.idle.length < POOL) {
+            // (taken after those that have run a request: the next one pops the last)
+            mine.idle.unshift(fresh);
+            spare(mine);
+        } else {
+            end(fresh);
+        }
+    };
+    var timer = setTimeout(ready, WARM_MS + 500) as unknown as number;
+    fresh.onmessage = function (e: MessageEvent) {
+        var m = e.data as Reply;
+        if (m && m.n === -1 && (m.done || m.failed)) {
+            ready();
+        }
+    };
+    fresh.onerror = function () {
+        clearTimeout(timer);
+        mine.renewing = false;
+        end(fresh);
+    };
 }
 
 /** A request whose answer a worker of page (youtube.com's) reads as it comes; null: no worker to be had there (the
@@ -357,22 +507,20 @@ export function streamRequest(page: Window): StreamRequest | null {
         if (!made) {
             var w = page as unknown as { Worker: typeof Worker; Blob: typeof Blob; URL: typeof URL };
             var script = w.URL.createObjectURL(new w.Blob([SCRIPT], { type: 'text/javascript' }));
-            made = { page: page, idle: [], out: 0, make: function () { return new w.Worker(script); } };
+            made = {
+                page: page, idle: [], out: 0, renewing: false, quiet: 0, last: 0, make: function () {
+                    var worker = new w.Worker(script);
+                    worker.postMessage({ n: -1, warm: true, url: script, timeout: WARM_MS, early: 0, first: 0, most: 0 });
+                    return worker;
+                }
+            };
         }
         var mine = made;
         var worker = mine.idle.pop() || mine.make();
         mine.out++;
-        // Those missing made ahead, off this request's own moment (also one this request's worker leaves missing, if
-        // it is ended as busy with a cut request)
-        setTimeout(function () {
-            try {
-                while (made === mine && mine.idle.length + mine.out < POOL) {
-                    mine.idle.push(mine.make());
-                }
-            } catch (e) {
-                // (made when asked for, or not at all: the page reads then)
-            }
-        }, SPARE_MS);
+        mine.last = Date.now();
+        // Those missing made ahead, off this request's own moment
+        spare(mine);
         return new Request(worker, mine);
     } catch (e) {
         none = true;

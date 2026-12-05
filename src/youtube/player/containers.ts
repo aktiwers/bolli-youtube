@@ -210,18 +210,38 @@ export function segmentStart(data: ArrayBuffer): number {
     return time / scale;
 }
 
-/** A numbered piece's start (s; NaN: not found), for a format whose init is apart (player/drm-engine.ts): a WebM's
- * cluster's timecode, an MP4 fragment's decode time in scale (its init's trackScale) */
-export function pieceStart(data: Uint8Array, scale: number): number {
-    var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    if (data.byteLength >= 4 && view.getUint32(0) === 0x1F43B675) {
-        return webmTimecode(view);
+/** Where each numbered piece of a format begins (s), from its init piece's own text, "Segment-Durations-Ms:
+ * 9984(r=47),6803," (a length in ms, repeated r more times; as many as its Segment-Count says, where it says one):
+ * piece n (1: the first media piece) from [n - 1] to [n], the last entry the end. Empty where the init names none, or
+ * not as many as it counts */
+export function pieceTimes(init: Uint8Array): number[] {
+    // (the text lies among the init's bytes: read as one-byte characters, in chunks: apply takes no long argument list
+    // on old engines)
+    var text = '';
+    for (var at = 0; at < init.length; at += 8192) {
+        text += String.fromCharCode.apply(null, init.subarray(at, at + 8192) as unknown as number[]);
     }
-    var tfdt = boxPath(view, ['moof', 'traf', 'tfdt']);
-    if (!scale || tfdt < 0) {
-        return NaN;
+    var named = /Segment-Durations-Ms: ?([0-9,()r=]+)/.exec(text);
+    if (!named) {
+        return [];
     }
-    return (view.getUint8(tfdt + 8) === 1 ? u64(view, tfdt + 12) : view.getUint32(tfdt + 12)) / scale;
+    var count = /Segment-Count: ?([0-9]+)/.exec(text);
+    var most = count ? +count[1] : Infinity;
+    var starts = [0];
+    var ms = 0;
+    var parts = named[1].split(',');
+    for (var i = 0; i < parts.length && starts.length <= most; i++) {
+        var one = /^([0-9]+)(?:\(r=([0-9]+)\))?$/.exec(parts[i]);
+        // (the list ends where what follows it is no length)
+        if (!one) {
+            break;
+        }
+        for (var times = 1 + (+one[2] || 0); times > 0 && starts.length <= most; times--) {
+            ms += +one[1];
+            starts.push(ms / 1000);
+        }
+    }
+    return starts.length < 2 || count && starts.length - 1 !== most ? [] : starts;
 }
 
 /** Whether bytes begin a WebM (its EBML header) */

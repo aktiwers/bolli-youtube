@@ -1,45 +1,43 @@
 // Engine for videos YouTube sends the account in copy-protected formats alone (api/streams.ts Drm, drmHere), played
 // through the device's own key system (keys.ts). Each format comes as numbered pieces (YouTube's on-the-fly kind: no
 // index, no length of its own): piece 0 its init, then the media in pieces of a few seconds, each format's own length
-// (6.3 s of picture and 10 s of sound seen; measured here from the first media piece buffered). They are asked as
-// YouTube's own TV app asks them (seen on the TV 2026-12-01): a POST of two bytes to the format's address with the
-// piece's number, the reply in UMP parts (api/sabr.ts umpParts), its media parts the piece; one past the last answers
-// with none. For most such videos the server holds a playback's first requests until about 3 s after its player
+// (3 to 7 s of picture and 10 s of sound seen). They are asked as YouTube's own TV app asks them (seen on the TV
+// 2026-12-01): a POST of two bytes to the format's address with the piece's number, the reply in UMP parts (api/sabr.ts
+// umpParts), its media parts the piece; one past the last answers with none. For most such videos the server holds a playback's first requests until about 3 s after its player
 // reply: it answers 200 with a message part and keeps the line open with no media. Such a request is let go after
 // HELD_MS and asked again (YouTube's own app does the same), from HOLD_FROM_MS after the reply on, for HOLD_MAX_MS at
 // most (then 'protection': YouTube's player is offered). A reply fetched ahead (a resting tile: preload.ts) is past
 // the hold by the start, and its first pieces and keys may be fetched ahead too (prefetchDrm), so the start only
 // appends them and the licence is in already.
-// Each track keeps AHEAD_S ahead of the playhead and BEHIND_S behind it. A start or a jump to a place not buffered asks
-// each track from the piece it falls in by the pieces' length (the first piece's end measured from the buffer, or for a
-// start elsewhere the second piece's start, its first never appended: it would play from 0, with sound, until the
-// landing; corrected by the second piece's own start, the length after it by a later piece's: containers.ts
-// pieceStart; a piece found not to hold the place, or ending too near it, has the right one asked; one past the last,
-// the one before) and seeks there once both hold it (a seek into what is not buffered sticks on this TV until
-// the player's nudge, 5 s on: engine.ts seekNudged), the picture standing where it was meanwhile. Each piece begins
-// on a keyframe: a jump lands on the start of the piece its place is in (the one keyframe known for sure: the next
-// piece's start is not known before it comes, its length varying), where that lies past where the jump came from
-// (engine.ts jumpTarget), else on the place itself; a start on the keyframe before its place; a jump past a skipped
-// part on the place itself. A start from the beginning tells the TV the video ends WINDOW_S in until its picture moves
-// (engine.ts windowFrom: this TV starts at once within 10 s of an end, as dash.ts's start): no more than the first
-// pieces fed, cut at the window's end (appendWindowEnd), pieces past its end held, and the piece cut appended again
-// once it plays (the sound's past the window's end; the picture's whole from its keyframe, where that lies CUT_AHEAD_S
-// ahead of the playhead: its frames past the window's end hang on it). With quick jumps (Settings: Engine.quick) a jump to a place not buffered does the same: both buffers
-// emptied at the jump, the window told from its landing once known, lifted as the picture moves there. A small hole
-// before the playhead is hopped over (engine.ts hopHole, as dash.ts). The pipeline is kept for the next video as the
-// other engines' (pipeline.ts), the keys staying on the video with it. Fails as 'expired' (403: the addresses expired,
-// or the key system's keys), 'protection' (the key system, the licence service, or a hold without end), 'network',
-// 'media'. A protected video plays at normal speed on webOS (own-player.ts paceFor: the sound of another pace is
-// decoded in a worker, sound.ts, which encrypted sound cannot be).
+// Each format's init piece names every piece's length (containers.ts pieceTimes), so where each piece begins, and with
+// it every keyframe (a piece begins on one), is known before any media comes: a place's piece is asked at once, and a
+// jump lands on the keyframe nearest its place (engine.ts jumpTarget; on a loaded one about as near in its place:
+// keyframe), a start elsewhere on the one before its place, a jump past a skipped part on the place itself. Each track keeps AHEAD_S ahead of the playhead and BEHIND_S behind it,
+// in whole pieces. A place not buffered has each track asked from its piece and is sought once both hold it (a seek
+// into what is not buffered sticks on this TV until the player's nudge, 5 s on: engine.ts seekNudged), the picture
+// standing where it was meanwhile.
+// This TV decodes about 3 s of video before it shows a picture, at a start and after every seek (1.8-2 s of a 4K60's,
+// a seek into loaded video included), but not where the video ends within 10 s: so a start, and with quick jumps
+// (Settings: Engine.quick) every landing, tells the TV the video ends at a window's end until its picture moves (0.3 s
+// to the picture for a seek into loaded video, 2026-12-05). A window ends where the last picture piece within
+// WINDOW_S of the landing ends (windowEnd), so the picture is never cut; the sound's piece across it is cut
+// (appendWindowEnd) and appended again past it once the window lifts, the next pieces fetched meanwhile and held.
+// The TV takes no length under what its buffers hold: what is loaded past a landing's window is removed first (never
+// during a seek) and loaded again after the lift. A small hole before the playhead is hopped over (engine.ts hopHole,
+// as dash.ts). The pipeline is kept for the next video as the other engines' (pipeline.ts), the keys staying on the
+// video with it. Fails as 'expired' (403: the addresses expired, or the key system's keys), 'protection' (the key
+// system, the licence service, or a hold without end), 'network', 'media'. A protected video plays at normal speed on
+// webOS (own-player.ts paceFor: the sound of another pace is decoded in a worker, sound.ts, which encrypted sound
+// cannot be).
 
 import { Drm, Format, Streams } from '../api/streams.js';
 import { umpParts } from '../api/sabr.js';
 import { fakedRequest } from '../core/fake-net.js';
 import { android } from '../core/platform.js';
-import { quiet } from '../core/problems.js';
-import { pieceStart, trackScale } from './containers.js';
-import { BEHIND_S, bufferedEnd, Engine, hopHole, jumpTarget, KEYFRAME_IN, RETRIES, roomAhead, seekNudged, STILL_AHEAD, TICK_MS, TIMEOUT_MS,
-    windowFrom } from './engine.js';
+import { problem, quiet } from '../core/problems.js';
+import { pieceTimes } from './containers.js';
+import { BEHIND_S, bufferedEnd, Engine, hopHole, jumpTarget, KEYFRAME_IN, LIFT_END_S, LIFT_MS, LIFT_S, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, RETRIES,
+    roomAhead, seekNudged, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, windowFrom } from './engine.js';
 import { closeAhead, freshKeys, initDataOf, keySession, keysOn, mediaKeys, playedWithKeys, releaseSessions } from './keys.js';
 import { durationOf } from './pace.js';
 import { keepPipeline, openPipeline, Pipeline, setLengthSoon, spoilingFail, takesKept } from './pipeline.js';
@@ -61,10 +59,17 @@ var AHEAD_S = 30;
 var MEDIA = 21;
 /** What is buffered this far past the playhead (s) is removed: left from before a jump back */
 var FAR_S = 120;
-/** A jump's piece found not to hold its place is asked anew at most this many times */
-var HOPS = 3;
-/** The picture's piece a window cut goes in again whole where it begins at least this far ahead of the playhead (s) */
-var CUT_AHEAD_S = 1;
+/** No window lifts before the video has played this long (ms, from its first "playing"): lifted at "playing", the
+ * picture stood 1.7 s a moment later in 6 of 11 starts of a protected 4K60 video, the TV decoding its 3 s after all;
+ * lifted 0.7-1.1 s after it, 1.6-2.3 s in 6 of 21; lifted 3 s after it, in none of 15 (the TV, 2026-12-05; whether
+ * the sound's cut piece went in again at the lift made no difference). A window lifted in the middle of a video,
+ * 0.3 to 3 s after its seek, never stood (8 seeks); nor did an unprotected start's, lifted as its engine lifts it
+ * (124 starts traced that night) */
+var START_LIFT_MS = 3000;
+/** A jump lands on a keyframe whose piece is loaded in place of the nearest one, whose piece is not, where it lies no
+ * more than this much further from the jump's place (s): the loaded one shows its picture after 0.3 s, the other
+ * after its piece is fetched, 1.5 to 2.2 s (a 4K60 picture piece is about 16 MB; the TV, 2026-12-05) */
+var LOADED_NEAR_S = 2;
 /** Pieces fetched ahead (prefetchDrm) are taken by a start this long after, and let go then (ms) */
 var EARLY_MS = 60000;
 
@@ -200,20 +205,31 @@ function dropEarly(): void {
     }
 }
 
-/** A start of s's video in formats video and audio, at its beginning, fetched ahead (its tile rests in focus): both
- * init pieces and first media pieces, and the key sessions their init data asks for (not where the start will need new
- * keys: keys.ts freshKeys), once the reply is past the server's hold (else the start's own requests are as quick, and
- * these would be held). A start within EARLY_MS takes them; another tile's start fetched ahead drops them */
-export function prefetchDrm(video: Format, audio: Format, s: Streams, still: () => boolean): void {
+/** A start of s's video in formats video and audio fetched ahead (its tile rests in focus): both init pieces, the
+ * media pieces its start takes (at its beginning the first; elsewhere, from: the pieces its landing falls in, known
+ * once the inits name them; past: at the end of a skipped part), and the key sessions the init data asks for (not
+ * where the start will need new keys: keys.ts freshKeys), once the reply is past the server's hold (else the start's
+ * own requests are as quick, and these would be held). A start within EARLY_MS takes them; another tile's start
+ * fetched ahead drops them */
+export function prefetchDrm(video: Format, audio: Format, s: Streams, still: () => boolean, from?: number, past?: boolean): void {
     // (nothing of the page's own for Android's player: DrmEngine.load)
     if (android()) {
         return;
     }
     var drm = s.drm as Drm;
     var wait = Math.max(0, drm.at + HOLD_FROM_MS - Date.now());
+    var at = from && from > 0 ? from : 0;
     dropEarly();
     var ready: Early = early = { id: drm.id, at: Date.now() + wait, pieces: {}, asks: [], timer: 0 };
     var gone = function (): boolean { return early !== ready; };
+    var ask = function (f: Format, n: number): Promise<Got> {
+        var got = ready.pieces[pieceKey(f, n)] = askPiece(f, n, drm, function (xhr) { ready.asks.push(xhr); }, gone);
+        // (a piece that does not come is asked again by the start itself)
+        got.then(null, function () {
+            delete ready.pieces[pieceKey(f, n)];
+        });
+        return got;
+    };
     ready.timer = setTimeout(function () {
         // (its tile left while the hold went by: nothing asked)
         if (gone() || !still()) {
@@ -228,26 +244,35 @@ export function prefetchDrm(video: Format, audio: Format, s: Streams, still: () 
             }
         }, EARLY_MS) as unknown as number;
         var keyed = !playedWithKeys() || takesKept([video.mime, audio.mime], true);
-        [video, audio].forEach(function (f) {
-            [0, 1].forEach(function (n) {
-                var got = ready.pieces[pieceKey(f, n)] = askPiece(f, n, drm, function (xhr) { ready.asks.push(xhr); }, gone);
-                // (a piece that does not come is asked again by the start itself)
-                got.then(null, function () {
-                    delete ready.pieces[pieceKey(f, n)];
-                });
-            });
+        var inits = [video, audio].map(function (f) {
+            var init = ask(f, 0);
+            if (!at) {
+                ask(f, 1);
+            }
             // (keys made ahead that did not come: the start makes its own and says what it met)
-            ready.pieces[pieceKey(f, 0)].then(function (init) {
+            init.then(function (got) {
                 if (!keyed || gone()) {
                     return undefined;
                 }
                 return mediaKeys().then(function (keys) {
-                    initDataOf(init.data).forEach(function (one) {
+                    initDataOf(got.data).forEach(function (one) {
                         keySession(keys, drm, one.type, one.data, null, true).then(null, quiet('drm', 'a copy-protected start\'s keys were not made ahead'));
                     });
                 });
             }).then(null, quiet('drm', 'a copy-protected start was not fetched ahead'));
+            return init;
         });
+        if (at) {
+            Promise.all(inits).then(function (got) {
+                var starts = got.map(function (init) { return pieceTimes(init.data).slice(0, -1); });
+                if (gone() || !starts[0].length || !starts[1].length) {
+                    return;
+                }
+                var landing = startLanding(starts[0], at, !!past);
+                ask(video, pieceOf(starts[0], landing));
+                ask(audio, pieceOf(starts[1], landing));
+            }).then(null, quiet('drm', 'a copy-protected start\'s pieces were not fetched ahead'));
+        }
     }, wait) as unknown as number;
 }
 
@@ -263,6 +288,14 @@ function takeEarly(id: string): Early | null {
     return e;
 }
 
+/** A fetched piece waiting for the buffer: its number (0: the init), its media, and from where it goes in (s; 0:
+ * whole): one whose beginning the buffer holds (the sound's, cut by a window) goes in past that alone */
+interface Piece {
+    n: number;
+    data: Uint8Array;
+    from: number;
+}
+
 class Track {
     sb: SourceBuffer | null = null;
     /** The next piece to fetch (0: the init), whether one is being fetched, and its request */
@@ -272,38 +305,59 @@ class Track {
     /** Counts jumps: a reply to a request made before one is dropped */
     gen = 0;
     /** Fetched pieces waiting for the buffer */
-    waiting: Uint8Array[] = [];
+    waiting: Piece[] = [];
     failures = 0;
-    /** Where the first media piece ends (s; 0: not measured yet), the pieces' length after it (s), and whether every
-     * piece is asked for; an MP4's timescale (from its init: a piece's own start read by it) */
-    first = 0;
-    scale = 0;
-    pieceS = 0;
+    /** Where each media piece begins (s; piece n at [n - 1]; empty: the init not in yet) and where the last ends, as
+     * the init piece names them (containers.ts pieceTimes) */
+    starts: number[] = [];
+    end = 0;
+    /** Every piece asked for (endIfDone) */
     done = false;
-    /** The last piece appended within a window (appended again once it lifts, where the window cut it: lift), and the
-     * buffer to be emptied (a quick jump) */
-    cut: Uint8Array | null = null;
-    clear = false;
-    /** The cut piece goes in again from here (s; 0: none): the sound's only past the window's end (as dash.ts's), none
-     * under the playhead replaced (that made the TV stumble 1.7 s, 2026-12-01); the picture's from its own start, its
-     * keyframe, where that lies ahead of the playhead (lift) */
-    cutFrom = 0;
-    /** A jump's place (s) and the piece asked for it (-1: none): checked by its own start once it comes */
-    aim = -1;
-    aimed = -1;
-    /** The jump's pieces asked anew for it so far (at most HOPS: pieces of lengths too unlike to find it by) */
-    hops = 0;
+    /** The piece a window cut as it went in (it ends past the window's end: the sound's): appended again past the
+     * window once it lifts */
+    cut: Piece | null = null;
+    /** What the buffer holds from here on (s; -1: nothing) is removed before its next piece goes in (loaded past a
+     * landing's window, or elsewhere than the landing), and whether that removal is on its way */
+    clearFrom = -1;
+    clearing = false;
+    /** The next piece fetched goes in from here on (s; 0: whole): the buffer holds its beginning */
+    resume = 0;
+    /** Its part in the landing on its way is decided (plan: only once its buffer is idle) */
+    planned = true;
 
     constructor(public format: Format) {}
 }
 
-/** Where a jump goes once both tracks hold it: its place (s), where it came from, how it lands ('start': the keyframe
- * before; 'past' a skipped part: the place itself; '': a jump), and when it was made (ms) */
+/** Where a start or a jump goes once both tracks hold it (s), and when it was made (ms) */
 interface Landing {
     to: number;
-    from: number;
-    kind: string;
     at: number;
+}
+
+/** The piece holding time at (s; 1: the first media piece), by its track's pieces' starts */
+function pieceOf(starts: number[], at: number): number {
+    var lo = 0;
+    var hi = starts.length - 1;
+    while (lo < hi) {
+        var mid = (lo + hi + 1) >> 1;
+        if (starts[mid] <= at) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return lo + 1;
+}
+
+/** Where a start at `to` lands, by the picture's pieces' starts: on the keyframe before its place (a piece's start);
+ * past a skipped part on the place itself */
+function startLanding(starts: number[], to: number, past: boolean): number {
+    return past ? to : starts[pieceOf(starts, to) - 1] + KEYFRAME_IN;
+}
+
+/** Whether what a buffer holds reaches past t (s) */
+function endsPast(b: TimeRanges, t: number): boolean {
+    return b.length > 0 && b.end(b.length - 1) > t + 0.05;
 }
 
 export class DrmEngine implements Engine {
@@ -315,13 +369,26 @@ export class DrmEngine implements Engine {
     private keys: any = null;
     /** The video's length (s) */
     private length = 0;
-    /** Where the start goes once the pieces' lengths are known (s; -1: none, or there already), and a jump's landing */
+    /** Where the start goes once both tracks' pieces are known (s; -1: none, or there already), and a landing on its
+     * way */
     private startAt = -1;
     private landing: Landing | null = null;
-    /** The window (s; 0: none, or lifted): the length the TV is told until the picture moves; a jump's told only once
-     * its seek is made */
+    /** The window (s; 0: none, or lifted): the length the TV is told until the picture moves; a landing's told only
+     * once its seek is made. And the window's length the TV is told now (0: the video's own) */
     private window = 0;
-    private windowDue = false;
+    private told = 0;
+    /** When the picture under a window began to play, by the TV's "playing" (0: not yet), and where (a landing's
+     * place until then): moved; and when the video first played (START_LIFT_MS) */
+    private playedAt = 0;
+    private playedFrom = 0;
+    private startedAt = 0;
+    /** When the last seek was asked (ms) and whether it had a window (one that has ends soon: land), and the timer
+     * that ends a landing's wait for it */
+    private soughtAt = 0;
+    private soughtWindow = false;
+    private waitTimer = 0;
+    /** The last picture piece's download (bit/s; 0: none yet): slow */
+    private rate = 0;
     /** At most this far ahead (s; 0: AHEAD_S): a video loaded ahead */
     private most = 0;
     /** The line is down: nothing asked (wait) */
@@ -334,7 +401,7 @@ export class DrmEngine implements Engine {
     loaded?: (bytes: number, ms: number) => void;
     /** Set before load for a start at the end of a skipped part: it lands on the place itself (engine.ts Engine.past) */
     past?: boolean;
-    /** Quick jumps (Settings): a jump to a place not buffered gets a window as the start (Engine.quick) */
+    /** Quick jumps (Settings): a jump gets a window as a start does (Engine.quick) */
     quick?: boolean;
 
     constructor(private video: HTMLVideoElement, private drm: Drm, onFail: (why: string) => void) {
@@ -403,7 +470,9 @@ export class DrmEngine implements Engine {
         var self = this;
         var pipe = this.pipe as Pipeline;
         this.length = this.tracks[0].format.duration || this.tracks[1].format.duration;
-        this.window = this.startAt < 0 ? windowFrom(0, this.length) : 0;
+        // (a start from the beginning: a window's length told before any media; where it ends is the picture's
+        // pieces' to say, once they are known: known)
+        this.window = this.told = this.startAt < 0 ? windowFrom(0, this.length) : 0;
         // (told once no buffer updates: a kept pipeline's may still be emptying, and either throws then; each buffer's
         // window end is set before its first append: feed)
         setLengthSoon(pipe, this.window || this.length);
@@ -413,7 +482,6 @@ export class DrmEngine implements Engine {
         pipe.onUpdate = function (i) {
             var t = self.tracks[i];
             if (t) {
-                self.measure(t);
                 self.land();
                 self.trim(t);
                 self.feed(t);
@@ -423,10 +491,21 @@ export class DrmEngine implements Engine {
         };
         this.on('encrypted', function (e) { self.encrypted(e as any); });
         this.on('error', function () { self.onFail('media'); });
-        this.on('seeked', function () { clearTimeout(self.seekTimer); });
+        // (a landing that waited for this seek: the window this seek had is over, the picture plays on under the
+        // video's own length until the landing is made; then the removal that waited, and the landing behind it)
+        this.on('seeked', function () {
+            clearTimeout(self.seekTimer);
+            if (self.landing) {
+                self.widen();
+            }
+            self.tracks.forEach(function (t) { self.feed(t); });
+            self.land();
+        });
         this.on('waiting', function () { hopHole(self.video); });
-        this.on('playing', function () { self.lift(); });
+        this.on('playing', function () { self.played(); });
+        this.on('timeupdate', function () { self.moved(); });
         this.timer = setInterval(function () {
+            self.moved();
             self.land();
             self.tracks.forEach(function (t) {
                 self.trim(t);
@@ -455,100 +534,103 @@ export class DrmEngine implements Engine {
         });
     }
 
-    /** A track's piece length, from its first media piece buffered (a start elsewhere: its second's, the first not
-     * appended); then a start not at the beginning seeks there */
-    private measure(t: Track): void {
-        var b = t.sb && t.sb.buffered;
-        if (!t.pieceS && t.next >= 2 && !t.waiting.length && b && b.length) {
-            t.first = t.pieceS = this.startAt >= 0 ? b.start(0) : b.end(0);
-        }
-        // (both tracks measured and their pieces in: the start goes there)
-        if (this.startAt >= 0 && this.tracks.every(function (one) { return one.pieceS > 0 && one.next >= 2 && !one.waiting.length; })) {
-            var to = this.startAt;
-            this.startAt = -1;
-            this.goTo(to, this.video.currentTime, this.past ? 'past' : 'start');
-        }
-    }
-
-    /** The piece holding time at (s) by the track's lengths (1: the first media piece) */
-    private pieceAt(t: Track, at: number): number {
-        return at < t.first ? 1 : 2 + Math.floor((at - t.first) / t.pieceS);
-    }
-
-    /** Piece n came: its own start refines the pieces' length; a jump's piece that does not hold the jump's place has
-     * the right one asked next (this one appended all the same: the video's, where it lies) */
-    private placed(t: Track, n: number, data: Uint8Array): void {
-        if (n === 0) {
-            t.scale = trackScale(data);
-        }
-        var start = n >= 2 && t.first ? pieceStart(data, t.scale) : NaN;
-        // (the second piece's start: the first's end, exact (the start's window cut the sound's first piece: 9.5 s
-        // measured for 10); a later one's: the length after it)
-        if (n === 2 && !isNaN(start) && start > 0) {
-            t.first = start;
-            t.pieceS = t.pieceS || start;
-        } else if (!isNaN(start) && start > t.first) {
-            t.pieceS = (start - t.first) / (n - 2);
-        }
-        if (t.aimed !== n) {
+    /** A track's init piece is in: where its pieces begin. The picture's say where a start's window ends (told
+     * provisionally at open); with both tracks' known, a start elsewhere goes there */
+    private known(t: Track, init: Uint8Array): void {
+        var times = pieceTimes(init);
+        if (times.length < 2) {
+            note('drm', this.kind(t) + ': its first piece names no piece lengths');
+            this.onFail('media');
             return;
         }
-        var aim = t.aim;
-        t.aim = t.aimed = -1;
-        var right = isNaN(start) || t.hops >= HOPS ? n : this.pieceAt(t, aim);
-        if (right !== n) {
-            t.hops++;
-            note('drm', this.kind(t) + ' ' + n + ' begins at ' + start.toFixed(2) + ': ' + right + ' holds ' + aim.toFixed(2));
-            t.next = right;
-            t.aim = aim;
-            t.aimed = right;
-        } else if (t === this.tracks[0] && this.landing && this.landing.to === aim && this.landing.kind !== 'past' && !isNaN(start) && start <= aim) {
-            // (the picture's piece holding the place: the landing onto its keyframe)
-            this.landing.to = this.landing.kind === 'start' ? start + KEYFRAME_IN : jumpTarget([start], aim, this.landing.from);
-            this.jumpWindow();
+        t.end = times.pop() as number;
+        t.starts = times;
+        if (t === this.tracks[0] && this.window && this.startAt < 0) {
+            this.window = this.told = this.windowEnd(0);
+            setLengthSoon(this.pipe as Pipeline, this.window || this.length);
+        }
+        if (this.startAt >= 0 && this.tracks.every(function (one) { return one.starts.length > 0; })) {
+            var to = this.startAt;
+            this.startAt = -1;
+            this.goTo(to, this.video.currentTime, this.past ? 'past' : 'start', true);
         }
     }
 
-    /** A quick jump's window, once its landing is known (its buffers were emptied at the jump): its pieces cut at its
-     * end now, the length told after the seek (told before, a jump back has the browser hop to that end: dash.ts) */
-    private jumpWindow(): void {
-        var l = this.landing as Landing;
-        if (this.quick && l.kind === '') {
-            this.window = windowFrom(l.to, this.length);
-            this.windowDue = this.window > 0;
-        }
+    /** Where piece n of the track ends (s) */
+    private endOf(t: Track, n: number): number {
+        return n < t.starts.length ? t.starts[n] : t.end;
     }
 
-    /** Each idle track fetches its next piece while less than AHEAD_S is buffered ahead (its init and first media piece
-     * first: a start elsewhere waits for both tracks' lengths; within a window up to its end: the TV given media up to
-     * the end it is told, as dash.ts's whole segments within it; a jump's pieces stood 20 s with 3 s of its picture,
-     * 2026-12-01) */
+    /** Where the window of a start or a landing at `at` ends (s; 0: none): the end of the last picture piece ending
+     * within WINDOW_S of it (engine.ts windowFrom), so the picture is never cut (a piece cut loses its frames past
+     * the cut until it is appended again whole, over frames about to play), with QUICK_MIN_S of video in it at least.
+     * None for a video ending near there anyway, or a piece running longer than a window */
+    private windowEnd(at: number): number {
+        var video = this.tracks[0];
+        var until = windowFrom(at, this.length);
+        var end = 0;
+        for (var n = pieceOf(video.starts, at); n <= video.starts.length && this.endOf(video, n) <= until; n++) {
+            end = this.endOf(video, n);
+        }
+        return end - at >= QUICK_MIN_S ? end : 0;
+    }
+
+    /** A line too slow for a window that has loaded video removed (it is loaded again once the window lifts): the last
+     * picture piece of SPEED_BYTES or more (a small one's time is the request's own) came at under QUICK_SPEED times
+     * the format's bitrate (none measured yet: not slow) */
+    private slow(): boolean {
+        return this.rate > 0 && this.rate < QUICK_SPEED * this.tracks[0].format.bitrate;
+    }
+
+    /** Whether the buffer (b: its ranges) holds piece n of the track whole (left from before a jump: not asked again),
+     * and not among what is about to be removed */
+    private has(t: Track, n: number, b: TimeRanges): boolean {
+        var end = this.endOf(t, n);
+        return !(t.clearFrom >= 0 && end > t.clearFrom + 0.05) && bufferedEnd(b, t.starts[n - 1] + 0.05, 0.001) >= end - 0.05;
+    }
+
+    /** Whether the track has something left to remove before its landing: a removal still to ask, or on its way */
+    private clears(t: Track): boolean {
+        var sb = t.sb;
+        return !!sb && t.clearFrom >= 0 && (t.clearing ? sb.updating : endsPast(sb.buffered, t.clearFrom));
+    }
+
+    /** Whether a fetched piece waits on: media, for the picture's piece times (they decide a start's window); within a
+     * window, one that goes in from its end on, for the lift */
+    private waits(t: Track, p: Piece): boolean {
+        return p.n > 0 && (!this.tracks[0].starts.length || this.window > 0 && Math.max(t.starts[p.n - 1], p.from) >= this.window - 0.05);
+    }
+
+    /** Each idle track fetches its next piece while less than AHEAD_S is buffered ahead (its init first; a start
+     * elsewhere: its media only once both tracks' pieces are known and it has its landing). Within a window the one
+     * piece past its end is fetched too, and held for the lift (feed) */
     private pump(): void {
         if (this.stopped || this.lineWait) {
             return;
         }
         for (var i = 0; i < this.tracks.length; i++) {
             var t = this.tracks[i];
-            // (a start elsewhere: its second piece measures the length, the first is not asked)
-            if (this.startAt >= 0 && t.next === 1) {
-                t.next = 2;
-            }
-            var measuring = this.startAt >= 0 && !t.pieceS && t.next === 2;
-            if (t.busy || t.waiting.length || t.done || t.next >= 2 && !measuring && (!t.pieceS || this.startAt >= 0 || this.windowFull(t))) {
+            this.plan(t);
+            if (!t.sb || !t.planned || t.busy || t.waiting.length || t.done || t.next > 0 && this.startAt >= 0) {
                 continue;
             }
-            var ahead = this.ahead(t);
-            // (a landing's piece whatever lies after it: what is loaded just past the landing counts as ahead of it,
-            // and the piece holding it was never asked, the jump standing for good, 2026-12-01)
-            if (t.next < 2 || measuring || t.aim >= 0 || roomAhead(ahead, ahead * t.format.bitrate / 8, this.most || AHEAD_S)) {
+            var b = t.sb.buffered;
+            // (a piece the buffer holds already, left from before a jump: not asked again; one that is to go in past
+            // its beginning, resume, is not held whole)
+            while (t.next > 0 && t.next <= t.starts.length && !t.resume && this.has(t, t.next, b)) {
+                t.next++;
+            }
+            if (t.next > t.starts.length) {
+                t.done = true;
+                this.endIfDone();
+                continue;
+            }
+            var now = this.now();
+            var ahead = bufferedEnd(b, now, 1) - now;
+            if (!t.next || roomAhead(ahead, ahead * t.format.bitrate / 8, this.most || AHEAD_S)) {
                 this.fetch(t);
             }
         }
-    }
-
-    /** Whether a window is up and the track buffered up to its end (a landing's piece aside) */
-    private windowFull(t: Track): boolean {
-        return this.window > 0 && t.aim < 0 && !!t.sb && this.now() + this.ahead(t) >= this.window - 0.1;
     }
 
     private fetch(t: Track): void {
@@ -575,30 +657,35 @@ export class DrmEngine implements Engine {
             t.xhr = null;
             t.failures = 0;
             t.next = n + 1;
-            t.waiting.push(g.data);
-            self.placed(t, n, g.data);
-            if (n > 0 && t === self.tracks[0] && self.loaded) {
-                self.loaded(g.data.byteLength, g.ms);
+            t.waiting.push({ n: n, data: g.data, from: t.resume });
+            t.resume = 0;
+            if (n > 0 && t === self.tracks[0]) {
+                if (g.data.byteLength >= SPEED_BYTES) {
+                    self.rate = g.data.byteLength * 8000 / Math.max(1, g.ms);
+                }
+                if (self.loaded) {
+                    self.loaded(g.data.byteLength, g.ms);
+                }
             }
             if (n < 2 || g.tries > 1) {
                 note('drm', self.kind(t) + ' ' + n + ': ' + Math.round(g.data.byteLength / 1024) + ' KB' +
                     (kept ? ' (fetched ahead)' : g.tries > 1 ? ' after ' + g.tries + ' asks (the server held it)' : ''));
             }
-            self.feed(t);
+            if (!n) {
+                self.known(t, g.data);
+            }
+            // (the other track's media may have waited for the picture's piece times: feed)
+            self.tracks.forEach(function (one) { self.feed(one); });
+            self.land();
         }, function (e: unknown) {
             if (self.stopped || t.gen !== gen) {
                 return;
             }
             t.busy = false;
             t.xhr = null;
-            if (e === 'end' && t.aimed === n && n > 1 && t.hops < HOPS) {
-                // (a jump's piece past the last, its length guessed long: the one before)
-                t.hops++;
-                t.next = t.aimed = n - 1;
-                self.pump();
-            } else if (e === 'end') {
+            if (e === 'end') {
+                // (fewer pieces than its init named: the end)
                 t.done = true;
-                t.aim = t.aimed = -1;
                 self.endIfDone();
             } else if (e === 403) {
                 self.onFail('expired');
@@ -611,50 +698,59 @@ export class DrmEngine implements Engine {
         });
     }
 
-    /** Appends the track's next fetched piece once its buffer is free (the window's end gone with the window); within a
-     * window, not a piece past its end (held until the lift) */
+    /** Appends the track's next fetched piece once its buffer is free: first what its landing has it remove (never
+     * during a seek: a removal then hangs on this TV; the seek's end comes here again). A piece may wait on (waits) */
     private feed(t: Track): void {
-        if (!t.sb || t.sb.updating) {
+        if (!t.sb || this.stopped) {
             return;
         }
-        if (t.clear) {
-            t.clear = false;
-            try {
-                if (t.sb.buffered.length) {
-                    t.sb.remove(0, Infinity);
+        this.plan(t);
+        if (t.sb.updating || !t.planned) {
+            return;
+        }
+        if (t.clearFrom >= 0) {
+            if (this.clears(t)) {
+                if (!this.video.seeking) {
+                    // (done at its update, which comes here again; asked once, whatever it leaves. One the buffer
+                    // refuses, the stream's end told, is left: the pieces go in beside what it holds)
+                    t.clearing = true;
+                    try {
+                        t.sb.remove(t.clearFrom, Infinity);
+                        return;
+                    } catch (e) {
+                        note('drm', this.kind(t) + ': nothing removed for the landing: ' + String(e && (e as Error).name || e));
+                    }
+                } else {
                     return;
                 }
-            } catch (e) {
-                this.onFail('media');
-                return;
             }
+            t.clearFrom = -1;
+            t.clearing = false;
         }
-        // (A piece past the window's end, fetched while the piece crossing it was going in, waits for the lift: appended,
-        // it went in cut to nothing and took that piece's place as the one appended again at the lift, whose part past
-        // the window's end was then never in: a hole from 9.5 s to the next piece's start, where the picture stood,
-        // 2026-12-02. Not where a jump's landing is not held by the track yet: land then asks it the piece holding it)
-        if (!t.waiting.length || t.next >= 2 && this.windowFull(t) && (!this.landing || this.holds(t, this.landing.to))) {
+        var p = t.waiting[0];
+        if (!p || this.waits(t, p)) {
             return;
         }
         try {
-            var from = t.cutFrom;
-            t.cutFrom = 0;
-            // (the window's start put back first: an end set at or below a start left from the last re-append throws, a
-            // quick jump back just after a lift failing as 'media')
+            // (the window's start put back first: an end set at or below a start left from the last piece throws)
             if (t.sb.appendWindowStart !== 0) {
                 t.sb.appendWindowStart = 0;
             }
-            if ((this.window || Infinity) !== t.sb.appendWindowEnd) {
-                t.sb.appendWindowEnd = this.window || Infinity;
+            // (the sound cut at a window's end; the picture's pieces end with it, and are not: a frame ending a hair past
+            // it would be dropped)
+            var end = t !== this.tracks[0] && this.window || Infinity;
+            if (end !== t.sb.appendWindowEnd) {
+                t.sb.appendWindowEnd = end;
             }
-            if (from) {
-                t.sb.appendWindowStart = from;
+            if (p.from) {
+                t.sb.appendWindowStart = p.from;
             }
-            if (this.window && t.next >= 2) {
-                t.cut = t.waiting[0];
-            }
-            t.sb.appendBuffer(t.waiting[0]);
+            t.sb.appendBuffer(p.data);
             t.waiting.shift();
+            // (cut by the window as it goes in: appended again past it at the lift)
+            if (end !== Infinity && p.n > 0 && this.endOf(t, p.n) > end + 0.001) {
+                t.cut = p;
+            }
         } catch (e) {
             // Full: the trim after the next update makes room
             if ((e as Error).name !== 'QuotaExceededError') {
@@ -663,73 +759,154 @@ export class DrmEngine implements Engine {
         }
     }
 
-    /** The picture moves: the window lifted, the video's length told, the piece it cut appended again (the sound's past
-     * its end, the picture's from its keyframe where that lies ahead: cutFrom) */
+    /** The TV says the picture plays: the video's first time (START_LIFT_MS); under a window (a start's; a landing's
+     * once its seek is made), when and where, for moved */
+    private played(): void {
+        this.startedAt = this.startedAt || Date.now();
+        if (this.window && !this.playedAt && !this.landing && !this.video.seeking) {
+            this.playedAt = Date.now();
+            this.playedFrom = this.video.currentTime;
+        }
+    }
+
+    /** A window lifts once its picture has moved: LIFT_S from where the TV said it plays and LIFT_MS after (engine.ts:
+     * until then the element's time is the browser's guess; the other engines count from the seek's end, which this
+     * TV's "playing" follows), or a second on from its landing with no "playing" told; a start's not before
+     * START_LIFT_MS. Near the window's end (LIFT_END_S) whatever else */
+    private moved(): void {
+        if (!this.window || this.landing || this.video.paused || this.video.seeking) {
+            return;
+        }
+        var t = this.video.currentTime;
+        var now = Date.now();
+        var on = this.playedAt ? t > this.playedFrom + LIFT_S && now - this.playedAt >= LIFT_MS : t > this.playedFrom + 1;
+        if (t > this.window - LIFT_END_S || on && this.startedAt > 0 && now - this.startedAt >= START_LIFT_MS) {
+            this.lift();
+        }
+    }
+
+    /** The video's own length told again where a window's still is */
+    private widen(): void {
+        if (this.told) {
+            this.told = 0;
+            setLengthSoon(this.pipe as Pipeline, this.length);
+        }
+    }
+
+    /** The picture moves: the window lifted, the video's length told, the piece it cut appended again past its end
+     * (nothing under the playhead replaced: that made the TV stumble 1.7 s, 2026-12-01), the pieces held for it fed */
     private lift(): void {
-        if (!this.window || !this.pipe) {
+        if (!this.window) {
             return;
         }
         var window = this.window;
         this.window = 0;
-        setLengthSoon(this.pipe, this.length);
+        this.widen();
         var self = this;
         this.tracks.forEach(function (t) {
-            // (only one the window cut: its buffer reaches the window's end, or the piece is still going in, cut at it as
-            // it ends (the picture moving before the append was done: a hole, 2026-12-02); the picture's first piece
-            // ends before it)
-            var sb = t.sb as SourceBuffer;
-            if (t.cut && (sb.updating || sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) >= window - 0.1)) {
-                t.waiting.unshift(t.cut);
-                // (the picture's frames past the window's end hang on the piece's keyframe at its start: from the
-                // window's end alone they were dropped up to the next piece's, a hole where the picture stood (9.5 to
-                // 11.3 s, 2026-12-02). The piece whole where it begins ahead of the playhead, nothing under it replaced;
-                // from a hair before its start, so its keyframe is in whatever the piece's first time stamp says)
-                var own = t === self.tracks[0] ? pieceStart(t.cut, t.scale) : NaN;
-                t.cutFrom = own > self.video.currentTime + CUT_AHEAD_S ? Math.max(0.01, own - 0.05) : window;
+            if (t.cut) {
+                t.waiting.unshift({ n: t.cut.n, data: t.cut.data, from: window });
+                t.cut = null;
             }
-            t.cut = null;
             self.feed(t);
         });
         this.pump();
     }
 
-    /** A jump's place held by both tracks: the seek there */
+    /** A landing planned by both tracks and held by them, nothing left to remove, no buffer updating (the length can
+     * be told with the seek): the seek there, and only then its window's length (told first, a jump back has the
+     * browser hop to that end: dash.ts); the video's own length before the seek where an earlier window's is still
+     * told (the seek would be held to that window's end).
+     * A window's removal waits for a seek still on its way, as dash.ts's (waitSeek): only for one in a window of its
+     * own, which ends within QUICK_WAIT_MS of being asked; any other takes the TV's 2 s, and this landing then goes
+     * without a window, planned anew (a buffer to be emptied still waits for that seek's end, its pieces fetched
+     * meanwhile) */
     private land(): void {
         var self = this;
         var l = this.landing;
-        if (!l) {
+        var pipe = this.pipe;
+        if (!l || !pipe || this.stopped) {
             return;
+        }
+        var planned = true;
+        var clearing = false;
+        var look = function (t: Track): void {
+            self.plan(t);
+            planned = planned && t.planned;
+            clearing = clearing || self.clears(t);
+        };
+        this.tracks.forEach(look);
+        if (clearing && this.window && this.video.seeking) {
+            var left = this.soughtWindow ? QUICK_WAIT_MS - (Date.now() - this.soughtAt) : 0;
+            if (left > 0) {
+                if (!this.waitTimer) {
+                    this.waitTimer = setTimeout(function () {
+                        self.waitTimer = 0;
+                        self.land();
+                    }, left) as unknown as number;
+                }
+                return;
+            }
+            this.window = 0;
+            this.widen();
+            clearing = false;
+            this.tracks.forEach(function (t) {
+                t.planned = false;
+                look(t);
+            });
         }
         var to = l.to;
-        if (this.video.readyState >= 1 && this.tracks.every(function (t) { return self.holds(t, to); })) {
-            this.landing = null;
-            this.seekTo(to);
-            if (this.windowDue && this.pipe) {
-                this.windowDue = false;
-                setLengthSoon(this.pipe, this.window);
+        var ready = planned && !clearing && this.video.readyState >= 1;
+        // (a track that may still bring the landing; one that will not: its pieces up to the one holding the landing's
+        // half second on are in, or it has no more to come, and it does not hold the landing: its pieces are not where
+        // their times say)
+        var pending = !ready;
+        var missing = false;
+        this.tracks.forEach(function (t) {
+            if ((t.sb as SourceBuffer).updating) {
+                ready = false;
+                pending = true;
+            } else if (!self.holds(t, to)) {
+                // (with the slack plan and has give a piece's end: a range ending a frame short of its piece's named
+                // end has the next piece asked, and waits for it)
+                var own = pieceOf(t.starts, Math.min(to + 0.55, t.end - 0.05));
+                ready = false;
+                if (t.planned && t.clearFrom < 0 && (t.next > own || t.done) && !(t.waiting.length && t.waiting[0].n <= own)) {
+                    missing = true;
+                } else {
+                    pending = true;
+                }
             }
-            note('drm', 'landed at ' + to.toFixed(2) + ' after ' + (Date.now() - l.at) + ' ms');
-            return;
-        }
-        // (a track idle that does not hold it: the landing moved before its piece, onto a keyframe, or its piece was
-        // not found by its length: the piece holding it asked, HOPS times at most; then the landing where both tracks
-        // hold media after it)
-        var idle = this.tracks.filter(function (t) {
-            return !self.holds(t, to) && t.aim < 0 && !t.busy && !t.waiting.length && t.pieceS > 0 && !!t.sb && !t.sb.updating;
         });
-        idle.forEach(function (t) {
-            if (t.hops < HOPS) {
-                t.hops++;
-                // (one holding the place but ending within half a second of it: the next piece)
-                self.aimAt(t, bufferedEnd((t.sb as SourceBuffer).buffered, to, 0.001) > to ? to + 0.5 : to);
+        if (!ready) {
+            this.pump();
+            if (pending || !missing) {
+                return;
             }
-        });
-        var later = this.later(to);
-        if (idle.length && idle.every(function (t) { return t.hops >= HOPS; }) && later > to) {
-            note('drm', 'landing moved to ' + later.toFixed(2) + ': ' + to.toFixed(2) + ' not found');
-            l.to = later;
+            // (where both tracks hold media after it, there; else it cannot be played from here)
+            var later = this.later(to);
+            problem('warn', 'player', this.drm.id + ': a protected video\'s landing at ' + to.toFixed(2) + ' is not in the pieces asked for it' +
+                (later > to ? ': moved to ' + later.toFixed(2) : ''));
+            if (later <= to) {
+                this.onFail('media');
+                return;
+            }
+            to = later;
         }
-        this.pump();
+        this.landing = null;
+        clearTimeout(this.waitTimer);
+        this.waitTimer = 0;
+        this.playedAt = 0;
+        this.playedFrom = to;
+        this.widen();
+        this.seekTo(to);
+        if (this.window) {
+            this.told = this.window;
+            setLengthSoon(pipe, this.window);
+        }
+        // (pieces fetched ahead for the start and not taken by now: of no use any more)
+        this.endEarly();
+        note('drm', 'landed at ' + to.toFixed(2) + ' after ' + (Date.now() - l.at) + ' ms' + (this.window ? ', a window to ' + this.window.toFixed(2) : ''));
     }
 
     /** The earliest time after at that every track holds (s; -1: none) */
@@ -753,73 +930,150 @@ export class DrmEngine implements Engine {
         return this.tracks.every(function (t) { return self.holds(t, from + 0.05); }) ? from + 0.05 : -1;
     }
 
-    /** Removes what lies more than BEHIND_S behind the playhead, and what lies far past it (left from before a jump back);
-     * not while a jump lands */
+    /** Removes what lies more than BEHIND_S behind the playhead, else what lies far past it (left from before a jump
+     * back), each up to a piece's start: the buffers hold whole pieces (one partly there could only go in again over
+     * itself). Not while a landing is on its way */
     private trim(t: Track): void {
         var b = t.sb && t.sb.buffered;
-        if (!b || !b.length || t.sb!.updating || this.landing || this.video.seeking) {
+        if (!b || !b.length || t.sb!.updating || this.landing || this.video.seeking || !t.starts.length) {
             return;
         }
         var now = this.video.currentTime;
         try {
-            if (b.start(0) < now - BEHIND_S - 1) {
-                t.sb!.remove(b.start(0), now - BEHIND_S);
-            } else if (b.end(b.length - 1) > now + FAR_S) {
-                t.sb!.remove(now + FAR_S, Infinity);
+            var behind = t.starts[pieceOf(t.starts, Math.max(0, now - BEHIND_S)) - 1];
+            if (b.start(0) < behind - 1) {
+                t.sb!.remove(b.start(0), behind);
+                return;
+            }
+            var far = this.endOf(t, pieceOf(t.starts, now + FAR_S));
+            if (endsPast(b, far)) {
+                t.sb!.remove(far, Infinity);
             }
         } catch (e) {
             // tried again after the next update
         }
     }
 
-    /** The track asked from the piece holding to (by its lengths), checked by that piece's own start */
-    private aimAt(t: Track, to: number): void {
-        this.restart(t);
-        t.done = false;
-        t.next = t.pieceS ? this.pieceAt(t, to) : 1;
-        t.aim = to;
-        t.aimed = t.next;
-    }
-
     private seekTo(to: number): void {
         clearTimeout(this.seekTimer);
+        this.soughtAt = Date.now();
+        this.soughtWindow = this.window > 0;
         this.seekTimer = seekNudged(this.video, to);
     }
 
-    /** Plays from to (s; from: where it comes from; kind: 'start', 'past' a skipped part, or '' a jump): at once where both
-     * tracks hold it, else each asked from the piece it falls in, landed once both hold it (a quick jump's buffers
-     * emptied now, its window told once its landing is known: not past a skipped part, whose landing is its place) */
-    private goTo(to: number, from: number, kind: string): void {
+    /** A jump's landing: the keyframe nearest its place on its side (engine.ts jumpTarget). The place's other
+     * neighbour instead (the nearest is the start of the place's own piece or of the next) where that one's piece is
+     * loaded, the nearest's is not, and it is on the jump's side and at most LOADED_NEAR_S further from the place */
+    private keyframe(to: number, from: number): number {
+        var video = this.tracks[0];
+        var s = video.starts;
+        var at = jumpTarget(s, to, from);
+        if (at === to) {
+            return at;
+        }
+        var b = (video.sb as SourceBuffer).buffered;
+        var n = pieceOf(s, at);
+        if (this.has(video, n, b)) {
+            return at;
+        }
+        var m = n === pieceOf(s, to) ? n + 1 : n - 1;
+        if (m < 1 || m > s.length) {
+            return at;
+        }
+        var other = s[m - 1];
+        return (to > from ? other > from + 1 : other < from - 1) && this.has(video, m, b) && Math.abs(other - to) <= Math.abs(s[n - 1] - to) + LOADED_NEAR_S ?
+            other + KEYFRAME_IN : at;
+    }
+
+    /** Plays from to (s; from: where it comes from; kind: 'start', 'past' a skipped part, or '' a jump): the landing
+     * a keyframe, each piece's start being one and known ('start': the one before, startLanding; a jump: keyframe;
+     * 'past': the place itself). A start's landing, and with quick jumps every landing, gets a window (windowEnd; why:
+     * the head of this file). Each track then plans its part (plan) */
+    private goTo(to: number, from: number, kind: string, start?: boolean): void {
         var self = this;
-        if (this.tracks.every(function (t) { return self.holds(t, to); })) {
-            this.landing = null;
-            this.seekTo(to);
+        var video = this.tracks[0];
+        var at = kind ? startLanding(video.starts, to, kind === 'past') : this.keyframe(to, from);
+        var pipe = this.pipe as Pipeline;
+        // (no window once the end is told: a length cannot be set then, as dash.ts's; nor one that has loaded video
+        // removed on a slow line)
+        var w = (start || this.quick) && pipe.source.readyState === 'open' ? this.windowEnd(at) : 0;
+        if (w && this.slow() && this.tracks.some(function (t) { return endsPast((t.sb as SourceBuffer).buffered, w); })) {
+            w = 0;
+        }
+        // (an earlier window's length still told: the video's own, so the picture does not end at that window while
+        // this landing is fetched. Not into a windowed seek still on its way, which is to end soon for this landing's
+        // sake (land): at that seek's end, or with this landing's own seek)
+        if (!(this.video.seeking && this.soughtWindow)) {
+            this.widen();
+        }
+        this.window = w;
+        this.playedAt = 0;
+        this.landing = { to: at, at: Date.now() };
+        clearTimeout(this.waitTimer);
+        this.waitTimer = 0;
+        this.tracks.forEach(function (t) {
+            t.planned = false;
+            self.plan(t);
+        });
+        note('drm', (kind || 'jump') + ' to ' + to.toFixed(2) + ' from ' + from.toFixed(2) + ': lands at ' + at.toFixed(2) + (w ? ', a window to ' + w.toFixed(2) : '') +
+            ', pieces ' + this.tracks.map(function (t) { return t.planned ? t.next : 'to plan'; }).join(' and '));
+        this.tracks.forEach(function (t) { self.feed(t); });
+        this.land();
+    }
+
+    /** The track's part in the landing on its way, decided once its buffer is idle (a piece still going in is neither
+     * in the buffer nor among what waits: planned around it, it would be asked and appended a second time, over the
+     * picture about to play, and what it brings past a window would stay).
+     * What is loaded at the landing stays, up to the window's end; what lies past a window is removed before the seek
+     * (the TV takes no length under what its buffers hold) and loaded again once the window lifts. Nothing loaded at
+     * the landing: the buffer is emptied (what it holds lies elsewhere, and the landing's pieces would find it full,
+     * with no trim while it lands). The track goes on with the piece after what stays: one the buffer holds the
+     * beginning of goes in past that alone (the sound's, cut by a window; the picture's, which a cut would leave
+     * without its keyframe, is removed from its start and goes in whole: only the browser's own evicting leaves one
+     * so). Its request on its way and its pieces waiting are kept where they go on from there */
+    private plan(t: Track): void {
+        var l = this.landing;
+        var sb = t.sb;
+        if (!l || !sb || t.planned || sb.updating) {
             return;
         }
-        // (a start's window not lifted yet: the length told again, the jump has a window of its own or none)
-        if (this.window && this.pipe && !this.windowDue) {
-            setLengthSoon(this.pipe, this.length);
+        t.planned = true;
+        var at = l.to;
+        var w = this.window;
+        var video = t === this.tracks[0];
+        var b = sb.buffered;
+        var end = bufferedEnd(b, at, 0.001);
+        var held = end > at;
+        var top = w ? Math.min(end, w) : end;
+        var next = !held ? pieceOf(t.starts, at) : top > t.end - 0.05 ? t.starts.length + 1 : pieceOf(t.starts, top + 0.05);
+        var begun = held && next <= t.starts.length && top > t.starts[next - 1] + 0.05;
+        var resume = begun && !video ? top : 0;
+        // (its first media piece waiting, or the one on its way)
+        var first = -1;
+        for (var k = 0; k < t.waiting.length && first < 0; k++) {
+            first = t.waiting[k].n || -1;
         }
-        this.window = 0;
-        this.windowDue = false;
-        this.landing = { to: to, from: from, kind: kind, at: Date.now() };
-        this.tracks.forEach(function (t) {
-            self.aimAt(t, to);
-            t.clear = !!self.quick && kind === '';
-            t.cut = null;
-            t.hops = 0;
-        });
-        note('drm', (kind || 'jump') + ' to ' + to.toFixed(2) + ' from ' + from.toFixed(2) + ': pieces ' + this.tracks.map(function (t) { return t.next; }).join(' and '));
-        this.pump();
+        if (first < 0 && t.busy && t.next > 0) {
+            first = t.next;
+        }
+        if (first !== next || resume || t.resume) {
+            this.restart(t);
+            t.next = next;
+            t.resume = resume;
+        }
+        t.clearFrom = !held ? 0 : begun && video ? t.starts[next - 1] : w && endsPast(b, w) ? w : -1;
+        t.clearing = false;
+        t.done = false;
+        t.cut = null;
     }
 
     jump(to: number, from: number, past?: boolean): void {
         if (this.stopped) {
             return;
         }
-        // (before the pieces' lengths are known: the start goes there)
-        if (this.startAt >= 0 || !this.tracks.every(function (t) { return t.pieceS > 0; })) {
-            note('drm', 'jump to ' + to.toFixed(2) + ' once the lengths are known');
+        // (before both tracks' pieces are known: the start goes there)
+        if (this.startAt >= 0 || !this.tracks.every(function (t) { return t.starts.length > 0; })) {
+            note('drm', 'jump to ' + to.toFixed(2) + ' once the pieces are known');
             this.startAt = to;
             this.past = !!past;
             return;
@@ -845,6 +1099,7 @@ export class DrmEngine implements Engine {
         this.stopped = true;
         clearInterval(this.timer);
         clearTimeout(this.seekTimer);
+        clearTimeout(this.waitTimer);
         for (var event in this.listeners) {
             this.video.removeEventListener(event, this.listeners[event]);
         }
@@ -855,9 +1110,18 @@ export class DrmEngine implements Engine {
             }
         });
         this.tracks = [];
-        this.early = null;
+        this.endEarly();
         releaseSessions(this.drm.id);
         keepPipeline(this.video, this.pipe);
+    }
+
+    /** The pieces fetched ahead for the start and not taken are let go, those still on their way given up */
+    private endEarly(): void {
+        var e = this.early;
+        this.early = null;
+        if (e) {
+            e.asks.forEach(function (xhr) { xhr.abort(); });
+        }
     }
 
     letGo(): void {
@@ -894,7 +1158,8 @@ export class DrmEngine implements Engine {
         }
     }
 
-    /** Drops the track's request and what it fetched (a reply to it is dropped too) */
+    /** Drops the track's request and the media it fetched (a reply to it is dropped too): asked again from the first
+     * piece dropped, as it was to go in. An init waiting stays: the buffer needs it whatever follows */
     private restart(t: Track): void {
         t.gen++;
         if (t.xhr) {
@@ -902,7 +1167,15 @@ export class DrmEngine implements Engine {
             t.xhr = null;
         }
         t.busy = false;
-        t.waiting = [];
+        var init = t.waiting.length && !t.waiting[0].n ? t.waiting[0] : null;
+        for (var i = 0; i < t.waiting.length; i++) {
+            if (t.waiting[i].n) {
+                t.next = t.waiting[i].n;
+                t.resume = t.waiting[i].from;
+                break;
+            }
+        }
+        t.waiting = init ? [init] : [];
         t.failures = 0;
     }
 
@@ -915,18 +1188,21 @@ export class DrmEngine implements Engine {
         return t === this.tracks[0] ? 'video' : 'audio';
     }
 
-    /** Seconds buffered ahead of the playhead in the track (of a jump's place while it lands) */
+    /** Seconds buffered ahead of the playhead in the track (of a landing's place while it is on its way) */
     private ahead(t: Track): number {
         var now = this.now();
         return t.sb ? bufferedEnd(t.sb.buffered, now, 1) - now : 0;
     }
 
-    /** Where the tracks are measured from: a jump's landing while it is under way, else the playhead */
+    /** Where the tracks are measured from: a landing while it is on its way, else the playhead */
     private now(): number {
         return this.landing ? this.landing.to : this.video.currentTime;
     }
 
+    /** Whether the track holds media from at on: half a second of it, or up to its end; or has none there to hold (it
+     * ends before: the sound's end a little before the picture's) */
     private holds(t: Track, at: number): boolean {
-        return !!t.sb && bufferedEnd(t.sb.buffered, at, 0.001) > at + 0.5;
+        var end = t.sb ? bufferedEnd(t.sb.buffered, at, 0.001) : at;
+        return end > at + 0.5 || end > at && end > t.end - 0.05 || at > t.end - 0.05;
     }
 }
