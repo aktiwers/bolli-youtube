@@ -9,12 +9,13 @@ import { android, AndroidShell } from './platform.js';
 
 var PREFIX = 'bolli.v1.';
 /** In the copy, each key or one under it after a dot (an account's own: ownKey): the settings (each account's and the
- * TV's shared ones), an account's own (its recent searches, last video, channels looked at, subtitles per channel) and the cast pairing. Not
+ * TV's shared ones), an account's own (its recent searches, last video, channels looked at, subtitles per channel, streams it is
+ * reminded of) and the cast pairing. Not
  * in it: what follows the account in use, which YouTube's own storage beside this one names (the account in use, the
  * language in use, the logo last seen, the accounts' list), so that both are as a power cut left them, together; and
  * what the app makes anew (caches, measurements, pictures) */
 export var COPIED = ['youtube.prefs', 'youtube.recentSearches', 'youtube.lastVideo', 'youtube.looked', 'youtube.channelCaptions',
-    'youtube.lounge', 'youtube.deviceId'];
+    'youtube.reminders', 'youtube.lounge', 'youtube.deviceId'];
 /** The copy's mark that it was made: from then on it is whole, a key it lacks one removed */
 var MADE = 'bolli.copy';
 

@@ -16,7 +16,7 @@
 
 import { h, LAYOUT_HEIGHT, LAYOUT_WIDTH, setShown, setSrc, setText, standsBy, toggleClass, translate } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
-import { KEY, KEYS_GAP } from '../core/keys.js';
+import { KEY, KEYS_GAP, ownPress } from '../core/keys.js';
 import { dragsPointer, takesPointer, toPart } from '../core/pointer.js';
 import { clock } from '../core/time.js';
 import { RowStack } from '../ui/row-stack.js';
@@ -75,8 +75,9 @@ export interface WatchActions {
     volume(level: number): void;
     /** The sound's settings for the video playing (the Sound panel's lines) */
     sound(): SoundNow;
-    /** The Sound panel is about to be used (the focus rests on the speaker, or it opens): what the video has to
-     * choose from is found out, where that is not known yet */
+    /** The Sound panel opens: what the video has to choose from is found out, where that is not known yet (not on a
+     * rest of the focus on the speaker: for a guest's video that starts YouTube's player script, the owner's decision
+     * of 2026-12-06) */
     soundAhead(): void;
     /** Voice boost or Stable volume on or off (a boolean), or the audio codec chosen (one of sound().codecs) */
     setSound(what: string, value: boolean | string): void;
@@ -328,6 +329,7 @@ export class WatchPage {
         var m = metrics().watch;
         this.stack = new RowStack('by-watch-related', rowHeight(m.tile, true, m.rows), m.focusTop);
         this.stack.el.style.top = m.top + 'px';
+        this.rowsTop = m.top;
         this.stack.setFocused(false);
         this.body.appendChild(this.stack.el);
         this.status = h('div', 'by-watch-status');
@@ -349,6 +351,11 @@ export class WatchPage {
         // its controls shown
         takesPointer(this.el, function (target, under) {
             var zone: Zone | '' = bar.contains(target) ? 'bar' : row.contains(target) ? 'buttons' : self.stack.el.contains(target) ? 'related' : '';
+            // (the speaker with its Sound panel open: OK on the volume's line, which closes the panel as OK on the
+            // speaker does, not OK on the line the panel's focus is on, which flipped that line)
+            if (self.soundOpen && self.volumeButton.contains(target)) {
+                self.focusSound(0);
+            }
             if (zone) {
                 return toPart(under, function (z: Zone) {
                     // (a click elsewhere leaves the Sound panel)
@@ -541,6 +548,21 @@ export class WatchPage {
 
     /** Where the focused line of related videos stands (related: its tiles' size) */
     private focusTop = 0;
+    /** Where the related rows stand while the buttons have the focus: their top peeking under the buttons (the theme's
+     * watch.top), or below the screen (Settings › Screens › Related videos: hidden until Down) */
+    private rowsTop = 0;
+
+    /** The related rows where Settings › Screens › Related videos puts them (issue #23), and the controls with them at
+     * the screen's foot where the rows are hidden (by-watch--low): written only when it changed, as the page shows */
+    private layRows(): void {
+        var top = prefs().relatedHidden ? LAYOUT_HEIGHT : metrics().watch.top;
+        if (top !== this.rowsTop) {
+            this.rowsTop = top;
+            this.stack.el.style.top = top + 'px';
+            this.status.style.top = top + 'px';
+            toggleClass(this.el, 'by-watch--low', top === LAYOUT_HEIGHT);
+        }
+    }
 
     /** The playlist's row (Settings › Playlist in the player: the watch page's first row): its name and where the video
      * is in it, the video marked as playing (null: none) */
@@ -666,6 +688,7 @@ export class WatchPage {
         }
         this.buttons.focus(this.playAt);
         this.shown = true;
+        this.layRows();
         standsBy(this.el, false);
         if (related && this.stack.rows.length) {
             this.enterRelated();
@@ -760,9 +783,6 @@ export class WatchPage {
             var video = focused && focused.id !== self.id ? focused : buttons && self.buttons.at === self.playAt + 1 ? self.actions.nextVideo() : null;
             var page = video ? video.page : buttons && self.buttons.at === self.channelAt && self.info ? self.info.channelPage : null;
             var token = buttons && self.buttons.at === self.commentsAt && self.info ? self.info.comments : '';
-            if (buttons && self.buttons.at === self.volumeAt) {
-                self.actions.soundAhead();
-            }
             if (page) {
                 self.actions.restPage(page);
             } else if (video) {
@@ -775,7 +795,7 @@ export class WatchPage {
                     }
                 });
             }
-        }, this.zone === 'buttons' && (this.buttons.at === this.channelAt || this.buttons.at === this.commentsAt || this.buttons.at === this.volumeAt) ? CHANNEL_REST_MS :
+        }, this.zone === 'buttons' && (this.buttons.at === this.channelAt || this.buttons.at === this.commentsAt) ? CHANNEL_REST_MS :
             REST_MS) as unknown as number;
     }
 
@@ -796,6 +816,10 @@ export class WatchPage {
                 if (this.stack.rows.length) {
                     this.enterRelated();
                     this.place();
+                } else if (this.rowsTop === LAYOUT_HEIGHT && this.status.textContent && ownPress()) {
+                    // (the rows hidden below the screen: their status line with them, told here; once a press, not at
+                    // a held key's every repeat: a toast restarts its fade with a layout read)
+                    toast(this.status.textContent);
                 }
                 break;
             case KEY.OK:
@@ -1095,7 +1119,7 @@ export class WatchPage {
     private place(): void {
         this.drawZone();
         var m = metrics().watch;
-        translate(this.body, 0, this.zone === 'related' ? (this.focusTop || m.focusTop) - m.top - this.stack.top : 0);
+        translate(this.body, 0, this.zone === 'related' ? (this.focusTop || m.focusTop) - this.rowsTop - this.stack.top : 0);
         // Related rows above the focused one are hidden, as on YouTube: only the video shows above it
         var at = this.zone === 'related' ? this.stack.index : 0;
         this.stack.rows.forEach(function (row, i) {

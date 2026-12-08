@@ -18,14 +18,15 @@
 // for the engine to pass on (sabrFailure).
 
 import { fakedRequest } from '../core/fake-net.js';
-import { base64Bytes, BufferedRange, SabrAd, SabrAnswer, SabrKept, SabrReader, sabrRequest, SABR_HEAD } from '../api/sabr.js';
+import { base64Bytes, BufferedRange, SabrAd, SabrAnswer, sabrFault, SabrKept, SabrReader, sabrRequest, SABR_HEAD } from '../api/sabr.js';
 import { Format, Sabr } from '../api/streams.js';
 import { youtubePage } from '../api/youtube.js';
 import { onLost, onNetwork } from './networks.js';
 import { note } from './play-log.js';
 
 /** A live segment's bytes and the head's number, as the engine takes them */
-export type Got = { data: ArrayBuffer; head: number };
+/** (other: fetched by the other track's ask, not timed by this one's) */
+export type Got = { data: ArrayBuffer; head: number; other?: boolean };
 
 /** A request on its way, as the engine holds it to let it go */
 export interface Asked {
@@ -115,6 +116,7 @@ export class SabrLive {
         var which = sound ? 1 : 0;
         var key = sq + ' ' + video.itag + ' ' + audio.itag;
         var joint = this.joints.filter(function (j) { return j.key === key && !j.taken[which]; })[0];
+        var other = !!joint;
         if (!joint) {
             // (what was asked elsewhere in the stream and not taken by both tracks is of no use any more: a jump)
             var near = Math.ceil(KEEP_MS / this.segmentMs);
@@ -156,7 +158,7 @@ export class SabrLive {
                 if (!left) {
                     left = true;
                     mine.waiting--;
-                    resolve({ data: pair.data[itag], head: pair.head });
+                    resolve({ data: pair.data[itag], head: pair.head, other: other });
                 }
             }, function (e) {
                 if (!left) {
@@ -279,6 +281,12 @@ export class SabrLive {
                 x.responseType = 'arraybuffer';
                 x.timeout = TIMEOUT_MS;
                 x.onload = function () {
+                    // (asked before a renewal, whatever its status: its cookie, its address and its failures, a 403
+                    // included, are the old playback's, the ask goes again in the new one)
+                    if (playback !== self.kept) {
+                        reject('network');
+                        return;
+                    }
                     if (x.status === 403) {
                         reject(403);
                         return;
@@ -290,20 +298,11 @@ export class SabrLive {
                     var reader = new SabrReader();
                     reader.push(new Uint8Array(x.response as ArrayBuffer));
                     var a = reader.answer;
-                    // (asked before a renewal: its cookie, its address and its failures are the old playback's, the
-                    // ask goes again in the new one)
-                    if (playback !== self.kept) {
-                        reject('network');
-                        return;
-                    }
                     self.take(a, video.itag);
-                    if (a.error) {
-                        reject('sabr ' + a.error);
-                    } else if (a.reload) {
-                        self.sabr.reloadToken = a.reloadToken;
-                        reject(403);
-                    } else if (a.protection === 3) {
-                        reject('protection');
+                    // (new streams wanted as the engine's own fetch tells them: 403)
+                    var fault = sabrFault(a, self.sabr);
+                    if (fault) {
+                        reject(fault === 'expired' ? 403 : fault);
                     } else {
                         resolve(a);
                     }

@@ -13,7 +13,9 @@
  * counts anew then) and since when YouTube alone has been failing it on a line that answers (noted; 0: it is not),
  * whether new URLs are on the way, whether the streams were fetched the other way (SABR or guest), the codecs
  * tried by the method playing, and those among them that showed no picture by the start's or the decoder's own word
- * (told once another kind moves: the player's kindFailed, kindMoves) */
+ * (told once another kind moves: the player's kindFailed, kindMoves); where a start anew under a smaller room for the
+ * video's buffer began after a decoder failure with much held (s; -1: none on its way: own-player.ts failed), and
+ * whether one was tried */
 export interface Tries {
     renewedAt: number;
     inPlaceAt: number;
@@ -25,10 +27,16 @@ export interface Tries {
     switched: boolean;
     kinds: { [kind: string]: boolean };
     unstarted: { [kind: string]: boolean };
+    roomAt: number;
+    roomTried: boolean;
+    /** Seconds played since (own-player.ts roomPassed: played, not jumped over) */
+    roomPlayed: number;
+    /** Its streams asked again at once, unsaid, after YouTube's first trouble in it (own-player.ts load: once a start) */
+    quickAgain: boolean;
 }
 
 export function noTries(): Tries {
-    return { renewedAt: 0, inPlaceAt: 0, lostRenewals: 0, lostTriedAt: 0, retries: 0, youtubeAt: 0, renewing: false, switched: false, kinds: {}, unstarted: {} };
+    return { renewedAt: 0, inPlaceAt: 0, lostRenewals: 0, lostTriedAt: 0, retries: 0, youtubeAt: 0, quickAgain: false, renewing: false, switched: false, kinds: {}, unstarted: {}, roomAt: -1, roomTried: false, roomPlayed: 0 };
 }
 
 /** Tries a start may take for a lost line alone (within againMs of the last renewal): beyond them a line that keeps
@@ -104,7 +112,7 @@ export function lineText(l: Line): string {
 }
 
 export var JUST_LOST_MS = 60000;
-export var ANSWERED_MS = 10000;
+var ANSWERED_MS = 10000;
 
 /** The line at now: down or not (networks.ts lineDown, or the TV offline), when it was last lost and when something
  * last answered (ms; 0: never), and whether the probe just got no answer (silent) */
@@ -173,9 +181,9 @@ export function noted(t: Tries, of: Cause, now: number): void {
 /** A video stopped by the line or by YouTube's trouble starts anew this long after its failure (ms): the first try,
  * the second, then each further one; from the RETRY_SLOW-th on RETRY_SLOW_MS apart (each asks YouTube for the streams:
  * not at full pace for hours). The line answering again brings the next try at once (own-player.ts) */
-export var RETRY_MS = [3000, 5000, 10000];
-export var RETRY_SLOW = 10;
-export var RETRY_SLOW_MS = 30000;
+var RETRY_MS = [3000, 5000, 10000];
+var RETRY_SLOW = 10;
+var RETRY_SLOW_MS = 30000;
 
 /** How long the try anew after tries of them waits (ms) */
 export function retryWait(tries: number): number {
@@ -184,7 +192,7 @@ export function retryWait(tries: number): number {
 
 /** A failed engine's next step: wait (the other track expired too, new URLs on the way), new URLs in place, another
  * codec, new URLs or the other method from the same position, a try anew after a wait (retryWait), or giving up */
-export type Step = 'wait' | 'renewInPlace' | 'codec' | 'renew' | 'switch' | 'retry' | 'giveUp';
+export type Step = 'wait' | 'renewInPlace' | 'keys' | 'codec' | 'renew' | 'switch' | 'retry' | 'giveUp';
 
 /** The player when its engine fails, for nextStep */
 export interface Failing {
@@ -198,6 +206,8 @@ export interface Failing {
     /** The engine takes new URLs in place (not SABR), not tried since the last renewal or the line was lost since
      * (renewal) */
     inPlace: boolean;
+    /** A copy-protected video: another key system the TV grants may play it (api/key-system.ts anotherKeySystem) */
+    keys: boolean;
     /** A codec neither playing nor tried yet for this video is playable */
     codec: boolean;
     /** The other method (SABR or not) is not tried yet for this video and the streams allow it */
@@ -238,6 +248,11 @@ export function nextStep(why: string, f: Failing): Step {
     }
     if (!f.playing) {
         return of === 'cannot play' ? 'giveUp' : 'retry';
+    }
+    // (a copy-protected video its key system failed, the licence refused or the key system's error: the next key system
+    // the TV grants, before another codec under the one that failed)
+    if (why === 'protection' && f.keys) {
+        return 'keys';
     }
     var renew = (expired || why === 'stalled' || why === 'frozen') && f.renewDue || why === 'network' && f.lostDue;
     if (renew) {

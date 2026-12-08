@@ -8,9 +8,9 @@
 // (showLight); the colours chosen in Settings are rules made here (applyLook). Sizes are in 1280x720 layout units
 // (index.html zooms to the screen).
 
-import { h } from '../core/dom.js';
+import { h, LAYOUT_WIDTH } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
-import { Prefs, prefs, setPref, setPrefs } from '../api/prefs.js';
+import { prefDefault, Prefs, prefs, setPref, setPrefs } from '../api/prefs.js';
 import { contrast, fromLinear, hsl, luminance, mix, rgb, toHsl, toLinear } from './colours.js';
 import { BUTTON_RULES, HIGHLIGHT_RULES, INPUT_RULES, LOADED_RULES, PANEL_RULES, PROGRESS_RULES, RAIL_TEXT_RULES, SIGN_RULES, TEXT_RULES, WHO_FONT, WHO_RULES } from './highlight.gen.js';
 import { ICON_STYLES, setIconStyle, setRailSet } from './icons.js';
@@ -330,6 +330,171 @@ var relayBehind = false;
 /** Whether tile sizes are tried now (tryTileSizes) */
 export function tilesTrying(): boolean {
     return tilesTried !== null;
+}
+
+/** Settings › Screens › Auto-hide as the app shows it now (showHides): the sidebar, the search bar with the clock,
+ * Subscriptions' channels (as ticked: channelsHidden says where they hide), and the margins the screens beside the rail
+ * start at with the sidebar hidden (barePad) and their rows' top with the search bar hidden (bareTop) */
+var hideSide = false;
+var hideTop = false;
+var hideChannels = false;
+var padNow = 16;
+var topNow = 16;
+/** As set (setAutoHide), and the margins tried in Settings (tryMargin; null: none). A margin tried shows with its part
+ * hidden, Auto-hide's choice or not, so that it is seen */
+var setSide = false;
+var setTop = false;
+var setChannels = false;
+var padSet = 16;
+var topSet = 16;
+var padTried: number | null = null;
+var topTried: number | null = null;
+
+/** Takes Settings › Screens › Auto-hide's choices (prefs.autoHide, ids of AUTO_HIDE) and its margins (prefs.autoHideLeft,
+ * autoHideTop; omitted: the defaults) as the app's; whether that changed what it shows (main.ts autoHide then lays the
+ * screens beside the rail out anew, once; nothing where a margin tried shows it already) */
+export function setAutoHide(list: string[], left?: number, top?: number): boolean {
+    setSide = list.indexOf('sidebar') >= 0;
+    setTop = list.indexOf('top') >= 0;
+    setChannels = list.indexOf('channels') >= 0;
+    padSet = left || prefDefault('autoHideLeft');
+    topSet = top || prefDefault('autoHideTop');
+    return showHides();
+}
+
+/** Settings › Screens › Left margin ('left') or Top margin ('top'): px shown on the app without being set, null the one
+ * set again. Nothing shown here: showHides, in the frame main.ts lays the screen behind Settings out in */
+export function tryMargin(side: string, px: number | null): void {
+    if (side === 'left') {
+        padTried = px;
+    } else {
+        topTried = px;
+    }
+}
+
+/** Whether a margin is tried (tryMargin) */
+export function marginTried(): boolean {
+    return padTried !== null || topTried !== null;
+}
+
+/** What hides and the margins as set and tried, taken as what the app shows; whether that changed (a margin counts only
+ * where its part hides: with Auto-hide off nothing of them is in a layout or a rule). The stylesheet's rules for the
+ * margin written where it changed (bareRules) */
+export function showHides(): boolean {
+    var side = setSide || padTried !== null;
+    var top = setTop || topTried !== null;
+    var pad = side ? padTried !== null ? padTried : padSet : padNow;
+    var bare = top ? topTried !== null ? topTried : topSet : topNow;
+    if (side === hideSide && top === hideTop && setChannels === hideChannels && pad === padNow && bare === topNow) {
+        return false;
+    }
+    hideSide = side;
+    hideTop = top;
+    hideChannels = setChannels;
+    padNow = pad;
+    topNow = bare;
+    writeBare();
+    return true;
+}
+
+/** The rows' left margin on a screen beside the rail while the sidebar hides (Settings › Screens › Left margin) */
+export function barePad(): number {
+    return padNow;
+}
+
+/** Where the focused row's heading lands on a screen beside the rail while the search bar and the clock hide (Home's,
+ * the topic screens', Subscriptions' rows under its row of channels: Settings › Screens › Top margin) */
+export function bareTop(): number {
+    return topNow;
+}
+
+/** The open sidebar's shade as fitted (setRailWidth), the stylesheet's own until it is: 270 px */
+var railShade = 270;
+
+/** The rules of what follows the rows' margin with the sidebar hidden, in the parts' last style element (setRules 12),
+ * written only where the margin or the open rail's width changed (a key, as setRules keeps the open rail's widths by;
+ * the theme's rail pad in it too), emptied as the sidebar shows again. Each rule names classes of more weight than the
+ * theme's and the look's own for the same places, so where it stands among the style elements does not matter */
+function writeBare(): void {
+    // (the rail's pad with them: bareRules moves what it places from there, a theme of another rail width)
+    setRules(12, hideSide ? padNow + ' ' + railShade + ' ' + metrics().rows.pad : '', function () {
+        return bareRules(padNow, railShade);
+    });
+}
+
+/** The rules of what follows the rows' margin (pad, px) on the screens beside the hidden sidebar: each as far nearer the
+ * screen's edge as the rail's pad (104) is more than pad, what runs to the right edge (the rows, the empty screen,
+ * Subscriptions' head) as much wider; the rows cut 6 short of the margin, as at the rail's edge (a focused first
+ * tile's ring); Library's cards' right end where it was; Settings' columns as much further left, the panel on the
+ * right as much wider, but a choice shown over the app (by-settings--preview), whose panel stays at the right edge:
+ * last, so that it wins over the panel's of the same weight. The open rail (shade: its shade's width) pushes such a
+ * screen (by-app--bare: not Search or a page, which keep their own margins) as much further as it starts nearer the
+ * edge, on an even px (on whole pixels of a screen 1.5 times the layout, as setRailWidth's push). For 16 exactly the
+ * stylesheet's rules before the margin could be chosen */
+export function bareRules(pad: number, shade: number): string {
+    var s = '.by-app--hide-side ';
+    // (the rail's pad: where the screens beside the shown rail start, what the hidden pad's places are moved from)
+    var rail = metrics().rows.pad;
+    var px = function (n: number): string {
+        return n + 'px';
+    };
+    return '.by-app--bare.by-app--rail .bd-stage { -webkit-transform: translate3d(' + 2 * Math.round((shade - SHADE_OVER + rail - pad) / 2) +
+            'px, 0, 0); }\n' +
+        s + '.by-section .bd-row { margin-left: ' + px(pad - 6) + '; width: ' + px(LAYOUT_WIDTH + 6 - pad) + '; }\n' +
+        s + '.by-section .bd-row-title, ' + s + '.by-section .bd-row-strip { margin-left: ' + px(6 - pad) + '; }\n' +
+        s + '.by-section .bd-row-title, ' + s + '.by-section .by-heading { padding-left: ' + px(pad) + '; }\n' +
+        s + '.by-section .by-status, ' + s + '.by-section .by-nudge, ' + s + '.by-section .by-search-mic { left: ' + px(pad) + '; }\n' +
+        s + '.by-section .by-empty { left: ' + px(pad - rail) + '; width: ' + px(LAYOUT_WIDTH + rail - pad) + '; }\n' +
+        s + '.by-section .by-search-bar { left: ' + px(pad + 60) + '; }\n' +
+        s + '.by-subs-head { left: ' + px(pad) + '; width: ' + px(LAYOUT_WIDTH - pad) + '; }\n' +
+        s + '.by-subs-heading { left: ' + px(pad) + '; }\n' +
+        s + '.by-subs-title { left: ' + px(pad + 10) + '; }\n' +
+        s + '.by-subs-column { left: ' + px(pad - 6) + '; }\n' +
+        s + '.by-subs-rule { left: ' + px(pad + 288) + '; }\n' +
+        s + '.by-library-head { left: ' + px(pad - 8) + '; width: ' + px(1232 - pad) + '; }\n' +
+        s + '.by-settings--split > .by-settings-title { left: ' + px(pad + 11) + '; }\n' +
+        s + '.by-settings--split > .by-settings-menu { left: ' + px(pad - 6) + '; }\n' +
+        s + '.by-settings--split > .by-settings-line { left: ' + px(pad + 306) + '; }\n' +
+        s + '.by-settings--split > .by-settings-panel { left: ' + px(pad + 307) + '; }\n' +
+        s + '.by-settings--split > .by-settings-middle { left: ' + px(pad + 322) + '; }\n' +
+        s + '.by-settings--split > .by-settings-line--middle { left: ' + px(pad + 714) + '; }\n' +
+        s + '.by-settings--split > .by-settings-panel--narrow { left: ' + px(pad + 715) + '; }\n' +
+        s + '.by-settings--preview > .by-settings-panel { left: auto; }\n';
+}
+
+/** The sidebar slides out of sight while it does not have the focus (Settings › Screens › Auto-hide) */
+export function sideHidden(): boolean {
+    return hideSide;
+}
+
+/** Home's and the topic screens' search bar slides up out of sight while the rows have the focus, and the clock shows
+ * only with the menus (Settings › Screens › Auto-hide) */
+export function topHidden(): boolean {
+    return hideTop;
+}
+
+/** Subscriptions' channels slide out of sight while its videos have the focus: ticked, and the box of the layout in
+ * force with it (the column at the side goes with the sidebar, the row at the top with the search bar: what stands
+ * beside or above it) */
+export function channelsHidden(): boolean {
+    return hideChannels && (subsLayout() === 'side' ? hideSide : hideTop);
+}
+
+/** The rows' left margin on a screen beside the rail: the rail's width, or with the sidebar hidden the margin chosen
+ * (barePad: near the screen's edge; the right margin stays the page's, views/videos.ts tiles.end) */
+export function sidePad(): number {
+    return hideSide ? barePad() : metrics().rows.pad;
+}
+
+/** What of Auto-hide a screen beside the rail is laid out for, as a key ('' none: nothing more in its layout's key, so a
+ * screen laid out with it off is as it ever was). bar: a screen with the search bar (Home, the topic screens); subs:
+ * Subscriptions, which its channels hiding lays out too, and the search bar hidden only in the layout with the row at
+ * the top (its rows then start at the bare top; the column at the side and Library start where they ever did: not laid
+ * out anew, nor their rows asked again, as the bar comes and goes) */
+export function hideKey(bar: boolean, subs: boolean): string {
+    var top = hideTop && (bar || subs && subsLayout() === 'top');
+    // (with the margins they are laid out at: laid out anew once as one changes, or is tried behind Settings)
+    return (hideSide ? 's' + padNow : '') + (top ? 't' + topNow : '') + (subs && channelsHidden() ? 'c' : '');
 }
 
 /** Where Subscriptions shows its channels: a column at the side (YouTube's TV app) or a row at the top (its phone
@@ -882,12 +1047,12 @@ function shifted(color: string, by: number): string {
  * or body had it restyle the whole page at every change (1153 elements, ~50 ms on the TV, 2026-11-16). The page's
  * own colour and the font: pageLook */
 var partStyles: HTMLStyleElement[] = [];
-var rulesOf = ['', '', '', '', '', '', '', '', '', '', '', ''];
+var rulesOf = ['', '', '', '', '', '', '', '', '', '', '', '', ''];
 /** The parts' style elements in the page's order: the inputs' (5) and the buttons' (6) before the highlight's (3), which
  * draws their focus; the player's after them all, the bars' (7) and their buffered part's (11), the panels' (8: what of theirs the highlight draws, a
  * side panel's focused line, left to it where one is chosen: panelRules) and the pointer's hover on them (10: panelHover)
- * and the loading sign's (9) */
-var STYLE_ORDER = [0, 1, 2, 5, 6, 3, 4, 7, 11, 8, 10, 9];
+ * and the loading sign's (9); Auto-hide's rules for the margins last (12: bareRules, writeBare) */
+var STYLE_ORDER = [0, 1, 2, 5, 6, 3, 4, 7, 11, 8, 10, 9, 12];
 
 /** The rules of part i (partStyles' order), made by make ('' none) when its key ('' none) is not the one they were
  * made from */
@@ -915,8 +1080,13 @@ var SHADE_OVER = 82;
  * screen's edge, the same room after them as before; the shade that wide, the screen pushed as far as before for its
  * width (shade less SHADE_OVER). Until it is measured, the stylesheet's own (themes/youtube.css by-rail) */
 export function setRailWidth(pill: number, left: number): void {
+    var shade = pill + 2 * left;
+    // (the screen beside the hidden sidebar pushed for it too: Settings › Screens › Auto-hide's rules, bareRules)
+    if (shade !== railShade) {
+        railShade = shade;
+        writeBare();
+    }
     setRules(4, pill + ' ' + left, function () {
-        var shade = pill + 2 * left;
         return '.by-rail--open .by-rail-item, .by-rail-divider { width: ' + pill + 'px; }\n' +
             '.by-rail--open .by-rail-shade { -webkit-transform: scaleX(' + (shade / metrics().rail.width).toFixed(4) + '); }\n' +
             // (an even push: on whole pixels of a screen 1.5 times the layout, as this TV's 1080p is; at a half pixel
@@ -998,6 +1168,14 @@ function useFaces(id: string): void {
     facesEl.textContent = css;
 }
 
+/** How many times a look was given to the screens (applyLook): what is laid out by it (text sizes, a font) may stand
+ * elsewhere since the number changed (Settings measures its lists again: views/settings.ts measure) */
+var looksApplied = 0;
+
+export function lookApplied(): number {
+    return looksApplied;
+}
+
 /** Gives the screens the chosen look: the theme's stylesheet or its light one (by the background), the page's colour or
  * style (pageLook), and the rules for a background, a sidebar, a text, a highlight, inputs or buttons that are not the
  * stylesheet's own; the page's text, its grey in steps from it (stepRules), whenever the text or the page is not
@@ -1009,6 +1187,7 @@ export function applyLook(): void {
     if (!current) {
         return;
     }
+    looksApplied++;
     if (filledFor !== prefs()) {
         filledFor = prefs();
         fillNewParts();

@@ -7,7 +7,7 @@
 // only while it has the focus.
 
 import { h, setShown } from '../core/dom.js';
-import { KEY, setTyping } from '../core/keys.js';
+import { heldKey, KEY, setTyping } from '../core/keys.js';
 import { android } from '../core/platform.js';
 import { Keyboard } from './keyboard.js';
 
@@ -16,6 +16,9 @@ var ESCAPE = 27;
 /** Android's keyboard is given this long to come before the remote's keys that reach the page say anything of it
  * (ms; on the emulators it showed within 0.3 s of the field's focus) */
 var OPENING_MS = 500;
+/** The OK that opened the field still held: its repeats (Enter, the same key code on a TV) are not Enter until it is
+ * let go, this long at most (ms; the TV's keyboard may take its release) */
+var HELD_MS = 1500;
 
 /** Whether the device brings a keyboard of its own to a text field that takes the focus: the TV's does by itself,
  * Android's where the shell can be asked for it (a focus a script gives brings none: a shell without the call left
@@ -39,6 +42,8 @@ export class TvField {
     /** It has the focus and the keys now, since enteredAt (ms) */
     active = false;
     private enteredAt = 0;
+    /** OK was down as the field opened, not let go since (HELD_MS) */
+    private okHeld = false;
     /** The text in the field changed (typed on the TV's keyboard, a phone, a plugged-in keyboard) */
     onText: (text: string) => void = function () { return undefined; };
     /** Enter in the field: the text handed over (the field left first) */
@@ -64,6 +69,11 @@ export class TvField {
         });
         // (the focus taken from it, or the TV's keyboard put away by its own Back: the app's keyboard again)
         input.addEventListener('blur', function () { self.leave(); });
+        input.addEventListener('keyup', function (e: KeyboardEvent) {
+            if (e.keyCode === ENTER) {
+                self.okHeld = false;
+            }
+        });
         document.addEventListener('keyboardStateChange', function (e: Event) {
             var detail = (e as CustomEvent).detail as { visibility?: boolean } | undefined;
             if (detail && detail.visibility === false) {
@@ -78,6 +88,7 @@ export class TvField {
         var input = this.input;
         this.active = true;
         this.enteredAt = Date.now();
+        this.okHeld = heldKey() === ENTER;
         input.value = text;
         setShown(this.shown, false);
         setShown(input, true);
@@ -135,6 +146,9 @@ export class TvField {
     /** A key while the field has them: Enter hands the text over, Back (Esc) comes back to the app's keyboard; any other
      * is the field's (false) */
     key(code: number): boolean {
+        if (code === ENTER && this.okHeld && Date.now() - this.enteredAt < HELD_MS) {
+            return true;
+        }
         if (code === ENTER) {
             this.leave();
             this.onDone();

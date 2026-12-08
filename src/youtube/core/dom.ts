@@ -102,13 +102,39 @@ export function isStandingBy(el: HTMLElement): boolean {
 
 /** How far to scroll list (in a view this tall) to keep el centred, clamped at both ends (-1: not laid out yet) */
 export function centred(list: HTMLElement, view: number, el: HTMLElement): number {
-    return view ? Math.max(0, Math.min(list.offsetHeight - view, el.offsetTop + el.offsetHeight / 2 - view / 2)) : -1;
+    return view ? centredAt(list.offsetHeight, view, el.offsetTop + el.offsetHeight / 2) : -1;
 }
 
-/** Scrolls list (in a view this tall) to keep el centred, as centred() says (not laid out: left as it was); the
- * offset it is scrolled by now (was: before) */
-export function keepCentred(list: HTMLElement, view: number, el: HTMLElement, was: number): number {
-    var to = centred(list, view, el);
+/** How far to scroll a list this tall (in a view this tall, not 0) to keep a row whose middle is there centred, clamped
+ * at both ends (centred() and keepCentredIn() alike) */
+function centredAt(height: number, view: number, middle: number): number {
+    return Math.max(0, Math.min(height - view, middle - view / 2));
+}
+
+/** What keeping a list's rows centred needs (centred()), measured at once: the list's height, the view's, and each
+ * row's middle (its top and half its height) */
+export interface Centring {
+    height: number;
+    view: number;
+    middles: number[];
+}
+
+/** Measures list and its rows (each its element) for centring them in a view this tall (one layout, all read
+ * together; read again only when they may have changed: a step that centres from it reads none) */
+export function measureCentring(list: HTMLElement, view: number, rows: ({ el: HTMLElement } | null)[]): Centring {
+    var middles: number[] = [];
+    for (var i = 0; i < rows.length; i++) {
+        // (no row there, a list's heading: never centred)
+        var el = rows[i] ? rows[i]!.el : null;
+        middles.push(el ? el.offsetTop + el.offsetHeight / 2 : 0);
+    }
+    return { height: list.offsetHeight, view: view, middles: middles };
+}
+
+/** Scrolls a list to keep its row at centred, as centred() says, from its measure (measureCentring): no layout read
+ * (not laid out when measured: left as it was); the offset it is scrolled by now (was: before) */
+export function keepCentredIn(list: HTMLElement, c: Centring, at: number, was: number): number {
+    var to = c.view ? centredAt(c.height, c.view, c.middles[at]) : -1;
     if (to < 0 || to === was) {
         return was;
     }
@@ -201,8 +227,9 @@ export function setPicture(img: HTMLImageElement, src: string, fallback?: string
 }
 
 /** The first of srcs that loads as a real picture (one that fails or comes as a stand-in is remembered as setPicture
- * does, and the next tried; one known missing is skipped), given to got; none: got is not called */
-export function firstPicture(srcs: string[], got: (img: HTMLImageElement, src: string) => void): void {
+ * does, and the next tried; one known missing is skipped), given to got; none: got is not called. read: asked so that
+ * the page may read its pixels (i.ytimg.com lets it) */
+export function firstPicture(srcs: string[], got: (img: HTMLImageElement, src: string) => void, read?: boolean): void {
     var left = srcs.filter(function (src) { return !isMissing(src); });
     if (!left.length) {
         return;
@@ -210,8 +237,11 @@ export function firstPicture(srcs: string[], got: (img: HTMLImageElement, src: s
     var img = new Image();
     var src = left[0];
     var next = function (): void {
-        firstPicture(left.slice(1), got);
+        firstPicture(left.slice(1), got, read);
     };
+    if (read) {
+        img.crossOrigin = 'anonymous';
+    }
     // (a failure may pass: only a stand-in is remembered, as setPicture does)
     img.onerror = next;
     img.onload = function () {

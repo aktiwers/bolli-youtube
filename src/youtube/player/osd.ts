@@ -243,7 +243,7 @@ export class PlayerOsd {
 
     /** The playing picture's codec ("VP9"), height ("1080p") and frame rate, each when known, "HDR" where it is in HDR
      * (hdr), what else its format is (more: "Super resolution", "Premium"; '' nothing), and how its streams came (way:
-     * "SABR" the signed-in ones, "DRM" copy-protected ones played through the TV's key system; '' a guest's); empty
+     * "SABR" the signed-in ones, "Widevine" copy-protected ones played through the key system; '' a guest's); empty
      * while nothing is decoded */
     setQuality(height: number, frameRate: number, codec?: string, way?: string, hdr?: boolean, more?: string): void {
         // When empty the tag hides itself (the theme's :empty rule)

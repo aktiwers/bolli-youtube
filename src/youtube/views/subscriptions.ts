@@ -14,6 +14,11 @@
 //    with new videos; "All" at the end lists every channel A-Z), filter pills below (All, Today, Videos, Live:
 //    filtered locally, no new request; a filtered pill shows a grid in the list's order). OK on a channel opens its
 //    page. Up from the first row focuses the pills, then the channels; further down the header slides away.
+// Settings › Screens › Auto-hide (ui/theme.ts channelsHidden; the screen is made anew as it changes: main.ts layoutOf)
+// may hide the channels while the videos have the focus: the focus starts in the videos, and the column slides in from
+// the left with the first Left (the videos aside by its width, as ever), the rail with the next; the row at the top
+// slides away also over the first row, Up from it brings it down. With the search bar hidden the rows start higher
+// below the row at the top (ui/theme.ts bareTop: Settings › Screens › Top margin).
 // A channel with new videos has a dot until it is looked at: its list asked for, its page opened or its newest video
 // started (api/looked.ts). The places come from the theme (metrics.subs, subscriptionsTop), the look from
 // themes/<id>.css (by-subs).
@@ -28,7 +33,7 @@ import { channelKey, forgetLooks, looked, settle } from '../api/looked.js';
 import { FilterScreen } from '../api/filters.js';
 import { prefs } from '../api/prefs.js';
 import { Pills } from '../ui/pills.js';
-import { metrics, subsLayout } from '../ui/theme.js';
+import { bareTop, channelsHidden, metrics, subsLayout, topHidden } from '../ui/theme.js';
 import { ROOM_ABOVE } from '../ui/tile-row.js';
 import { ChannelColumn } from './channel-column.js';
 import { copied, watchedAt } from './tiles.js';
@@ -131,6 +136,11 @@ export class SubscriptionsView extends FeedHost implements View {
     private visitable = false;
     /** The column is in sight (the focus is in it, or was when it left the screen), the videos beside it */
     private beside = true;
+    /** The channels hide while the videos have the focus (Settings › Screens › Auto-hide: channelsHidden, as laid out) */
+    private hides = false;
+    /** The rows' left margin it was made with (main.ts feedOptions: the sidebar hidden), for the channels' lists too */
+    private pad: number | undefined;
+    private sideHidden: boolean | undefined;
     /** The view whose videos are in sight: the feed or a channel's list (null: none, the column's focus has moved
      * and its item's videos come once it rests), and the view taken out of sight for that, still as it was */
     private inSight: FeedView | null = null;
@@ -168,6 +178,8 @@ export class SubscriptionsView extends FeedHost implements View {
         super();
         var self = this;
         var m = metrics();
+        this.pad = opts.pad;
+        this.sideHidden = opts.sideHidden;
         this.el = h('div', 'by-subs');
         this.rowsBox = h('div', 'by-subs-rows');
         this.el.appendChild(this.rowsBox);
@@ -283,13 +295,19 @@ export class SubscriptionsView extends FeedHost implements View {
     private arrange(side: boolean): void {
         var m = metrics();
         this.side = side;
+        this.hides = channelsHidden();
         toggleClass(this.el, 'by-subs--side', side);
         toggleClass(this.el, 'by-subs--rows', false);
-        this.lines.top = side ? m.subs.top : m.rowsTop + m.rows.head;
-        this.lines.rowTop = side ? m.subs.top - m.subs.nameUp : m.rowsTop;
+        // (the column's slide: its transition and layer, themes/youtube.css; a class set as the screen is laid out, never
+        // at a key)
+        toggleClass(this.el, 'by-subs--hide', side && this.hides);
+        // (with the search bar hidden, the rows under the row at the top start where Home's do: higher)
+        var top = topHidden() ? bareTop() : m.rowsTop;
+        this.lines.top = side ? m.subs.top : top + m.rows.head;
+        this.lines.rowTop = side ? m.subs.top - m.subs.nameUp : top;
         // (down to where a row's box begins over its focused tiles: their ring stays clear)
         this.band.style.height = this.lines.top - ROOM_ABOVE + 'px';
-        this.at = side ? 'channels' : 'rows';
+        this.at = this.home();
         clearTimeout(this.restTimer);
         this.toAll();
         // (the videos from their first row: one further down, kept from the other layout, scrolls the row of channels
@@ -543,6 +561,12 @@ export class SubscriptionsView extends FeedHost implements View {
         return false;
     }
 
+    /** Where the focus starts: the column at the side (as in YouTube's TV app), else the rows; the rows where the
+     * channels hide (Auto-hide: they come in with Left, or Up) */
+    private home(): Place {
+        return this.side && !this.hides ? 'channels' : 'rows';
+    }
+
     private go(at: Place): void {
         this.at = at;
         this.setFocused(this.focused);
@@ -672,7 +696,8 @@ export class SubscriptionsView extends FeedHost implements View {
                 return rows;
             });
         }, texts, this.open, {
-            lines: this.listLines, idle: true, oneChannel: true, filter: 'subsChannel', onDrawn: function () { self.drawn(view); },
+            lines: this.listLines, idle: true, oneChannel: true, filter: 'subsChannel', onDrawn: function () { self.drawn(view); }, pad: this.pad,
+            sideHidden: this.sideHidden,
             // (its tiles as the screen's: Settings › Theme › Tile size)
             tiles: this.tileScreen,
             onPart: function (videos) { ofChannel(videos, name); },
@@ -1106,7 +1131,7 @@ export class SubscriptionsView extends FeedHost implements View {
             (this.column as ChannelColumn).set([]);
             this.toAll();
             this.drawHeading();
-            this.go('channels');
+            this.go(this.home());
         } else if (this.at === 'channels') {
             this.go('pills');
         }
@@ -1123,16 +1148,27 @@ export class SubscriptionsView extends FeedHost implements View {
                 // (each by its own style: a class on the screen would have every tile's style looked at again)
                 this.beside = beside;
                 setShown(this.title, beside);
-                setShown((this.column as ChannelColumn).el, beside);
-                setShown(this.rule, beside);
+                if (this.hides) {
+                    // (hidden, the column and its line slide in from the left as the videos go aside, each by a
+                    // transform at the videos' pace, from the layout's own sizes: off by the videos' shift and the
+                    // margin before them, nothing read; kept drawn, out of sight)
+                    var off = beside ? 0 : -((this.pad || 0) + m.subs.shift);
+                    translate((this.column as ChannelColumn).el, off, 0);
+                    translate(this.rule, off, 0);
+                } else {
+                    setShown((this.column as ChannelColumn).el, beside);
+                    setShown(this.rule, beside);
+                }
                 setShown(this.heading, !beside);
                 setShown(this.visit, !beside);
             }
             translate(this.rowsBox, beside ? m.subs.shift : 0, 0);
             return;
         }
-        var down = m.subscriptionsTop - m.rowsTop;
-        var inHead = this.at !== 'rows' || this.feed.rowIndex === 0;
+        // (from where the rows stand without the header: the theme's top, or the bare one with the search bar hidden)
+        var down = m.subscriptionsTop - this.lines.rowTop;
+        // (the row at the top hidden: it slides away also over the first row, Up from it brings it down)
+        var inHead = this.at !== 'rows' || this.feed.rowIndex === 0 && !this.hides;
         translate(this.rowsBox, 0, inHead ? down : 0);
         translate(this.head, 0, inHead ? 0 : -down);
         toggleClass(this.el, 'by-subs--rows', !inHead);

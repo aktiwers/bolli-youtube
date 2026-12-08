@@ -7,6 +7,7 @@
 // The TV keyboard key brings the TV's own keyboard (ui/tv-field.ts): Enter there hands the text over as the tick does;
 // Back, or the TV's keyboard going away, comes back to this keyboard with the text as typed.
 
+import { prefs } from '../api/prefs.js';
 import { h, setShown, setText } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
@@ -84,6 +85,10 @@ export class TextPage {
         this.keyboard.setFocused(true);
         this.draw();
         setShown(this.el, true);
+        // (the TV's own keyboard first where that is set: Settings › Screens › Keyboard)
+        if (prefs().keyboard === 'tv' && ownKeyboard()) {
+            this.keyboard.actions[TV]();
+        }
     }
 
     close(): void {

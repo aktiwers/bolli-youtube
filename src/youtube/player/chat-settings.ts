@@ -175,6 +175,11 @@ export class ChatSettings {
         this.hintText = this.hint.appendChild(h('span', 'by-chatset-hint-text')) as HTMLElement;
         setShown(this.el, false);
         parent.appendChild(this.el);
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) {
+                self.seen();
+            }
+        });
         // A click on an arrow steps that way; on a setting it is OK there (its next value; Move and resize starts)
         takesPointer(this.panel, function (target) {
             var r = holding(self.rows, target);
@@ -219,6 +224,7 @@ export class ChatSettings {
         setShown(this.el, false);
         if (this.scene) {
             clearTimeout(this.exampleTimer);
+            this.exampleTimer = 0;
             this.chat.stop();
         }
         var done = this.done;
@@ -422,14 +428,27 @@ export class ChatSettings {
         this.draw();
     }
 
-    /** The next example message (none while hidden: a video started over Settings hides the app's screens); the one after
-     * it in EXAMPLE_MS while open */
-    private sendExample(): void {
-        var self = this;
-        if (this.el.offsetWidth) {
-            var m = this.examples[this.sent++ % this.examples.length];
-            this.chat.show({ id: m.id, author: m.author, parts: m.parts, amount: m.amount, at: Date.now(), avatar: m.avatar });
+    /** The page seen again (the video over it closed, the app back): its example messages go on */
+    seen(): void {
+        if (this.shown && this.scene && !this.exampleTimer) {
+            this.nextExample();
         }
+    }
+
+    /** The next example message, and the one after it in EXAMPLE_MS while open; none, and no timer, while it cannot be
+     * seen (a video started over Settings hides the app's screens, or the app is away: seen() starts them again) */
+    private sendExample(): void {
+        if (!this.el.offsetWidth || document.hidden) {
+            this.exampleTimer = 0;
+            return;
+        }
+        var m = this.examples[this.sent++ % this.examples.length];
+        this.chat.show({ id: m.id, author: m.author, parts: m.parts, amount: m.amount, at: Date.now(), avatar: m.avatar });
+        this.nextExample();
+    }
+
+    private nextExample(): void {
+        var self = this;
         clearTimeout(this.exampleTimer);
         this.exampleTimer = setTimeout(function () {
             if (self.shown) {

@@ -54,6 +54,7 @@ import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.exoplayer.source.chunk.BundledChunkExtractor;
 import androidx.media3.exoplayer.source.chunk.ChunkExtractor;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.extractor.ChunkIndex;
 
@@ -435,6 +436,12 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         }
     };
 
+    /** A licence is asked once by the key system's sessions: the page asks YouTube's service once more itself where it
+     * did not answer (keys.ts licence, for both platforms); one refused is not asked again (Media3's own policy asked
+     * it 4 times a session, 0, 1 and 2 s apart, up to 8 requests a start, each refused; webOS fails the session at the
+     * first) */
+    private static final LoadErrorHandlingPolicy LICENCE_TRIES = new DefaultLoadErrorHandlingPolicy(0);
+
     /** The status a server refused a request with, somewhere in e's causes (0: none did) */
     private static int refused(Throwable e) {
         HttpDataSource.InvalidResponseCodeException no = Net.cause(e, HttpDataSource.InvalidResponseCodeException.class);
@@ -453,6 +460,12 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             return "expired";
         }
         int kind = error.errorCode / 1000;
+        // (a licence that did not come, its tries over: the line's or YouTube's trouble, tried again as such, not the
+        // key system's)
+        Otf.NoLicence none = Net.cause(error, Otf.NoLicence.class);
+        if (none != null && !none.refused) {
+            return "network";
+        }
         // (the key system's: the licence refused, or the device's keys: YouTube's player is the way left)
         if (kind == 6) {
             return "protection";
@@ -794,6 +807,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             DefaultDrmSessionManager keys = new DefaultDrmSessionManager.Builder()
                     .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, new ExoMediaDrm.AppManagedProvider(system))
                     .setMultiSession(true)
+                    .setLoadErrorHandlingPolicy(LICENCE_TRIES)
                     .build(new Otf.Licences(request -> askLicence(of, licences, request)));
             step("protected: indexes in");
             player.setMediaSource(new DashMediaSource.Factory(new DefaultDashChunkSource.Factory(new BundledChunkExtractor.Factory(), () -> new Otf.Source(by, this), 1), null)
@@ -824,10 +838,12 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         }
     }
 
-    /** A licence asked of the page and its answer (null: refused, or none came) */
+    /** A licence asked of the page and its answer (null: refused, or none came; unanswered: YouTube's service did not
+     * answer, or failed with its own trouble) */
     private static final class Answer {
         final CountDownLatch done = new CountDownLatch(1);
         volatile byte[] bytes;
+        volatile boolean unanswered;
     }
 
     /** (on the key system's thread) A request of the key system's handed to the page for load `of`, which asks YouTube's
@@ -846,7 +862,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         });
         try {
             if (!answer.done.await(LICENCE_MS, TimeUnit.MILLISECONDS)) {
-                throw new IOException("no licence from the page in " + LICENCE_MS + " ms");
+                throw new Otf.NoLicence(false, "no licence from the page in " + LICENCE_MS + " ms");
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -855,7 +871,8 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             answers.remove(n);
         }
         if (answer.bytes == null) {
-            throw new IOException("no licence: YouTube's licence service refused, or the video was let go");
+            throw answer.unanswered ? new Otf.NoLicence(false, "no licence: YouTube's licence service did not answer") :
+                    new Otf.NoLicence(true, "no licence: YouTube's licence service refused, or the video was let go");
         }
         return answer.bytes;
     }
@@ -1100,7 +1117,10 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             if (answer == null) {
                 return;
             }
-            if (licence != null && !licence.isEmpty()) {
+            // ("!": YouTube's service did not answer, or failed with its own trouble: native.ts licence)
+            if ("!".equals(licence)) {
+                answer.unanswered = true;
+            } else if (licence != null && !licence.isEmpty()) {
                 try {
                     answer.bytes = Base64.decode(licence, Base64.DEFAULT);
                 } catch (IllegalArgumentException e) {

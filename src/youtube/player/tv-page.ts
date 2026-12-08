@@ -49,8 +49,6 @@ export function pageHooks(opening: boolean): void {
     // Quiet unless started for a video, and that start was not cancelled before this page loaded
     w.__bolliQuiet = !opening || !!w.parent.__bolliNoStart;
     w.__bolliShown = false;
-    w.__adsRemoved = 0;
-    w.__noAds = 0;
     var parse = JSON.parse;
     JSON.parse = function (this: any): any {
         var r = parse.apply(this, arguments as any);
@@ -67,15 +65,12 @@ export function pageHooks(opening: boolean): void {
         if (r && typeof r === 'object') {
             if (r.adPlacements) {
                 delete r.adPlacements;
-                w.__adsRemoved++;
             }
             if (r.adSlots instanceof Array) {
                 delete r.adSlots;
-                w.__adsRemoved++;
             }
             if (r.playerAds) {
                 delete r.playerAds;
-                w.__adsRemoved++;
             }
             var c = r.contents;
             if (c) {
@@ -86,15 +81,11 @@ export function pageHooks(opening: boolean): void {
                     if (!list || !(list.contents instanceof Array)) {
                         continue;
                     }
-                    var before = list.contents.length;
                     list.contents = list.contents.filter(function (e: any) { return !e.tvMastheadRenderer && !e.adSlotRenderer; });
-                    w.__adsRemoved += before - list.contents.length;
                     list.contents.forEach(function (e: any) {
                         var row = e.shelfRenderer && e.shelfRenderer.content && e.shelfRenderer.content.horizontalListRenderer;
                         if (row && row.items instanceof Array) {
-                            var n = row.items.length;
                             row.items = row.items.filter(function (item: any) { return !item.adSlotRenderer; });
-                            w.__adsRemoved += n - row.items.length;
                         }
                     });
                 }
@@ -107,7 +98,6 @@ export function pageHooks(opening: boolean): void {
         var play = value && typeof value === 'object' && value.playbackContext && value.playbackContext.contentPlaybackContext;
         if (play && typeof play === 'object') {
             play.isInlinePlaybackNoAd = true;
-            w.__noAds++;
         }
         return stringify.apply(this, arguments as any);
     };

@@ -196,3 +196,20 @@ function send(method: string, url: string, body: string | null, headers?: { [nam
         xhr.send(body);
     });
 }
+
+/** A query string's fields (a=1&b=2; '+' as a space), each decoded once; a malformed one skipped (Cast's lounge
+ * messages, a signed address's signatureCipher: api/streams.ts) */
+export function query(text: string): { [name: string]: string } {
+    var out: { [name: string]: string } = {};
+    text.split('&').forEach(function (part) {
+        var at = part.indexOf('=');
+        if (at > 0) {
+            try {
+                out[decodeURIComponent(part.slice(0, at))] = decodeURIComponent(part.slice(at + 1).replace(/\+/g, ' '));
+            } catch (e) {
+                // Malformed: skipped
+            }
+        }
+    });
+    return out;
+}

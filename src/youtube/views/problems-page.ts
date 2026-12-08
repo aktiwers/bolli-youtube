@@ -9,17 +9,18 @@
 // what happened, newest first; the lines of a start of the app before this one after a rule. Two buttons:
 // "More detail" (a switch: on, the whole of the player's log shows between the notes; off, what of it is near one) and
 // "Clear" (the list emptied: a problem tried again on an empty one). In a column in the middle of the screen, a line's
-// time, level and part small above what happened. Up/Down move the list by half a page, Left/Right the buttons, Back
-// closes. Built when opened and emptied when closed; nothing of it runs otherwise. Styled by themes/<id>.css
+// time, level and part small above what happened. Up/Down move the list by half a page (ui/pager.ts), Left/Right the
+// buttons, Back closes. Built when opened and emptied when closed; nothing of it runs otherwise. Styled by themes/<id>.css
 // (by-settings-log).
 
-import { h, setShown, setText, translate } from '../core/dom.js';
+import { h, setShown, setText } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { clean, forgetNoted, Noted, noted, thisRun } from '../core/problems.js';
 import { dayMonth, localClock, pad2 } from '../core/time.js';
 import { entries, forgetLog, warned } from '../player/play-log.js';
 import { icon } from '../ui/icons.js';
+import { Pager } from '../ui/pager.js';
 import { Pills } from '../ui/pills.js';
 
 /** The player's log shown around a note: from this long before it to this long after (ms) */
@@ -85,19 +86,12 @@ export class ProblemsPage {
     private pills = new Pills('by-settings-button--focused');
     /** The whole of the player's log is shown (false: what is near a note) */
     private all = false;
-    /** Of each row of the list: its top and bottom (px, read once as the list is built) and its number among the
-     * lines (0: a rule between starts, or the word that nothing went wrong); how many lines there are; the box's
-     * height; how far the list can move up at most, and how far it is moved */
-    private tops: number[] = [];
-    private bottoms: number[] = [];
+    /** The list moved in its box by half a page at a key */
+    private pager: Pager;
+    /** Of each row of the list its number among the lines (0: a rule between starts, or the word that nothing went
+     * wrong); how many lines there are */
     private numbers: number[] = [];
     private count = 0;
-    private view = 0;
-    private most = 0;
-    private top = 0;
-    /** The rows the box's edges would cut, hidden while they are (the one at its foot; at the list's end the one at
-     * its head) */
-    private cut: HTMLElement[] = [];
     shown = false;
 
     /** facts: the app's version and the device, as About says them; signedIn: whether someone is signed in; state:
@@ -122,6 +116,7 @@ export class ProblemsPage {
         });
         this.box = this.el.appendChild(h('div', 'by-settings-log-box')) as HTMLElement;
         this.list = this.box.appendChild(h('div', 'by-settings-log-list')) as HTMLElement;
+        this.pager = new Pager(this.list);
         this.foot = this.el.appendChild(h('div', 'by-settings-log-foot')) as HTMLElement;
         setShown(this.el, false);
         parent.appendChild(this.el);
@@ -149,7 +144,7 @@ export class ProblemsPage {
         this.shown = false;
         this.list.innerHTML = '';
         // (its rows let go)
-        this.cut = [];
+        this.pager.forget();
         setShown(this.el, false);
     }
 
@@ -210,65 +205,26 @@ export class ProblemsPage {
             this.numbers.push(0);
         }
         // Where each row lies, read once here: a key moves the list by these, with no look at the layout
-        this.tops = [];
-        this.bottoms = [];
-        var rows = list.children;
-        for (var r = 0; r < rows.length; r++) {
-            var el = rows[r] as HTMLElement;
-            this.tops.push(el.offsetTop);
-            this.bottoms.push(el.offsetTop + el.offsetHeight);
-        }
-        this.view = this.box.clientHeight;
-        this.most = Math.max(0, (this.bottoms[rows.length - 1] || 0) - this.view);
-        this.top = 0;
-        this.cut = [];
-        this.place();
+        this.pager.measure(this.box.clientHeight);
+        this.drawFoot();
     }
 
-    /** Half a page further (step 1) or back (-1), from a row's top; true (the key is taken either way) */
+    /** Half a page further (step 1) or back (-1); true (the key is taken either way) */
     private page(step: number): boolean {
-        var tops = this.tops;
-        var to = Math.max(0, Math.min(this.most, this.top + step * this.view * 0.5));
-        // (from the top of the first row at or after there, so none is cut at the top; the end shows its last row whole)
-        if (to < this.most) {
-            for (var i = 0; i < tops.length; i++) {
-                if (tops[i] >= to) {
-                    to = Math.min(this.most, tops[i]);
-                    break;
-                }
-            }
-        }
-        if (to !== this.top) {
-            this.top = to;
-            this.place();
+        if (this.pager.page(step)) {
+            this.drawFoot();
         }
         return true;
     }
 
-    /** The list moved to where it stands, and which of its lines show: "3–14 / 31" (nothing: all of them show). A
-     * row an edge of the box would cut is hidden (no half a line of text at the foot): two elements' style at most */
-    private place(): void {
-        translate(this.list, 0, -this.top);
+    /** Which of the lines show whole: "3–14 / 31" (nothing: all of them show) */
+    private drawFoot(): void {
         var first = 0;
         var last = 0;
-        var rows = this.list.children;
-        var cut = this.cut;
-        var i: number;
-        for (i = 0; i < cut.length; i++) {
-            cut[i].style.visibility = '';
-        }
-        cut.length = 0;
-        for (i = 0; i < this.tops.length; i++) {
-            var above = this.tops[i] < this.top;
-            var below = this.bottoms[i] > this.top + this.view;
-            if (!above && !below) {
-                if (this.numbers[i]) {
-                    first = first || this.numbers[i];
-                    last = this.numbers[i];
-                }
-            } else if (above ? this.bottoms[i] > this.top : this.tops[i] < this.top + this.view) {
-                (rows[i] as HTMLElement).style.visibility = 'hidden';
-                cut.push(rows[i] as HTMLElement);
+        for (var i = this.pager.first; i >= 0 && i <= this.pager.last; i++) {
+            if (this.numbers[i]) {
+                first = first || this.numbers[i];
+                last = this.numbers[i];
             }
         }
         setText(this.foot, first && (first > 1 || last < this.count) ? first + '–' + last + ' / ' + this.count : '');

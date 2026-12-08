@@ -31,9 +31,15 @@ import { answer, forgetTvPage, tvPage, youtubePage } from './youtube.js';
 export interface PlayerScript {
     /** Transform a stream URL's n parameter */
     n: (v: string) => Promise<string>;
+    /** A signed address's signature unscrambled (signatureCipher's s: copy-protected formats YouTube sends signed, label
+     * music), through the script's stream URL builders as yt-dlp's solver asks it; rejects where this run gives none */
+    sig: (s: string) => Promise<string>;
     /** signatureTimestamp for /player: the script version the URLs are made for */
     sts: number;
 }
+
+/** The worker's n transform, with the signature asked of the same worker (sig: rejects where the run gives none) */
+type Transform = ((v: string) => Promise<string>) & { sig: (s: string) => Promise<string> };
 
 /** The transform's location: the function name and its two arguments */
 interface NTransform {
@@ -60,6 +66,9 @@ var SOLVED_MS = 20000;
  * starts so those skip the search and the download */
 var KEPT_KEY = 'youtube.solved';
 var KEPT_COUNT = 3;
+/** The scripts' stream URL builders (urlBuilders: a scan of the whole script on the main thread, as the first video
+ * starts), kept by script file as the solver's code is: worked out once a version */
+var BUILDERS_KEY = 'youtube.builders';
 /** The script path the last /tv page named: a cold start fetches it beside the page (the path seldom changes), and
  * takes it if the page names it too */
 var PATH_KEY = 'youtube.playerPath';
@@ -79,9 +88,10 @@ var STUB = 'var window=self,top=self,parent=self;self.document={createElement:fu
     'appendChild:function(){},getContext:function(){return null}}},documentElement:{style:{}},addEventListener:function(){},' +
     'getElementsByTagName:function(){return[]},querySelector:function(){return null},cookie:"",location:self.location,body:null,head:null};' +
     'var document=self.document;\n';
-/** Appended: answers transform requests by message and reports once the script has run */
-var TAIL = '\n;self.onmessage=function(e){var r;try{r={id:e.data.id,v:self.__bolliN(e.data.v)}}catch(x){r={id:e.data.id,error:String(x)}}' +
-    'postMessage(r)};postMessage({ready:typeof self.__bolliN});';
+/** Appended: answers transform requests by message (s: a signature, self.__bolliSig, where the run has it) and reports
+ * once the script has run */
+var TAIL = '\n;self.onmessage=function(e){var r;try{r={id:e.data.id,v:typeof e.data.s==="string"?self.__bolliSig(e.data.s):self.__bolliN(e.data.v)}}' +
+    'catch(x){r={id:e.data.id,error:String(x)}}postMessage(r)};postMessage({ready:typeof self.__bolliN});';
 
 var script: Promise<PlayerScript> | null = null;
 /** The script fetched early from the path last named (taken once; a module variable, so no closure keeps its text) */
@@ -91,6 +101,7 @@ var idleTimer = 0;
 /** The player is open: the script is not dropped (holdScript) */
 var held = false;
 var kept: { file: string; code: string }[] = load<{ file: string; code: string }[]>(KEPT_KEY) || [];
+var built: { file: string; names: string[] }[] = load<{ file: string; names: string[] }[]>(BUILDERS_KEY) || [];
 
 /** Whether the script is at hand or on its way (asked for and not dropped since): a signed-in request then costs
  * its own round trip, not the script's 2.5 MB and its worker's start (~0.2 s of the page's thread) as well */
@@ -127,7 +138,11 @@ export function playerScript(): Promise<PlayerScript> {
                         keepFailed(e);
                     }
                 });
-                return { sts: sts, n: function (v: string) { return ran.then(function (n) { return n(v); }); } };
+                return {
+                    sts: sts,
+                    n: function (v: string) { return ran.then(function (n) { return n(v); }); },
+                    sig: function (s: string) { return ran.then(function (n) { return (n as Transform).sig(s); }); }
+                };
             });
         });
         made.then(null, function (e: Error) {
@@ -155,6 +170,11 @@ export function playerScript(): Promise<PlayerScript> {
  * ~45 MB and a wait at its start whenever the last one played longer than IDLE_MS. Closed, it is dropped IDLE_MS
  * later. */
 export function holdScript(on: boolean): void {
+    // (told at every start and as the player shows or hides: only a change counts, each call else put the idle end
+    // off by IDLE_MS once more)
+    if (held === on) {
+        return;
+    }
     held = on;
     clearTimeout(idleTimer);
     if (!on && script) {
@@ -285,13 +305,13 @@ function keepFailed(e: Error): void {
 /** run() a tick later, so /player is asked first (the search and the worker's start block a while). A function of its
  * own: inside playerScript the waiting closure would share n()'s scope, keeping the script's text (2.5 MB) alive as
  * long as the script is cached */
-function runSoon(js: string, file: string): Promise<(v: string) => Promise<string>> {
+function runSoon(js: string, file: string): Promise<Transform> {
     return new Promise<void>(function (ok) { setTimeout(ok, 0); }).then(function () { return run(js, file); });
 }
 
 /** The script running in its worker with its transform. The solver job's code kept for this script comes first: it
  * is kept only where the other ways failed for it, each a whole run in a worker (~1.8 s on the TV) */
-function run(js: string, file: string): Promise<(v: string) => Promise<string>> {
+function run(js: string, file: string): Promise<Transform> {
     return keptFor(file) ? fromJob(js, file).then(null, function () { return search(js, file); }) : search(js, file);
 }
 
@@ -303,12 +323,14 @@ function keptFor(file: string): { file: string; code: string } | undefined {
 /** The transform found by its old shape, else through its stream URL builder as yt-dlp's solver finds it
  * (urlBuilders), else by the solver job's code for the script (file: <id>/<name>.js; kept from an earlier run: no
  * download) */
-function search(js: string, file: string): Promise<(v: string) => Promise<string>> {
+function search(js: string, file: string): Promise<Transform> {
     var found = findNTransform(js);
-    var own = found ? startTransform(atEnd(js, exportOf(found))) : Promise.reject(new Error('The n transform was not found'));
+    // (the signature through the stream URL builders, beside whichever way gives n: copy-protected formats signed)
+    var builders = buildersFor(js, file);
+    var sig = builders.length ? sigExport(builders) : '';
+    var own = found ? startTransform(atEnd(js, exportOf(found) + sig)) : Promise.reject(new Error('The n transform was not found'));
     return own.then(null, function (e: Error) {
-        var builders = urlBuilders(js);
-        return builders.length ? startTransform(atEnd(js, builderExport(builders))) : Promise.reject(e);
+        return builders.length ? startTransform(atEnd(js, builderExport(builders) + sig)) : Promise.reject(e);
     }).then(null, function (e: Error) {
         return fromJob(js, file).then(null, function (other: Error) {
             throw new Error(e.message + ' (solved: ' + other.message + ')');
@@ -316,8 +338,20 @@ function search(js: string, file: string): Promise<(v: string) => Promise<string
     });
 }
 
+/** The script's stream URL builders, kept by file (BUILDERS_KEY), else found now and kept */
+function buildersFor(js: string, file: string): string[] {
+    var known = built.filter(function (b) { return b.file === file; })[0];
+    if (known) {
+        return known.names;
+    }
+    var names = urlBuilders(js);
+    built = [{ file: file, names: names }].concat(built.filter(function (b) { return b.file !== file; })).slice(0, KEPT_COUNT);
+    save(BUILDERS_KEY, built);
+    return names;
+}
+
 /** The script running with the solver job's code for it: kept, else downloaded (and kept once it runs) */
-function fromJob(js: string, file: string): Promise<(v: string) => Promise<string>> {
+function fromJob(js: string, file: string): Promise<Transform> {
     var known = keptFor(file);
     if (known) {
         return startTransform(atEnd(js, known.code)).then(null, function (e: Error) {
@@ -347,13 +381,13 @@ function solved(file: string): Promise<string> {
 
 /** Run a script (in parts) that sets self.__bolliN in a worker and call the transform by message (checked to actually
  * change an n) */
-export function startTransform(parts: string[]): Promise<(v: string) => Promise<string>> {
+export function startTransform(parts: string[]): Promise<Transform> {
     removeWorker();
     // (webOS TV 2.x's engine: promise.js first, as in the app, its own Promise too early for YouTube's code)
     var first = oldEngine() ? [(window as unknown as { bolliPromise: string }).bolliPromise] : [];
     var url = URL.createObjectURL(new Blob(first.concat([STUB], parts, [TAIL]), { type: 'text/javascript' }));
     var w = worker = new Worker(url);
-    var asked: { [id: number]: (reply: { v?: string; error?: string }) => void } = {};
+    var asked: { [id: number]: (reply: { v?: string; error?: string; worker?: boolean }) => void } = {};
     var asks = 0;
     var started = false;
     // The worker failed (an ask got no reply, or it died): what waits is told; once started, it goes with its script
@@ -362,13 +396,13 @@ export function startTransform(parts: string[]): Promise<(v: string) => Promise<
         for (var id in asked) {
             var told = asked[id];
             delete asked[id];
-            told({ error: message });
+            told({ error: message, worker: true });
         }
         if (started && worker === w) {
             drop();
         }
     };
-    var n = function (v: string): Promise<string> {
+    var ask = function (v: string, signature: boolean): Promise<string> {
         return new Promise<string>(function (resolve, reject) {
             var id = ++asks;
             var timer = setTimeout(function () {
@@ -378,15 +412,21 @@ export function startTransform(parts: string[]): Promise<(v: string) => Promise<
             asked[id] = function (reply) {
                 clearTimeout(timer);
                 if (reply.error) {
-                    reject(new Error(reply.error));
+                    // (a signature the script's own code failed on, as against the worker failing: api/streams.ts
+                    // protectedBy tells them apart)
+                    var e = new Error(reply.error) as Error & { signature?: boolean };
+                    e.signature = signature && !reply.worker;
+                    reject(e);
                 } else {
                     resolve(String(reply.v));
                 }
             };
-            w.postMessage({ id: id, v: v });
+            w.postMessage(signature ? { id: id, s: v } : { id: id, v: v });
         });
     };
-    var ran = new Promise<(v: string) => Promise<string>>(function (resolve, reject) {
+    var n = function (v: string): Promise<string> { return ask(v, false); } as Transform;
+    n.sig = function (s: string): Promise<string> { return ask(s, true); };
+    var ran = new Promise<Transform>(function (resolve, reject) {
         // Ran, failed or timed out: its script URL goes
         var settle = function (): void {
             clearTimeout(timer);
@@ -539,6 +579,17 @@ export function builderExport(names: string[]): string {
         'var p=Object.getPrototypeOf(u),k=Object.keys(p).concat(Object.getOwnPropertyNames(p));for(var j=0;j<k.length;j++){' +
         'if(k[j]!=="constructor"&&k[j]!=="set"&&k[j]!=="get"&&k[j]!=="clone"){u[k[j]]();break}}var r=u.get("n");' +
         'if(r&&r!==n){return r}}catch(x){why=x}}throw why||new Error("n unchanged")};';
+}
+
+/** Code that exposes a signed address's signature unscrambled as self.__bolliSig, through the stream URL builders as
+ * yt-dlp's solver asks it: a URL object made with the scrambled value under the name "s", n set and its first own
+ * method run (as builderExport), the value read back (105 characters in, 104 out on the TV, 2026-12-01) */
+export function sigExport(names: string[]): string {
+    return 'self.__bolliSig=function(s){var made=[' + names.map(function (name) { return 'function(){return ' + name + '}'; }).join(',') +
+        '],why=null;for(var i=0;i<made.length;i++){try{var u=made[i]()("https://youtube.com/watch?v=yt","s",encodeURIComponent(s));' +
+        'u.set("n","abcdefghijklmnop");var p=Object.getPrototypeOf(u),k=Object.keys(p).concat(Object.getOwnPropertyNames(p));for(var j=0;j<k.length;j++){' +
+        'if(k[j]!=="constructor"&&k[j]!=="set"&&k[j]!=="get"&&k[j]!=="clone"){u[k[j]]();break}}' +
+        'var r=u.get("s");if(r){r=decodeURIComponent(r);if(r!==s){return r}}}catch(x){why=x}}throw why||new Error("signature unchanged")};';
 }
 
 /** Code that exposes the found transform as self.__bolliN */

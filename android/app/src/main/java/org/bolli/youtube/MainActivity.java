@@ -9,6 +9,7 @@
 
 package org.bolli.youtube;
 
+import android.Manifest;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.Intent;
@@ -26,7 +27,10 @@ import android.media.MediaCodecList;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Display;
 import android.view.KeyEvent;
@@ -54,6 +58,8 @@ import java.util.UUID;
 public class MainActivity extends Activity {
     /** startActivityForResult's code for Android's speech recognition */
     private static final int LISTEN = 1;
+    /** requestPermissions' code for the microphone (the device's speech service, listening in the app) */
+    private static final int MIC = 2;
     /** Google TV's own voice input (else Android asks which app listens) */
     private static final String TV_VOICE = "com.google.android.katniss";
     /** The app's entries on the home screen, one for each logo, are named this and the logo's id (activity aliases
@@ -69,8 +75,30 @@ public class MainActivity extends Activity {
     private volatile boolean typing;
     /** The logo the page asked for on the home screen (null: none asked) */
     private volatile String wantedLogo;
-    /** Speech recognition is up over the app: the app is not left */
+    /** Speech recognition is up over the app (its voice screen, or the microphone's permission asked): the app is not
+     * left */
     private boolean listening;
+    /** The device's speech service, listening in the app (listenHere; null: not made yet), whether it listens now, and
+     * whether it got as far as listening this time (onReadyForSpeech) */
+    private SpeechRecognizer recognizer;
+    private boolean hearing;
+    private boolean readied;
+    /** A listening was cancelled (Back, the app left) and its service has said nothing since: an error before the next
+     * one listens may be the cancelled one's late answer, or the next start refused as too close to the cancel */
+    private boolean cancelled;
+    /** A service that never gets as far as listening (no onReadyForSpeech, no error): cancelled after this long, the
+     * page told it failed (the page's own silence is armed only once the service listens, so as not to cut off the
+     * microphone's question) */
+    private static final int READY_MS = 8000;
+    private final Runnable neverReady = () -> {
+        if (hearing && !readied) {
+            Log.w("Bolli", "voice search: the speech service did not listen within " + READY_MS + " ms");
+            letGo();
+            told("error", "no-ready");
+        }
+    };
+    /** Whether this app's build listens in the app (its manifest has the microphone's permission; null: not looked) */
+    private Boolean hearsHere;
     /** The viewer is leaving the app by their own doing (onUserLeaveHint), until it is back in front */
     private boolean leaving;
     /** The part only this app's build has (null: none) */
@@ -168,6 +196,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        // (the microphone is let go with the app off the screen; the page is told it stopped)
+        if (hearing) {
+            letGo();
+            told("end", "");
+        }
         // The page hears visibilitychange (hidden) and stops what plays
         web.onPause();
     }
@@ -209,6 +242,9 @@ public class MainActivity extends Activity {
         if (extra != null) {
             extra.destroy();
         }
+        if (recognizer != null) {
+            recognizer.destroy();
+        }
         // A web view is destroyed out of its window (also after recreate())
         ((ViewGroup) web.getParent()).removeView(web);
         web.destroy();
@@ -218,16 +254,257 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == LISTEN) {
-            listening = false;
-        }
-        if (request != LISTEN || result != RESULT_OK || data == null) {
+        if (request != LISTEN) {
             return;
         }
-        ArrayList<String> said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-        if (said != null && !said.isEmpty()) {
-            web.evaluateJavascript("window.bolliHeard&&bolliHeard(" + JSONObject.quote(said.get(0)) + ")", null);
+        listening = false;
+        // (the voice screen closed without words, Back on it: the page is told it stopped)
+        if (result != RESULT_OK || data == null) {
+            told("end", "");
+            return;
         }
+        heard(data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != MIC) {
+            return;
+        }
+        listening = false;
+        // Refused (or not declared by this app's build; "don't ask again" too, answered at once with no question): the
+        // device's voice screen over the app, which listens by its own permission, the page told why (it fails on an
+        // NVIDIA Shield, issue #24: the viewer is to know the microphone is the cause). The question broken off (no
+        // answer): nothing, the page told it stopped
+        if (results.length == 0) {
+            told("end", "");
+        } else if (results[0] == PackageManager.PERMISSION_GRANTED) {
+            hearHere();
+        } else {
+            told("denied", "");
+            listenOver(voiceScreen());
+        }
+    }
+
+    /** What was said, to the page (window.bolliHeard: the first of the recognizer's guesses); nothing heard: the page
+     * told so (window.bolliListening) */
+    private void heard(ArrayList<String> said) {
+        if (said != null && !said.isEmpty() && !said.get(0).isEmpty()) {
+            web.evaluateJavascript("window.bolliHeard&&bolliHeard(" + JSONObject.quote(said.get(0)) + ")", null);
+        } else {
+            told("nothing", "");
+        }
+    }
+
+    /** How the listening in the app goes, to the page (window.bolliListening: 'ready' listening now, 'speech' speech
+     * begun or ended (words may still come without 'partial'), 'partial' the words so far, 'over' the voice screen over
+     * the app instead, 'denied' the same for the app's microphone refused, 'nothing' nothing heard, 'error' and the
+     * service's code, 'end' stopped) */
+    private void told(String state, String text) {
+        web.evaluateJavascript("window.bolliListening&&bolliListening(" + JSONObject.quote(state) + "," + JSONObject.quote(text) + ")", null);
+    }
+
+    /** The device's voice screen (Google TV's own where there are several), to start over the app; null: none */
+    private Intent voiceScreen() {
+        Intent intent = speech();
+        List<ResolveInfo> listeners = getPackageManager().queryIntentActivities(intent, 0);
+        if (listeners.isEmpty()) {
+            return null;
+        }
+        ResolveInfo chosen = listeners.get(0);
+        for (ResolveInfo r : listeners) {
+            if (TV_VOICE.equals(r.activityInfo.packageName)) {
+                chosen = r;
+            }
+        }
+        return intent.setComponent(new ComponentName(chosen.activityInfo.packageName, chosen.activityInfo.name));
+    }
+
+    /** The device's voice screen over the app (screen: voiceScreen's; null: none, the page told so) */
+    private void listenOver(Intent screen) {
+        if (screen == null) {
+            told("error", "no voice input");
+            return;
+        }
+        listening = true;
+        startActivityForResult(screen, LISTEN);
+    }
+
+    /** Whether the device's speech service listens for this app in the app: there is one, and this app's build has the
+     * microphone's permission in its manifest (Bolli YouTube's; the others keep the voice screen) */
+    private boolean hearsHere() {
+        if (hearsHere == null) {
+            boolean declared = false;
+            try {
+                String[] asked = getPackageManager().getPackageInfo(getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
+                declared = asked != null && Arrays.asList(asked).contains(Manifest.permission.RECORD_AUDIO);
+            } catch (PackageManager.NameNotFoundException e) {
+                declared = false;
+            }
+            hearsHere = declared;
+        }
+        return hearsHere && SpeechRecognizer.isRecognitionAvailable(this);
+    }
+
+    /** The device's speech service, listening in the app with its microphone (the remote's turns on by itself): the
+     * words as they come and what was said to the page. On an NVIDIA Shield (Android 11) Google TV's voice screen
+     * fails whichever app starts it, even from ADB, its own service refusing it ("without RECORD_AUDIO permissions",
+     * issue #24, 2026-12-07); the service called by the app itself listens, with the app's own microphone
+     * permission. A refusal of that permission by the service, or a failure before it listened that is not the
+     * network's: the voice screen over the app (it may still work where the service does not) */
+    private void hearHere() {
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override
+                public void onReadyForSpeech(Bundle params) {
+                    // (a late one of a listening cancelled, by Back or the app left: no "Listening..." again without a microphone, the retry after a cancel kept)
+                    if (!hearing) {
+                        return;
+                    }
+                    readied = true;
+                    cancelled = false;
+                    web.removeCallbacks(neverReady);
+                    told("ready", "");
+                }
+
+                @Override
+                public void onPartialResults(Bundle partial) {
+                    // (a late one of a listening cancelled, by Back or the app left: nothing to the page)
+                    if (!hearing) {
+                        return;
+                    }
+                    ArrayList<String> said = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (said != null && !said.isEmpty() && !said.get(0).isEmpty()) {
+                        told("partial", said.get(0));
+                    }
+                }
+
+                @Override
+                public void onResults(Bundle results) {
+                    // (a late answer of a listening cancelled, by Back or the app left: nothing searched behind
+                    // another screen; SpeechRecognizer's cancel does not drop what it already posted)
+                    if (!hearing) {
+                        cancelled = false;
+                        return;
+                    }
+                    hearing = false;
+                    cancelled = false;
+                    web.removeCallbacks(neverReady);
+                    heard(results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
+                }
+
+                @Override
+                public void onError(int error) {
+                    // (a late one of a listening cancelled, by Back or the app left: no voice screen behind it)
+                    if (!hearing) {
+                        cancelled = false;
+                        return;
+                    }
+                    // (an error before listening, after a cancel: the cancelled one's late answer, or this start
+                    // refused as too close to it, commonly busy (8) or client (5); started once more, not mistaken for
+                    // a weak service)
+                    if (cancelled && !readied) {
+                        cancelled = false;
+                        Log.i("Bolli", "voice search: error " + error + " after a cancel, started once more");
+                        recognizer.cancel();
+                        start();
+                        return;
+                    }
+                    hearing = false;
+                    web.removeCallbacks(neverReady);
+                    Intent screen;
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        // (the page told the microphone is the cause only where it is this app's that is refused: a
+                        // service short of its own, as Google TV's on the Shield, is not the viewer's to allow)
+                        told(micGranted() ? "over" : "denied", "");
+                        listenOver(voiceScreen());
+                    } else if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        told("nothing", "");
+                    } else if (!readied && !offline(error) && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                            && (screen = voiceScreen()) != null) {
+                        // (a service that never got as far as listening, a weak one of a box or one without the
+                        // language: the device's voice screen may still work, as it did before the app listened; its
+                        // code to the page's log. Busy is a collision of two listenings, not a weak service)
+                        Log.w("Bolli", "voice search: the speech service failed before it listened (" + error + "), the voice screen instead");
+                        told("over", String.valueOf(error));
+                        listenOver(screen);
+                    } else {
+                        told("error", String.valueOf(error));
+                    }
+                }
+
+                @Override
+                public void onBeginningOfSpeech() {
+                    // (a late one of a listening cancelled, by Back or the app left: nothing to the page)
+                    if (!hearing) {
+                        return;
+                    }
+                    cancelled = false;
+                    // (the page's own end waits longer once speech is heard: a service may send no partial words)
+                    told("speech", "");
+                }
+
+                @Override
+                public void onRmsChanged(float rms) {
+                }
+
+                @Override
+                public void onBufferReceived(byte[] buffer) {
+                }
+
+                @Override
+                public void onEndOfSpeech() {
+                    // (a late one of a listening cancelled, by Back or the app left: nothing to the page)
+                    if (!hearing) {
+                        return;
+                    }
+                    told("speech", "");
+                }
+
+                @Override
+                public void onEvent(int type, Bundle params) {
+                }
+            });
+        }
+        // (no cancel first: nothing listens here, listenHere asks nothing while it does and stopListening cancelled)
+        hearing = true;
+        start();
+    }
+
+    /** The service asked to listen, and its own end where it never does (neverReady) */
+    private void start() {
+        readied = false;
+        web.removeCallbacks(neverReady);
+        web.postDelayed(neverReady, READY_MS);
+        recognizer.startListening(speech()
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName()));
+    }
+
+    /** The listening in the app cancelled (Back, the app left, the service that never listened): a late error of it
+     * not taken for the next one's */
+    private void letGo() {
+        hearing = false;
+        cancelled = true;
+        web.removeCallbacks(neverReady);
+        recognizer.cancel();
+    }
+
+    /** A speech service's failure of the network or its server (SpeechRecognizer's codes; 10 too many requests and 11
+     * server disconnected on API 31+, by value): the device's voice screen behind the same, no help */
+    private static boolean offline(int error) {
+        return error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || error == SpeechRecognizer.ERROR_NETWORK
+                || error == SpeechRecognizer.ERROR_SERVER || error == 10 || error == 11;
+    }
+
+    /** Whether this app has the microphone's permission (granted at install before Android 6) */
+    private boolean micGranted() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
     }
 
     @Override
@@ -418,9 +695,47 @@ public class MainActivity extends Activity {
         return Math.min(size.x, size.y);
     }
 
-    /** A decoder's word on a picture's size at a frame rate (0: any) */
-    private static boolean sized(MediaCodecInfo.VideoCapabilities caps, int width, int height, double fps) {
-        return fps > 0 ? caps.areSizeAndRateSupported(width, height, fps) : caps.isSizeSupported(width, height);
+    /** A decoder's word on a picture's size at a frame rate (0: any), asked as Android's own player (Media3) asks it:
+     * the size rounded up to the decoder's alignment (a 3840x1608 ultrawide picture is not refused for its odd lines),
+     * the frame rate floored (YouTube's 60 may be 59.94, a hair over a limit), and from Android 10 the performance
+     * points where it names any (what it plays: they decide, its size and rate limits otherwise). A no for a size the
+     * decoder takes at some rate is not the last word: the page tries that rate as a video plays it (api/streams.ts
+     * rateDoubt), so points or limits that undersell a decoder cost one trial, and ones that oversell it are caught.
+     * lenient (HDR, which the page does not try): either the points or the limits saying yes is a yes, as HDR was
+     * asked before the points were (a decoder whose points name 4K at 30 alone keeps its HDR at 60) */
+    private static boolean sized(MediaCodecInfo.VideoCapabilities caps, int width, int height, double fps, boolean lenient) {
+        int w = aligned(width, caps.getWidthAlignment());
+        int h = aligned(height, caps.getHeightAlignment());
+        if (fps < 1) {
+            return caps.isSizeSupported(w, h);
+        }
+        double rate = Math.floor(fps);
+        Boolean points = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? covered(caps, w, h, (int) rate) : null;
+        if (points != null && (points || !lenient)) {
+            return points;
+        }
+        return caps.areSizeAndRateSupported(w, h, rate);
+    }
+
+    /** n rounded up to a multiple of by */
+    private static int aligned(int n, int by) {
+        return by > 1 ? (n + by - 1) / by * by : n;
+    }
+
+    /** Whether one of a decoder's performance points covers this size at this frame rate (null: it names none) */
+    @TargetApi(Build.VERSION_CODES.Q)
+    private static Boolean covered(MediaCodecInfo.VideoCapabilities caps, int width, int height, int fps) {
+        List<MediaCodecInfo.VideoCapabilities.PerformancePoint> points = caps.getSupportedPerformancePoints();
+        if (points == null || points.isEmpty()) {
+            return null;
+        }
+        MediaCodecInfo.VideoCapabilities.PerformancePoint wanted = new MediaCodecInfo.VideoCapabilities.PerformancePoint(width, height, fps);
+        for (MediaCodecInfo.VideoCapabilities.PerformancePoint point : points) {
+            if (point.covers(wanted)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The video types the page asks about, as Android names them (videoType) */
@@ -465,11 +780,14 @@ public class MainActivity extends Activity {
         return list;
     }
 
+    /** The most lines (a picture's short side) a software decoder is trusted with: past it, hardware only (decodes) */
+    private static final int SOFTWARE_LINES = 1080;
+
     /** Whether a decoder of this type (videoType), in hardware alone where hardware says so, takes a picture of this
-     * size at this frame rate (0: any) and names each of profiles (none: whatever it names) */
-    private static boolean decoder(String type, boolean hardware, int[] profiles, int width, int height, double fps) {
+     * size at this frame rate (0: any) and names each of profiles (none: whatever it names); lenient: as sized */
+    private static boolean decoder(String type, boolean hardware, int[] profiles, int width, int height, double fps, boolean lenient) {
         for (Decoder d : decoders()) {
-            if (!d.type.equals(type) || hardware && !d.hardware || !takes(d.caps.getVideoCapabilities(), width, height, fps)) {
+            if (!d.type.equals(type) || hardware && !d.hardware || !takes(d.caps.getVideoCapabilities(), width, height, fps, lenient)) {
                 continue;
             }
             boolean all = true;
@@ -492,8 +810,8 @@ public class MainActivity extends Activity {
     /** Whether a decoder's video capabilities take a picture of this size at this frame rate (0: any); an upright
      * picture also as the same one lying: decoders name their sizes lying, 1920x1088 at most on many, and play
      * 1080x1920 all the same; Android's own player asks them so too */
-    private static boolean takes(MediaCodecInfo.VideoCapabilities caps, int width, int height, double fps) {
-        return caps != null && (sized(caps, width, height, fps) || height > width && sized(caps, height, width, fps));
+    private static boolean takes(MediaCodecInfo.VideoCapabilities caps, int width, int height, double fps, boolean lenient) {
+        return caps != null && (sized(caps, width, height, fps, lenient) || height > width && sized(caps, height, width, fps, lenient));
     }
 
     /** The profiles a decoder must name to play YouTube's HDR in this codec and range (eotf: smpte2084, PQ, HDR10;
@@ -561,23 +879,48 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean listen() {
-            Intent intent = speech();
-            List<ResolveInfo> listeners = getPackageManager().queryIntentActivities(intent, 0);
-            if (listeners.isEmpty()) {
+            Intent screen = voiceScreen();
+            if (screen == null) {
                 return false;
             }
-            ResolveInfo chosen = listeners.get(0);
-            for (ResolveInfo r : listeners) {
-                if (TV_VOICE.equals(r.activityInfo.packageName)) {
-                    chosen = r;
-                }
+            runOnUiThread(() -> listenOver(screen));
+            return true;
+        }
+
+        /** Listening in the app, by the device's speech service (hearHere), its progress told to the page (a page that
+         * shows it: window.bolliListening); its microphone permission asked once where not granted. No such service:
+         * the voice screen over the app, as listen() */
+        @JavascriptInterface
+        public boolean listenHere() {
+            if (!hearsHere()) {
+                return listen();
             }
-            intent.setComponent(new ComponentName(chosen.activityInfo.packageName, chosen.activityInfo.name));
             runOnUiThread(() -> {
-                listening = true;
-                startActivityForResult(intent, LISTEN);
+                // (listening already: on as it is, a restart could draw the first one's late error on the second; the page
+                // told it listens, as a page reloaded while it did has lost track of it and needs its own end)
+                if (hearing) {
+                    told("ready", "");
+                    return;
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !micGranted()) {
+                    // (Android's question over the app: not left)
+                    listening = true;
+                    requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, MIC);
+                } else {
+                    hearHere();
+                }
             });
             return true;
+        }
+
+        /** The listening in the app stopped (the page's Back): nothing is said to the page after it */
+        @JavascriptInterface
+        public void stopListening() {
+            runOnUiThread(() -> {
+                if (hearing) {
+                    letGo();
+                }
+            });
         }
 
         @JavascriptInterface
@@ -620,11 +963,13 @@ public class MainActivity extends Activity {
         }
 
         /** Whether a decoder here plays this video codec (an MSE codec: avc1, vp9, av01) at this size and frame rate
-         * (0: any); AV1 only in hardware (in software it is too slow for a TV box) */
+         * (0: any): the page's one word on the sizes this device gets (the display does not cap them). AV1, and any
+         * size past SOFTWARE_LINES, only in hardware: in software they are too slow for a TV box, whatever the decoder
+         * names (4K VP9 in the emulator's software decoder dropped frames, 2026-11-02) */
         @JavascriptInterface
         public boolean decodes(String codec, int width, int height, double fps) {
             String type = videoType(codec);
-            return decoder(type, type.equals("video/av01"), new int[0], width, height, fps);
+            return decoder(type, type.equals("video/av01") || Math.min(width, height) > SOFTWARE_LINES, new int[0], width, height, fps, false);
         }
 
         /** The HDR ranges the screen shows in its mode now (src/core/platform.ts hdrTypes): hdr10, hlg, hdr10+, dv,
@@ -652,7 +997,7 @@ public class MainActivity extends Activity {
         public boolean decodesHdr(String codec, String eotf, int width, int height, double fps) {
             String type = videoType(codec);
             int[] profiles = hdrProfiles(type, eotf);
-            return profiles != null && decoder(type, true, profiles, width, height, fps);
+            return profiles != null && decoder(type, true, profiles, width, height, fps, true);
         }
 
         @JavascriptInterface
@@ -711,7 +1056,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean canListen() {
-            return !getPackageManager().queryIntentActivities(speech(), 0).isEmpty();
+            return hearsHere() || voiceScreen() != null;
         }
 
         /** The display's mode for Stats for nerds, as JSON (src/core/platform.ts display): hz, width, height, rates

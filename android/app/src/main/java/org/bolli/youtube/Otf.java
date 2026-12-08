@@ -592,6 +592,18 @@ final class Otf {
         }
     }
 
+    /** No licence: YouTube's licence service refused it (refused: never asked again), or it did not come (the service
+     * not answering or failing with its own trouble, the page not answering: the line's or YouTube's, asked again,
+     * told to the page as the network's: NativeVideo.why) */
+    static final class NoLicence extends IOException {
+        final boolean refused;
+
+        NoLicence(boolean refused, String why) {
+            super(why);
+            this.refused = refused;
+        }
+    }
+
     /** Asks the page for a licence (or the key system's request for its service certificate): the request's bytes,
      * the answer's (the page asks YouTube's licence service as the account: native.ts licence) */
     interface Asker {

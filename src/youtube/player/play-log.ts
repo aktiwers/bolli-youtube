@@ -12,6 +12,8 @@ var LOG_MAX = 150;
  * (android/native.ts): failures the app works around, told of here alone (warned) */
 export var NATIVE_FAILED = 'native failed';
 export var NATIVE_OFF = 'native off';
+/** An append a buffer refused other than by being full (engine.ts appendRefused): the engine's failure, 'media' */
+export var APPEND_REFUSED = 'append refused';
 
 /** An entry as it happened: when (ms), what, its details */
 export interface Entry {
@@ -33,7 +35,7 @@ export function entries(): Entry[] {
 
 /** Whether an entry of this name is a failure the app worked around */
 export function warned(what: string): boolean {
-    return what === NATIVE_FAILED || what === NATIVE_OFF;
+    return what === NATIVE_FAILED || what === NATIVE_OFF || what === APPEND_REFUSED;
 }
 
 /** The log emptied (the Error log's Clear) */
@@ -55,6 +57,18 @@ export function note(what: string, detail?: string): void {
     if (log.length > LOG_MAX) {
         log.shift();
     }
+}
+
+/** Adds an entry unless the newest one is the same (a failure that comes again at every tick: told once, not 150
+ * times over what came before it) */
+export function noteOnce(what: string, detail: string): void {
+    var b = (window as any).__bolli;
+    var log: (string | number)[][] = b && b.playLog;
+    var last = log && log[log.length - 1];
+    if (last && last[1] === what && last[2] === detail) {
+        return;
+    }
+    note(what, detail);
 }
 
 /** A buffer's ranges, as "0.0-9.1 12.0-15.5" ('-' none), to digits decimals (1 unless said) */

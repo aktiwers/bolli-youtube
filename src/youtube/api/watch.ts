@@ -99,6 +99,9 @@ var REQUESTS: { [command: string]: (e: any) => [string, { [key: string]: unknown
     subscribeEndpoint: asIs('subscription/subscribe'),
     unsubscribeEndpoint: asIs('subscription/unsubscribe'),
     modifyChannelNotificationPreferenceEndpoint: asIs('notification/modify_channel_preference'),
+    // A live stream's or a premiere's reminder (its waiting screen's Notify me: api/streams.ts Remind)
+    addUpcomingEventReminderEndpoint: asIs('notification/add_upcoming_event_reminder'),
+    removeUpcomingEventReminderEndpoint: asIs('notification/remove_upcoming_event_reminder'),
     playlistEditEndpoint: asIs('browse/edit_playlist'),
     clearWatchHistoryEndpoint: asIs('history/clear_watch_history'),
     clearSearchHistoryEndpoint: asIs('history/clear_search_history'),
@@ -284,8 +287,8 @@ export function inTurn<T>(task: () => Promise<T>): Promise<T> {
     return done;
 }
 
-/** Sends one of YouTube's commands (a like, a subscription, the bell, a playlist edit, feedback such as "Not
- * interested", an account setting, clearing a history) as its TV app does. Clears cached replies before and after
+/** Sends one of YouTube's commands (a like, a subscription, the bell, a stream's reminder, a playlist edit, feedback such
+ * as "Not interested", an account setting, clearing a history) as its TV app does. Clears cached replies before and after
  * (they may show the old state), and stored channel pages when a subscription changes. */
 export function run(command: any): Promise<unknown> {
     forgetKept();

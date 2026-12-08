@@ -4,7 +4,6 @@
 // here and draws the text itself in an overlay above the video.
 
 import { h } from '../core/dom.js';
-import { getText } from '../core/http.js';
 
 export interface Cue {
     /** Seconds */
@@ -49,11 +48,6 @@ export function parseVtt(text: string): Cue[] {
         }
     }
     return sortByStart(cues);
-}
-
-/** Fetch and parse a .vtt file */
-export function loadVtt(url: string): Promise<Cue[]> {
-    return getText(url).then(parseVtt);
 }
 
 /**
@@ -117,13 +111,8 @@ export class SubtitleTrack {
         if (!n || !(t >= starts[0])) {
             return null;
         }
-        var k = this.last;
-        if (!inPiece(starts, k, t)) {
-            // Normal playback has moved on by at most one piece: try that before searching
-            k = inPiece(starts, k + 1, t) ? k + 1 : findPiece(starts, t);
-            this.last = k;
-        }
-        return this.texts[k];
+        this.last = pieceAt(starts, this.last, t);
+        return this.texts[this.last];
     }
 }
 
@@ -305,9 +294,13 @@ function joinTexts(active: Cue[]): string | null {
 }
 
 /** The piece t falls in (starts[0] <= t), from the last one looked up: normal playback has moved on by at most one
- * piece, tried before searching (YouTube's captions) */
+ * piece, tried before searching (SubtitleTrack and YouTube's captions, on every tick) */
 export function pieceAt(starts: number[], last: number, t: number): number {
-    return inPiece(starts, last, t) ? last : inPiece(starts, last + 1, t) ? last + 1 : findPiece(starts, t);
+    // Still in the last piece, the usual case, written out as inPiece's test so that a tick makes no call past this one
+    if (last < starts.length && starts[last] <= t && (last + 1 === starts.length || t < starts[last + 1])) {
+        return last;
+    }
+    return inPiece(starts, last + 1, t) ? last + 1 : findPiece(starts, t);
 }
 
 /** Whether t falls in piece k */

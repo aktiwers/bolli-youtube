@@ -33,7 +33,7 @@ import { holding, takesPointer } from '../core/pointer.js';
 import { prefs } from '../api/prefs.js';
 import { holdRest } from '../ui/colours.js';
 import { BELOW, TabLines } from '../ui/tab-lines.js';
-import { metrics, setLookPart, tryTileSizes } from '../ui/theme.js';
+import { setLookPart, sidePad, tryTileSizes } from '../ui/theme.js';
 import { BIG_TILE, defaultTiles, keptTiles, NORMAL_TILE, readTiles, sizeOf, TILE_PRESETS, TILE_SCREENS, TILE_WIDTHS, TileScreen, TileSize, TileSizes,
     TileFollow, TILE_FOLLOWS, TILE_TEXTS, TileText, tilesValue, toARow, presetIndex, stepIn } from '../ui/tile-sizes.js';
 
@@ -83,9 +83,9 @@ function says(tab: string, topics: string): string[] {
 
 /** A tile width as the page says it: its px, YouTube's where it is one of YouTube's, about how many show in a row */
 export function widthSays(w: number): string {
-    var m = metrics();
+    // (in the rows beside the rail: from its edge, or from the screen's with the sidebar hidden, Settings › Screens › Auto-hide)
     var tag = w === NORMAL_TILE ? tr('YouTube\'s size') : w === BIG_TILE ? tr('YouTube\'s big row') : '';
-    return w + ' px · ' + (tag ? tag + ' · ' : '') + tr('about {1} to a row', toARow(w, LAYOUT_WIDTH, m.rows.pad));
+    return w + ' px · ' + (tag ? tag + ' · ' : '') + tr('about {1} to a row', toARow(w, LAYOUT_WIDTH, sidePad()));
 }
 
 /** A focused row's growth as the page says it: Off, or the width it grows to (YouTube's where it is) */

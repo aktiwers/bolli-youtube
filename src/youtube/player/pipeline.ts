@@ -51,10 +51,11 @@ var playAsked = false;
  * requests (also bumped by a release); the latest wins, earlier ones get nothing */
 var emptyings = 0;
 var asks = 0;
-/** The engine the kept pipeline is asked for seeks first thing itself (openPipeline's seeks): the emptying then makes
- * no seek back to the start (toStart), and the video stands where the last one stood until that seek (unsought). A
- * seek back to the start and the engine's own a moment after it had this TV show one start in three a second late
- * (a start from a resume point, signed in: its keyframe is known only once its first answer's header is in) */
+/** The engine the kept pipeline is asked for seeks first thing itself (openPipeline's seeks, or the player's word
+ * before its engine can ask: seeksNext): the emptying then makes no seek back to the start (toStart), and the video
+ * stands where the last one stood until that seek (unsought). A seek back to the start and the engine's own a moment
+ * after it had this TV show one start in three a second late (a start from a resume point, signed in: its keyframe
+ * is known only once its first answer's header is in) */
 var ownSeek = false;
 var unsought = false;
 
@@ -144,6 +145,20 @@ export function openPipeline(video: HTMLVideoElement, mimes: string[], seeks?: b
             return current !== pipe || !kept || !usable(pipe) ? fresh(video, mimes) : hand();
         }) : hand();
     });
+}
+
+/** The start to come seeks first thing itself: the player's word (own-player.ts start: a start's place is known
+ * before its streams are, and its engine asks for the pipeline only once they have come), given right after the last
+ * engine's stop. The emptying under way then makes no seek back to the start for it, as for an engine that asks
+ * while it runs. Without the word the emptying was long done by then and had sought back, the start's own seek
+ * following it: the two seeks ownSeek is there to spare the TV (lab/next_late.mjs, 2026-12-07: 7 of 22 such starts
+ * 0.7 s late, their picture ~930 ms after its media was in instead of ~220 ms, in the branch and in its base alike;
+ * none of 26 with the one seek). A start that does not seek after all gets the seek back as the pipeline is handed
+ * over (openPipeline: unsought) */
+export function seeksNext(): void {
+    if (emptying) {
+        ownSeek = true;
+    }
 }
 
 /** A new pipeline on video, once its Media Source opens */
@@ -255,10 +270,10 @@ export function leaveFor(video: HTMLVideoElement, mimes: string[]): void {
     leaving = replacesPipeline(mimes) && !video.paused ? 'now' : '';
 }
 
-/** Told before an engine is stopped whose pipeline is to go a frame later (the player closed on a picture in HDR: the
- * TV stays in HDR while it lives): where the video plays, it is left playing, neither paused nor emptied nor kept
- * for a next engine, so that it goes as it plays (releasePipeline with playing: ~0.3 s on this TV, where one kept
- * paused takes its full second every time). Whoever opens a pipeline meanwhile replaces it. */
+/** Told before an engine is stopped whose pipeline is to go right after the stop (the player closing on a picture in
+ * HDR: the TV stays in HDR while it lives; own-player.ts outOfHdr): where the video plays, it is left playing, neither
+ * paused nor emptied nor kept for a next engine, so that it goes as it plays (releasePipeline with playing: ~0.3 s on
+ * this TV, where one kept paused takes its full second every time) */
 export function leaveSoon(video: HTMLVideoElement): void {
     leaving = !!current && usable(current) && !video.paused ? 'soon' : '';
 }

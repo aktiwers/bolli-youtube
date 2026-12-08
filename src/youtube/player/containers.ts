@@ -100,10 +100,6 @@ function uint(view: DataView, at: number, size: number): number {
 
 /** A WebM file's start (s): its first Cluster's Timecode by the TimecodeScale of its Info (a live segment, which
  * carries its own header); NaN if not found */
-function webmStart(data: ArrayBuffer): number {
-    return webmTimecode(new DataView(data));
-}
-
 function webmTimecode(view: DataView): number {
     var SEGMENT = 0x18538067, INFO = 0x1549A966, SCALE = 0x2AD7B1, CLUSTER = 0x1F43B675, TIMECODE = 0xE7;
     var scale = 1000000;
@@ -193,12 +189,12 @@ export function parseCues(data: ArrayBuffer, length: number, duration: number): 
     return segments;
 }
 
-/** A segment's start (s): a WebM's (webmStart), an MP4's fragment decode time (moof > traf > tfdt) by its track's
+/** A segment's start (s): a WebM's (webmTimecode), an MP4's fragment decode time (moof > traf > tfdt) by its track's
  * timescale (moov > trak > mdia > mdhd); NaN if not found */
 export function segmentStart(data: ArrayBuffer): number {
     var view = new DataView(data);
     if (data.byteLength >= 4 && view.getUint32(0) === 0x1A45DFA3) {
-        return webmStart(data);
+        return webmTimecode(view);
     }
     var scale = trackScale(new Uint8Array(data));
     var tfdt = boxPath(view, ['moof', 'traf', 'tfdt']);

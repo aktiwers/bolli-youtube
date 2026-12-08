@@ -95,6 +95,12 @@ export function setTyping(taken: ((code: number) => boolean) | null): void {
     releaseOk();
 }
 
+/** The key held down now (pressed and not let go since; -1: none): a text field opened by OK knows its repeats. OK
+ * acting on its release (holdOk) is held only while it is down: a hold not taken as one acts while still down */
+export function heldKey(): number {
+    return released || holdOk && lastCode === KEY.OK && !okDown ? -1 : lastCode;
+}
+
 /** Whether a real text field has the keys (setTyping) */
 export function isTyping(): boolean {
     return !!typing;
@@ -190,6 +196,8 @@ function up(code: number): boolean {
     if (!okHeld) {
         press(KEY.OK);
     }
+    // (acted on at its release: let go, heldKey)
+    released = true;
     return true;
 }
 

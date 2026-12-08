@@ -25,6 +25,8 @@
 // videoClock: the time of day over a video in the app's player: 'off', 'left' or 'right' (the top corner).
 // chaptersPause: the video pauses while its chapters are picked from (Up in the app's player); off by default (it plays on).
 // quickJumps: a jump in a video lands in a window of its own, as a start does (player/dash.ts narrow).
+// keyboard: the keyboard Search and Settings' text boxes open with: 'app' (Bolli's) or 'tv' (the TV's own, or Android's:
+// ui/tv-field.ts; Bolli's where the device brings none). Issue #18.
 // jumpOn: Left and Right in a video jump at each press ('press', as YouTube's TV app), or move the marker until OK jumps
 // there ('ok'; own-player.ts jump).
 // background: the screens' colour, #rrggbb ('' YouTube's dark; a light one takes the light stylesheet: ui/theme.ts
@@ -62,6 +64,11 @@
 // views/channel.ts, api/channel.ts channelAhead).
 // railOrder, railHidden: the sidebar's entries in the viewer's order and those hidden (Settings › Screens › Edit sidebar:
 // views/rail.ts; empty: YouTube's TV app's order, all shown).
+// autoHide: what slides out of sight until the viewer goes to it (Settings › Screens › Auto-hide: ui/theme.ts setAutoHide,
+// main.ts autoHide): 'sidebar' (the rail with its logo), 'top' (Home's and the topic screens' search bar, and the clock),
+// 'channels' (Subscriptions' channels, where the box of the layout in force is ticked too); empty: nothing hides.
+// autoHideLeft, autoHideTop: where the screens beside the rail start (px, one of MARGINS) while Auto-hide hides the
+// sidebar, resp. the search bar and the clock (Settings › Screens › Left margin, Top margin: ui/theme.ts setAutoHide).
 // listLayout, listPreview, listAutoplay, listNumbers, listDetails, listButtons, listCarryOn, listKeep: a playlist's page
 // (views/list-stage.ts); listNext, listDown, listSide: the playlist in the player (player/list-panel.ts).
 // shortcuts: the remote's spare buttons (api/shortcuts.ts, Settings › Shortcuts: views/shortcuts.ts).
@@ -74,6 +81,7 @@
 // versionCheck: whether the app asks once a day if a newer version is out, and tells it (api/version-check.ts).
 
 import { KEY as BUTTON } from '../core/keys.js';
+import { oldEngine } from '../core/platform.js';
 import { forget, load, save } from '../core/store.js';
 import { LOADING_SIGNS } from '../ui/signs.js';
 
@@ -95,6 +103,10 @@ export interface Prefs {
     hdr: boolean;
     /** YouTube's upscaled copies ("Super resolution") where a video has them; off: no higher than it was uploaded */
     upscaled: boolean;
+    /** A video whose best quality comes only copy-protected plays in it (its start 4.5-7 s slower: the licence, the
+     * server's hold of the first pieces); off: the quicker start, in the best quality not protected (api/streams.ts
+     * fuller) */
+    protectedBest: boolean;
     sound: 'auto' | 'aac' | 'opus' | 'aac51' | 'ac3' | 'eac3' | 'iamf';
     preload: boolean;
     history: boolean;
@@ -116,6 +128,11 @@ export interface Prefs {
     railOrder: string[];
     /** The sidebar's entries hidden, by id (Settings too: then in the logo's menu) */
     railHidden: string[];
+    /** What slides out of sight until the viewer goes to it, of AUTO_HIDE ('sidebar', 'top', 'channels'; empty: nothing) */
+    autoHide: string[];
+    /** The screens' left margin with the sidebar hidden, and the rows' top with the search bar hidden (px, of MARGINS) */
+    autoHideLeft: number;
+    autoHideTop: number;
     captions: string;
     captionsPerChannel: boolean;
     /** The audio a start plays where a video has dubs: '' its own (the original), else its dub in the language of that
@@ -140,6 +157,9 @@ export interface Prefs {
     pictures: string;
     /** YouTube's most replayed graph over the player's progress bar (api/replays.ts) */
     replays: boolean;
+    /** The related videos under the player's buttons (Settings › Screens › Related videos, issue #23): false, their top
+     * peeking under the buttons, as in YouTube's app; true, hidden until Down, the buttons at the screen's foot */
+    relatedHidden: boolean;
     /** Dislike counts from Return YouTube Dislike on the watch page (api/dislikes.ts) */
     dislikes: boolean;
     /** A live stream's chat beside the picture (player/chat-view.ts) */
@@ -204,6 +224,24 @@ export interface Prefs {
     videoClock: string;
     /** The video pauses while its chapter row is open (player/own-player.ts openChapters) */
     chaptersPause: boolean;
+    /** The keyboard Search and Settings' text boxes open with: 'app' (Bolli's) or 'tv' (the device's own, where it brings
+     * one: ui/tv-field.ts ownKeyboard) */
+    keyboard: string;
+    /** How a song shown as its cover moves, each style so nothing sharp stands still on an OLED screen
+     * (player/song-screen.ts; SONG_SCREENS): 'drift' (a few pixels each minute), 'breathe', 'zoom', 'float', 'vinyl',
+     * or 'off' (still) */
+    songScreen: string;
+    /** What fills the screen behind a song's cover (player/song-screen.ts; SONG_BACKGROUNDS): 'blur' (a blur of the
+     * cover), 'colour' (its colour), 'gradient' (its colours softly where they are) or 'black' */
+    songBackground: string;
+    /** A music video that is only a picture of its cover (official audio, a full album) shows as a song too, found from
+     * its own frames (player/still-cover.ts) */
+    songStill: boolean;
+    /** The ring round a Short while it has the focus: 'fades' after a few seconds without a key (back with the next),
+     * 'always', or 'never' (player/shorts.ts) */
+    shortsRing: string;
+    /** The Short's colours softly beside it, from its picture (player/shorts.ts glow) */
+    shortsGlow: boolean;
     /** Left and Right in a video: 'press' (each press jumps, as YouTube's TV app) or 'ok' (they move the marker, with the
      * picture there; OK jumps, Back stays where the video is) */
     jumpOn: string;
@@ -438,12 +476,17 @@ export var CAPTION_SIZES = (function (): number[] {
     return sizes.concat([175, 200]);
 })();
 
+/** The margins Settings › Screens › Left margin and Top margin offer (px), 8 to 48 in steps of 8: 8 the least that keeps
+ * a focused first tile's ring (6 px beyond its picture), Library's cards' (7) and a focused big row's name on the screen
+ * (tests/youtube-autohide.test.mjs) */
+export var MARGINS = [8, 16, 24, 32, 40, 48];
+
 /** What the top of a channel's page may show (Settings › Screens › Channel banner) */
 var BANNERS = ['video', 'cover', 'black'];
 
-var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], captions: '', captionsPerChannel: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
+var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, protectedBest: false, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], autoHide: [], autoHideLeft: 16, autoHideTop: 16, captions: '', captionsPerChannel: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, relatedHidden: false, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
-    listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', videoClock: 'off', chaptersPause: false, jumpOn: 'press', quickJumps: true, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
+    listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', videoClock: 'off', chaptersPause: false, keyboard: 'app', songScreen: 'drift', songBackground: 'blur', songStill: true, shortsRing: 'fades', shortsGlow: false, jumpOn: 'press', quickJumps: true, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
     progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '',
     dearrowOptions: ['thumbnails', 'frames', 'tidy'], keyboardRecent: [], colourRecent: [], shortcuts: SHORTCUTS,
     screenOff: 'iris', castWakes: false, screenWake: 'any', versionCheck: 'notify',
@@ -454,8 +497,14 @@ var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', '
  * default still applies to the rest: the TV's (shared) and the account's own, or the TV store's whole while no account
  * has taken them */
 var kept: Prefs | null = null;
+/** Settings › Screens › Auto-hide's choices, in its order (ui/theme.ts setAutoHide) */
+export var AUTO_HIDE = ['sidebar', 'top', 'channels'];
 /** Settings › Screens › Clock's styles, in its order (ui/clock.ts draws them; 'off', past them, is none) */
 export var CLOCK_STYLES = ['normal', 'dial', 'flip', 'segment', 'pixel', 'day'];
+/** The song screen's styles (Settings › Screens › Song screen: player/song-screen.ts) */
+export var SONG_SCREENS = ['drift', 'breathe', 'zoom', 'float', 'vinyl', 'off'];
+/** What can fill the screen behind a song's cover (Settings › Screens › Song background: player/song-screen.ts) */
+export var SONG_BACKGROUNDS = ['blur', 'colour', 'gradient', 'black'];
 
 var stored: { [name: string]: unknown } = {};
 var device: { [name: string]: unknown } = {};
@@ -545,6 +594,13 @@ export function prefs(): Prefs {
     if (VOLUMES.indexOf(stored.volume as number) < 0) {
         delete stored.volume;
     }
+    // (a margin not offered: the default)
+    if (MARGINS.indexOf(stored.autoHideLeft as number) < 0) {
+        delete stored.autoHideLeft;
+    }
+    if (MARGINS.indexOf(stored.autoHideTop as number) < 0) {
+        delete stored.autoHideTop;
+    }
     // Text size was Standard or Large: Large is the sizes it drew (the tiles' titles 29 px, the lines under them 19 px:
     // their chips, a Short's title, a channel's and a playlist page's lines in step), where none are set since
     if (stored.textSize === 'large' && !stored.textSizes) {
@@ -560,6 +616,19 @@ export function prefs(): Prefs {
         stored.tileSizes = 'h352g480b';
     }
     delete stored.homeBig;
+    // (Song screen moves, on or off, before the song screen had its styles: off stays off, on is Drift; anything else
+    // that is not a style's name, one taken out (Coming up) or a typo, gives way to the default, Drift; the same for
+    // the background)
+    if (stored.songShift === false && stored.songScreen === undefined) {
+        stored.songScreen = 'off';
+    }
+    delete stored.songShift;
+    if (SONG_SCREENS.indexOf(stored.songScreen as string) < 0) {
+        delete stored.songScreen;
+    }
+    if (SONG_BACKGROUNDS.indexOf(stored.songBackground as string) < 0) {
+        delete stored.songBackground;
+    }
     delete stored.bigTiles;
     if (typeof stored.tileSizes !== 'string') {
         delete stored.tileSizes;
@@ -568,7 +637,7 @@ export function prefs(): Prefs {
     for (name in DEFAULTS) {
         // The stored value, else the default (e.g. a setting added since)
         var value = stored[name];
-        read[name] = value !== undefined && value !== null && value !== '' ? value : (DEFAULTS as unknown as { [name: string]: unknown })[name];
+        read[name] = value !== undefined && value !== null && value !== '' ? value : defaultOf(name);
     }
     kept = read as unknown as Prefs;
     return kept;
@@ -582,8 +651,18 @@ export function reloadPrefs(): void {
 
 /** A setting's default (a copy of a list) */
 export function prefDefault<K extends keyof Prefs>(name: K): Prefs[K] {
-    var value = DEFAULTS[name];
+    var value = defaultOf(name);
     return (value instanceof Array ? value.slice() : value) as Prefs[K];
+}
+
+/** Defaults of their own on webOS TV 1.x-2.x's old engine (TVs of 2014-2015): no tile previews and no video readied
+ * for the focused tile, each a video decoded while the viewer browses, which on a 2014 LG made the keys lag and the
+ * screen freeze (issue #20); a playlist's page previewing as Previews say (so not at all by default: its own default,
+ * with sound, played there still, which the reporter had to change by hand); each account may still turn them on */
+var OLD_ENGINE: { [name: string]: unknown } = { previews: 'off', preload: false, listPreview: 'previews' };
+
+function defaultOf(name: string): any {
+    return oldEngine() && name in OLD_ENGINE ? OLD_ENGINE[name] : (DEFAULTS as unknown as { [name: string]: unknown })[name];
 }
 
 export function setPref<K extends keyof Prefs>(name: K, value: Prefs[K]): void {
@@ -670,10 +749,10 @@ export function ownerIs(account: string, language: string): { language: string }
 
 /** What else each account has of its own besides its settings, kept under ownKey: its recent searches
  * (api/suggest.ts), the video it closed last (main.ts playLast), the channels it looked at (api/looked.ts), its
- * subtitles per channel (api/channel-captions.ts). The
+ * subtitles per channel (api/channel-captions.ts), the streams it is reminded of (api/reminders.ts). The
  * first account takes the TV's from before (ownerIs). tests/youtube-own-tripwire checks that every key the app stores
  * is here or reviewed as the TV's */
-export var OWN_KEYS = ['youtube.recentSearches', 'youtube.lastVideo', 'youtube.looked', 'youtube.channelCaptions'];
+export var OWN_KEYS = ['youtube.recentSearches', 'youtube.lastVideo', 'youtube.looked', 'youtube.channelCaptions', 'youtube.reminders'];
 
 /** The TV's OWN_KEYS from before become account's own (where it has none of its own yet) */
 function takeOwn(account: string): void {

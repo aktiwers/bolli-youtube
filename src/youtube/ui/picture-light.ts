@@ -4,7 +4,9 @@
 // origin, the app's file:// one too) and small, so reading it decodes next to nothing on the page's thread: for the
 // player its storyboard's coarse sheets (the video itself cannot be read on the TV: it plays on a layer of its own),
 // each read whole as it arrives, every frame's reading kept and the picture let go, so a key only looks one up; for a
-// channel a 128 px copy of its cover, once per cover.
+// channel a 128 px copy of its cover, once per cover. Also where a still upload's picture is in its frame (contentBox,
+// for the song screen: player/song-screen.ts), and the readable pixels other readers take (pixels: the still check,
+// player/still-cover.ts).
 
 import { Storyboard, storyboardFrame } from '../api/streams.js';
 
@@ -23,8 +25,8 @@ var canvas: HTMLCanvasElement | null = null;
 var READ_OFTEN = { willReadFrequently: true };
 
 /** The pixels of the part sx, sy, sw, sh (the picture's own pixels) of img, loaded and readable, drawn w x h (null: it
- * cannot be read: its server did not allow it) */
-function pixels(img: HTMLImageElement, sx: number, sy: number, sw: number, sh: number, w: number, h: number): Uint8ClampedArray | null {
+ * cannot be read: its server did not allow it). One canvas for every reader (each reads at once, then lets go) */
+export function pixels(img: HTMLImageElement, sx: number, sy: number, sw: number, sh: number, w: number, h: number): Uint8ClampedArray | null {
     try {
         var c = canvas || (canvas = document.createElement('canvas'));
         if (c.width !== w || c.height !== h) {
@@ -166,4 +168,93 @@ function readSheet(level: Storyboard, url: string): void {
     };
     img.crossOrigin = 'anonymous';
     img.src = url;
+}
+
+/** A still upload's frame is read for its plain bars on a copy this wide (px), and a picture between them is kept no
+ * narrower than 3:4 and no wider than 16:9 (cut evenly where it is), nor smaller than MIN_CONTENT of the frame each way */
+var TRIM_PX = 128;
+var NARROWEST = 3 / 4;
+var WIDEST = 16 / 9;
+var MIN_CONTENT = 0.35;
+/** A line at the frame's edge is a plain bar when this share of its pixels are within BAR_SPREAD of the edge's colour */
+var BAR_SHARE = 0.94;
+var BAR_SPREAD = 24;
+
+/** Where the picture is in a still upload's frame ([x, y, width, height]): its plain bars left out (plainBars, read on
+ * a copy TRIM_PX wide), kept between NARROWEST and WIDEST (cut evenly where it is narrower or wider); the whole frame
+ * where the bars would leave less than MIN_CONTENT of it (null: the frame cannot be read) */
+export function contentBox(img: HTMLImageElement): number[] | null {
+    var w = img.naturalWidth;
+    var h = img.naturalHeight;
+    var sw = TRIM_PX;
+    var sh = Math.round(TRIM_PX * h / w);
+    var data = pixels(img, 0, 0, w, h, sw, sh);
+    if (!data) {
+        return null;
+    }
+    var box = [0, 0, w, h];
+    var bars = plainBars(data, sw, sh);
+    var k = w / sw;
+    var x = Math.round(bars[0] * k);
+    var y = Math.round(bars[1] * k);
+    var cw = Math.round((bars[2] - bars[0]) * k);
+    var ch = Math.round((bars[3] - bars[1]) * k);
+    if (cw >= w * MIN_CONTENT && ch >= h * MIN_CONTENT) {
+        box = [x, y, Math.min(cw, w - x), Math.min(ch, h - y)];
+    }
+    if (box[2] > box[3] * WIDEST) {
+        var wide = Math.round(box[3] * WIDEST);
+        box = [box[0] + Math.round((box[2] - wide) / 2), box[1], wide, box[3]];
+    } else if (box[2] < box[3] * NARROWEST) {
+        var high = Math.round(box[2] / NARROWEST);
+        box = [box[0], box[1] + Math.round((box[3] - high) / 2), box[2], high];
+    }
+    return box;
+}
+
+/** The picture between a frame's plain bars, read from its pixels (data, w x h): [left, top, right, bottom], each
+ * edge moved in while its line is plain (BAR_SHARE of its pixels within BAR_SPREAD of the edge's own colour), up to
+ * the middle. Bars come in pairs (an upload centres its picture, not always evenly): a plain edge on one side alone is
+ * the picture's own (a flat sky, a dark corner), kept */
+export function plainBars(data: Uint8ClampedArray, w: number, h: number): number[] {
+    var at = function (x: number, y: number): number {
+        return (y * w + x) * 4;
+    };
+    var plain = function (x0: number, y0: number, dx: number, dy: number, n: number, ref: number): boolean {
+        var near = 0;
+        for (var i = 0; i < n; i++) {
+            var p = at(x0 + dx * i, y0 + dy * i);
+            if (Math.abs(data[p] - data[ref]) <= BAR_SPREAD && Math.abs(data[p + 1] - data[ref + 1]) <= BAR_SPREAD &&
+                Math.abs(data[p + 2] - data[ref + 2]) <= BAR_SPREAD) {
+                near++;
+            }
+        }
+        return near >= n * BAR_SHARE;
+    };
+    var top = 0;
+    while (top < h / 2 && plain(0, top, 1, 0, w, at(0, 0))) {
+        top++;
+    }
+    var bottom = h;
+    while (bottom > h / 2 && plain(0, bottom - 1, 1, 0, w, at(0, h - 1))) {
+        bottom--;
+    }
+    if (!top !== (bottom === h)) {
+        top = 0;
+        bottom = h;
+    }
+    var left = 0;
+    var middle = Math.floor((top + bottom) / 2);
+    while (left < w / 2 && plain(left, top, 0, 1, bottom - top, at(0, middle))) {
+        left++;
+    }
+    var right = w;
+    while (right > w / 2 && plain(right - 1, top, 0, 1, bottom - top, at(w - 1, middle))) {
+        right--;
+    }
+    if (!left !== (right === w)) {
+        left = 0;
+        right = w;
+    }
+    return [left, top, right, bottom];
 }

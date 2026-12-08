@@ -448,6 +448,9 @@ function labelOf(v: Video): string {
 export class VideoTiles {
     /** Left margin of the rows (0: the theme's; a channel page has no rail and uses YouTube's 64) */
     pad = 0;
+    /** Their right margin where it is not the left's (0: the same; beside the hidden sidebar, Settings › Screens ›
+     * Auto-hide: the page's, views/videos.ts) */
+    end = 0;
     /** The screen's tiles (Settings › Theme › Tile size: their shape, the focused row's where it grows, the pictures'
      * size; null: the theme's, none grows: setSize), and the rows' layout for them */
     size: ScreenTiles | null = null;
@@ -500,7 +503,7 @@ export class VideoTiles {
      * (Settings › Theme › Tile size) */
     layout(): TileLayout {
         var m = metrics();
-        return this.laid || (this.pad ? copied(m.rows, { pad: this.pad }) : m.rows);
+        return this.laid || (this.pad ? copied(m.rows, this.end ? { pad: this.pad, end: this.end } : { pad: this.pad }) : m.rows);
     }
 
     /** The screen's tiles from now on (made once as the screen is made or its text's room changes: views/videos.ts
@@ -511,6 +514,10 @@ export class VideoTiles {
         this.size = size;
         this.laid = size ? copied(m.rows, { pad: this.pad || m.rows.pad, gap: size.gap, under: size.under,
             rowGap: size.tile.w < NORMAL_TILE ? Math.min(m.rows.rowGap, size.gap) : m.rows.rowGap }) : null;
+        // (the right margin with the left one set, as layout() has it)
+        if (this.laid && this.pad && this.end) {
+            this.laid.end = this.end;
+        }
     }
 
     /** The width the tiles of row were made for (TileRowOptions.px; 0: YouTube's 352) */

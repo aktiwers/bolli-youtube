@@ -23,7 +23,7 @@ var SPAN_MS = 500;
 /** The video's frames so far, dropped and in all, and when they were counted where the player tells (ms; 0: as they
  * are read): on Android the standard counts (a modern web view's old ones may stay 0), which Android's own player
  * counts in the shell and tells the page each second or so (the counts are that old); on webOS its engine's own */
-function frameCounts(v: CountedVideo): number[] {
+export function frameCounts(v: CountedVideo): number[] {
     var q = android() && v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
     return q ? [q.droppedVideoFrames || 0, q.totalVideoFrames || 0, q.creationTime || 0] : [v.webkitDroppedFrameCount || 0, v.webkitDecodedFrameCount || 0, 0];
 }

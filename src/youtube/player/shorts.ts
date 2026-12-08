@@ -11,8 +11,11 @@
 // tile's token, else its overlay's; api/shorts.ts), asked as the end nears (held keys too); where none is given or one
 // ends, YouTube's own sequence of the sidebar's Shorts goes on, so they never end. Down on the last Short waits for
 // more (the player's loading sign in the box) and goes on by itself; a part that fails or brings nothing new is asked
-// again a few times, then only at the next Down there (a Short ending there plays again, asking nothing). As a Short
-// moves, the next one the way of travel is loaded ahead (the player's preload: streams, first media) with its overlay.
+// again a few times, then only at the next Down there (a Short ending there plays again, asking nothing). A Short the
+// app's player cannot play (YouTube's player alone would, or none) is skipped the way of travel (skip), never offered
+// to YouTube's player; SKIPS_MAX skipped in a row, or one at the end with nothing more coming, closes the screen. As a
+// Short moves, the next one the way of travel is loaded ahead (the player's preload: streams, first media) with its
+// overlay.
 // OK on the video pauses or plays and shows the player's own bar in the box (times, the seek bar with its frames); with
 // it shown Left/Right seek as in the player, Back hides it. Right goes to the buttons (Up/Down in the column, Left back
 // to the video); Left from the video goes to the sidebar, Back closes (from the column: back to the video). Comments
@@ -23,11 +26,12 @@
 // Magic Remote's pointer) is OK on the row, button or video under it. The video is the player's own (own-player.ts): it
 // plays, reports to History and takes the remote's media keys and shortcuts as any video.
 
-import { h, setClass, setShown, setSrc, setText, toggleClass } from '../core/dom.js';
+import { firstPicture, h, setClass, setShown, setSrc, setText, toggleClass } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY, ownPress } from '../core/keys.js';
 import { takesPointer } from '../core/pointer.js';
-import { Page, toastOf, Video } from '../api/feed.js';
+import { Page, thumbnail, toastOf, Video } from '../api/feed.js';
+import { prefs } from '../api/prefs.js';
 import { Reel, reelItem, reelSequence, Sequence, shortOfReel } from '../api/shorts.js';
 import { run } from '../api/watch.js';
 import { apply, drawSubscribe, openSaveTo, pressSubscribe, subscribed } from '../ui/account.js';
@@ -42,6 +46,8 @@ import { fitIn, Rect } from './video.js';
 /** Where the upright video lies (layout px): a 9:16 box, top to bottom with small margins, its middle left of the
  * screen's, as YouTube's TV app has it */
 export var SHORTS_BOX = { left: 397, top: 6, width: 398, height: 708 };
+/** Shorts skipped in a row at most (Shorts.skip) before the screen closes */
+var SKIPS_MAX = 3;
 /** The column's slide between two Shorts (app.css by-shorts-column--out, --in), ms: out over the first half, back in over
  * the second; a held key's Short starts once the keys rest this long */
 var SLIDE_MS = 150;
@@ -49,6 +55,18 @@ var COLUMN_MS = SLIDE_MS / 2;
 /** The sequence's next part is asked once this few Shorts are left after the one shown (a fast scroll, a held key,
  * rarely reaches the end before it comes) */
 var AHEAD = 5;
+/** The ring round the video fades this long after the last key (ms; Settings › Screens › Border around the Short) */
+var RING_REST_MS = 4000;
+/** The glow's canvases (px): the Short's picture drawn this small, stretched by the screen beside the video (each
+ * step of the stretch smooths: a blur with no filter, drawn once per Short) */
+var GLOW_W = 8;
+var GLOW_H = 8;
+/** The thumbnail asked for the glow where a Short has no tile picture (px wide: the smallest, a few KB) */
+var GLOW_PX = 120;
+/** The glow is drawn this long after a Short starts moving, no key between (ms): its drawing (the sides' layers
+ * painted anew) is not done as keys move through the Shorts. On the 2017 LG, drawn as the Short moved: 0.15 s of
+ * frames lost a Short at 1.5 s a key; with its own layers: 0.05-0.08 s, and one key in ten waiting 0.11 s */
+var GLOW_REST_MS = 1500;
 /** Overlays kept here by id (those around the one shown; the rest are let go past this many) */
 var KEPT = 12;
 /** The QR code's side (layout px) */
@@ -87,6 +105,9 @@ export interface ShortsHost {
     jump(by: number): void;
     /** The player's loading sign in the box (on: Down waits on the last Short for more) */
     waiting(on: boolean): void;
+    /** The Short showing cannot be played and none comes after it (skip at the end, the tries spent): the screen
+     * closes, saying so */
+    stuck(): void;
     /** Stats for nerds over the video: on or off, and whether shown */
     stats(): void;
     statsShown(): boolean;
@@ -148,6 +169,10 @@ export class ShortsView {
     private list: Video[] = [];
     private at = 0;
     private way = 1;
+    /** Shorts skipped in a row as this player could not play them (skip), none moving between them */
+    private skips = 0;
+    /** A skip waits at the end for the next part (the Short showing cannot be played: retry closes where none comes) */
+    private skipEnd = false;
     /** Their overlays as they came, by id */
     private reels: { [id: string]: Reel } = {};
     /** The first Short's overlay on its way (the sequence waits for it: its token, the sidebar's first Short) */
@@ -181,6 +206,13 @@ export class ShortsView {
      * the swap made once */
     private column: HTMLElement;
     private columnTimer = 0;
+    /** The ring's fade (wakeRing) */
+    private ringTimer = 0;
+    /** The glow beside the video, made once it is first on (glow), the Short it is drawn for, and its drawing waiting
+     * (GLOW_REST_MS) */
+    private glows: HTMLCanvasElement[] = [];
+    private glowFor = '';
+    private glowTimer = 0;
     private columnWay = 'up';
     private swap: () => void;
 
@@ -210,6 +242,7 @@ export class ShortsView {
             setClass(self.column, COLUMN_CLASSES['in-' + self.columnWay]);
         };
         this.el = h('div', 'by-shorts');
+        // (the glow's two sides go first, under everything: made once it is on, glow)
         // (the video's corners rounded in the look's background, themes/youtube.css: a piece at each corner; the video
         // dimmed while the column has the focus: by the screen's classes)
         ['tl', 'tr', 'bl', 'br'].forEach(function (corner) {
@@ -285,6 +318,8 @@ export class ShortsView {
         this.list = !video ? [] : at >= 0 ? list.slice() : [video];
         this.at = Math.max(0, at);
         this.way = 1;
+        this.skips = 0;
+        this.skipEnd = false;
         this.reels = {};
         // (a tile's token for the Shorts after it; none: its overlay's, else YouTube's own sequence)
         this.token = video && video.sequence || '';
@@ -364,12 +399,16 @@ export class ShortsView {
         setShown(this.el, true);
         setShown(this.hint, !this.hinted);
         this.mark();
+        this.wakeRing();
     }
 
     /** Hidden (the player closed or plays another video); what it holds kept for show */
     hide(): void {
         this.shown = false;
         this.playWanted = false;
+        clearTimeout(this.ringTimer);
+        this.ringTimer = 0;
+        clearTimeout(this.glowTimer);
         clearTimeout(this.playTimer);
         clearTimeout(this.columnTimer);
         this.columnTimer = 0;
@@ -421,6 +460,14 @@ export class ShortsView {
     // ---- keys
 
     onKey(code: number): boolean {
+        this.wakeRing();
+        // (the glow waits for the keys to rest: GLOW_REST_MS from this one, for the Short showing where it has none
+        // yet; a key that moves on to another Short has that one's start bring it again)
+        clearTimeout(this.glowTimer);
+        var showing = this.current;
+        if (showing && this.glowFor !== showing.id && prefs().shortsGlow) {
+            this.glowSoon(showing);
+        }
         var panel = this.panelMade;
         if (panel && panel.shown) {
             panel.onKey(code);
@@ -578,8 +625,9 @@ export class ShortsView {
         }
         if (to >= this.list.length) {
             // (Down on the last: the part waited for, a loading sign meanwhile, then on by itself; a series given up asked
-            // anew)
-            if (by > 0) {
+            // anew, by a press of its own only: a held Down's repeats asked it back to back, one per repeat; before the
+            // sidebar's first Short has come, dropped: the part waited for stepped past that Short as it came)
+            if (by > 0 && press && this.list.length) {
                 this.tries = 0;
                 this.spent = false;
                 this.wait(true);
@@ -587,6 +635,8 @@ export class ShortsView {
             }
             return;
         }
+        // (moved: a skip that waited at the end is over)
+        this.skipEnd = false;
         this.closeAll();
         if (!stay) {
             this.onColumn = false;
@@ -595,6 +645,8 @@ export class ShortsView {
         if (this.host.controlsShown()) {
             this.host.hideControls();
         }
+        // (the glow the key set waiting was for the Short left: dropped, the next one's start brings its own)
+        clearTimeout(this.glowTimer);
         this.at = to;
         this.way = by;
         this.progressTo(0);
@@ -618,12 +670,118 @@ export class ShortsView {
         if (!short || short.id !== id) {
             return;
         }
+        this.skips = 0;
+        this.skipEnd = false;
+        this.glowSoon(short);
         var next = this.list[this.at + this.way];
         if (next) {
             this.host.ahead(next);
             this.ask(next);
         }
         this.more();
+    }
+
+    /** The ring round the video shown again (a key came, the screen opened); after RING_REST_MS without a key it fades,
+     * where Settings › Screens › Border around the Short says so (a bright ring standing as a Short plays on is what an
+     * OLED screen keeps); 'never': none. A timeout per key, nothing while the Short plays */
+    private wakeRing(): void {
+        var how = prefs().shortsRing;
+        var ring = this.ring;
+        clearTimeout(this.ringTimer);
+        this.ringTimer = 0;
+        toggleClass(ring, 'by-shorts-ring--off', how === 'never');
+        toggleClass(ring, 'by-shorts-ring--rest', false);
+        if (how === 'fades' && this.shown) {
+            var self = this;
+            this.ringTimer = setTimeout(function () {
+                self.ringTimer = 0;
+                toggleClass(ring, 'by-shorts-ring--rest', true);
+            }, RING_REST_MS) as unknown as number;
+        }
+    }
+
+    /** The glow drawn for short once the keys rest (GLOW_REST_MS; a key drops it, its Short's start brings it again);
+     * off: hidden at once */
+    private glowSoon(short: Video): void {
+        var self = this;
+        clearTimeout(this.glowTimer);
+        if (!prefs().shortsGlow) {
+            this.glow(short);
+            return;
+        }
+        this.glowTimer = setTimeout(function () { self.glow(short); }, GLOW_REST_MS) as unknown as number;
+    }
+
+    /** The Short's colours softly beside it (Settings › Screens › Glow beside the Short): each half of its picture (its
+     * tile's, else its smallest thumbnail, GLOW_PX, its bars left out) drawn GLOW_W x GLOW_H on a canvas on its side,
+     * fading out towards the screen's edge, stretched there by the screen. Once per Short as it moves (never while keys
+     * move through them); off: the sides hidden. Nothing made until it is first on */
+    private glow(short: Video): void {
+        var on = prefs().shortsGlow;
+        if (!on) {
+            if (this.glows.length) {
+                setShown(this.glows[0], false);
+                setShown(this.glows[1], false);
+            }
+            this.glowFor = '';
+            return;
+        }
+        if (this.glowFor === short.id) {
+            return;
+        }
+        this.glowFor = short.id;
+        if (!this.glows.length) {
+            for (var side = 0; side < 2; side++) {
+                var c = h('canvas', 'by-shorts-glow by-shorts-glow--' + (side ? 'right' : 'left')) as HTMLCanvasElement;
+                c.width = GLOW_W;
+                c.height = GLOW_H;
+                setShown(c, false);
+                this.el.insertBefore(c, this.el.firstChild);
+                this.glows.push(c);
+            }
+        }
+        var self = this;
+        var id = short.id;
+        firstPicture([short.image || thumbnail(id, GLOW_PX)], function (img) {
+            if (self.glowFor !== id) {
+                return;
+            }
+            // (the Short's own picture, its thumbnail's bars left out: as wide as its upright shape at the picture's
+            // height; each side its half)
+            var high = img.naturalHeight;
+            var wide = Math.min(img.naturalWidth, high * 9 / 16);
+            var from = (img.naturalWidth - wide) / 2;
+            for (var i = 0; i < 2; i++) {
+                var canvas = self.glows[i];
+                var ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+                ctx.globalCompositeOperation = 'source-over';
+                ctx.globalAlpha = 1;
+                ctx.clearRect(0, 0, GLOW_W, GLOW_H);
+                ctx.drawImage(img, from + i * wide / 2, 0, wide / 2, high, 0, 0, GLOW_W, GLOW_H);
+                // (fading out towards the screen's edge: each column erased more, so the look's background shows there)
+                ctx.globalCompositeOperation = 'destination-out';
+                for (var x = 0; x < GLOW_W; x++) {
+                    ctx.globalAlpha = i ? x / (GLOW_W - 1) : 1 - x / (GLOW_W - 1);
+                    ctx.fillRect(x, 0, 1, GLOW_H);
+                }
+                setShown(canvas, true);
+            }
+        });
+    }
+
+    /** The Short showing cannot be played by this player (only YouTube's would, or none): the next one the way of
+     * travel instead, as a key would (going up from the first: the next one down; at the end, the next part waited
+     * for); false where SKIPS_MAX in a row could not be played, none moving between them (the screen then closes, so
+     * an account or a line that plays none asks for no more) */
+    skip(): boolean {
+        if (++this.skips > SKIPS_MAX) {
+            this.skips = 0;
+            return false;
+        }
+        var by = this.way < 0 && this.at > 0 ? -1 : 1;
+        this.skipEnd = by > 0 && this.at + 1 >= this.list.length;
+        this.step(by, false, true);
+        return true;
     }
 
     /** The Short played to its end without looping: the next one, if one is listed (true); false: it plays again (the
@@ -764,6 +922,11 @@ export class ShortsView {
         if (!this.shown || this.list.length - 1 - this.at > AHEAD || this.tries >= RETRY_MS.length) {
             this.spent = this.tries >= RETRY_MS.length;
             this.wait(false);
+            // (a Short skipped at the end and nothing more came: not left standing with no word)
+            if (this.spent && this.skipEnd && this.shown) {
+                this.skipEnd = false;
+                this.host.stuck();
+            }
             return;
         }
         this.retryTimer = setTimeout(function () { self.more(); }, RETRY_MS[this.tries++]) as unknown as number;

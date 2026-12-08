@@ -19,8 +19,6 @@ export interface StretchKit {
     make(rate: number, s: number, channels: number): Stretch;
     /** Takes input (one array per channel, the run's next samples); returns the output finished so far */
     push(run: Stretch, input: Float32Array[]): Float32Array[];
-    /** The run's end: the output still held */
-    flush(run: Stretch): Float32Array[];
 }
 
 /** A run's state (stretchKit's alone) */
@@ -126,23 +124,23 @@ export function stretchKit(): StretchKit {
         return pick;
     }
 
-    /** Frames made while the input holds them (all: to the input's end, the last ones where the input allows), into
-     * one array per channel: their finished part (the last frame's second half kept for the next, r.outs) */
-    function frames(r: Stretch, all: boolean): Float32Array[] {
+    /** Frames made while the input holds them, into one array per channel: their finished part (the last frame's
+     * second half kept for the next, r.outs) */
+    function frames(r: Stretch): Float32Array[] {
         var n = r.n;
         var hop = r.hop;
         var channels = r.ins.length;
         // How many frames the input holds: each wants its search's room past its place (how the last one goes on lies
-        // within it), and at the run's end any that begins inside the input
+        // within it)
         var count = 0;
-        while (Math.round((r.frames + count + (all ? 1 : 0)) * hop * r.s) - r.base + (all ? 0 : r.seek + n) <= r.held) {
+        while (Math.round((r.frames + count) * hop * r.s) - r.base + r.seek + n <= r.held) {
             count++;
         }
         // (the arrays given away: one per channel per call, the only ones made; the frames add into r.outs)
         var done: Float32Array[] = [];
         var c;
         for (c = 0; c < channels; c++) {
-            done.push(new Float32Array(count * hop + (all ? hop : 0)));
+            done.push(new Float32Array(count * hop));
         }
         var w = r.window;
         for (var k = 0; k < count; k++) {
@@ -166,10 +164,6 @@ export function stretchKit(): StretchKit {
             r.from = src + r.base;
             r.frames++;
         }
-        // The run's end: the last frame's second half too
-        for (c = 0; all && c < channels; c++) {
-            done[c].set(r.outs[c].subarray(0, hop), count * hop);
-        }
         r.made += done[0].length;
         return done;
     }
@@ -182,19 +176,15 @@ export function stretchKit(): StretchKit {
             r.ins[c].set(input[Math.min(c, input.length - 1)], r.held);
         }
         r.held += more;
-        return frames(r, false);
+        return frames(r);
     }
 
-    function flush(r: Stretch): Float32Array[] {
-        return frames(r, true);
-    }
-
-    return { make: make, push: push, flush: flush };
+    return { make: make, push: push };
 }
 
 /** The worker's own part (whole in itself; kit: stretchKit's, made in the worker). A message { run, rate, s, input,
- * length, end } stretches the run's next length samples of input (one array per channel; a new run number starts a
- * run afresh; end: its last input, flushed), a second of input at a time: each second's output is answered as it is
+ * length } stretches the run's next length samples of input (one array per channel; a new run number starts a
+ * run afresh), a second of input at a time: each second's output is answered as it is
  * made, { run, at, output, ms } (where in the run's output it begins, in samples; its arrays handed over, not
  * copied), so the first sound after a jump comes after a second's work, not a whole segment's. Then the input's
  * arrays go back, { spent }, for the next input to be read into (none made per segment on the page's side). */
@@ -219,11 +209,6 @@ export function stretchWorker(kit: StretchKit, scope: { onmessage: ((e: MessageE
             var at = state.made;
             var to = Math.min(m.length, from + step);
             give(kit.push(state, input.map(function (x) { return x.subarray(from, to); })), at, t0);
-        }
-        if (m.end) {
-            var t1 = Date.now();
-            var end = state.made;
-            give(kit.flush(state), end, t1);
         }
         scope.postMessage({ spent: input }, input.map(function (x) { return x.buffer; }));
     };

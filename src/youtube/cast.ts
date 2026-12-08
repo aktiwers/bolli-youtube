@@ -12,6 +12,7 @@
 // none while Bolli is the TV's YouTube (passing them on to it was tried on
 // 2026-11-14: the phone, paired with Bolli, comes back to it first).
 
+import { query } from './core/http.js';
 import { KEY } from './core/keys.js';
 import { tr } from './core/i18n.js';
 import { android, foundOnNetwork } from './core/platform.js';
@@ -630,21 +631,6 @@ function trackOf(f: Fields): Fields {
     return out;
 }
 
-/** A query string's decoded fields */
-function query(text: string): Fields {
-    var out: Fields = {};
-    text.split('&').forEach(function (part) {
-        var at = part.indexOf('=');
-        if (at > 0) {
-            try {
-                out[decodeURIComponent(part.slice(0, at))] = decodeURIComponent(part.slice(at + 1).replace(/\+/g, ' '));
-            } catch (e) {
-                // Malformed: skipped
-            }
-        }
-    });
-    return out;
-}
 
 /** The lounge's state code: 0 ended, 1 playing, 2 paused, 3 loading or buffering */
 function stateOf(now: Playing): number {

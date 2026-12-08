@@ -26,6 +26,34 @@ html, body { background: #0f0f0f; }
 .by-section .bd-row { margin-left: 98px; width: 1182px; }
 .by-section .bd-row-title, .by-section .bd-row-strip { margin-left: -98px; }
 .by-section .bd-tile--gone { opacity: 1; }
+/* Settings › Screens › Auto-hide (main.ts autoHide; one class on the app each, changed only as the setting is):
+   The sidebar hidden (by-app--hide-side): its sliding part (views/rail.ts by-rail-slide: all but the clock and edit
+   mode's parts) off the screen's left edge by one transform, back with the focus (by-rail--open, edit mode too) at the
+   rail's own pace; a layer of its own for good while the setting is on, as the shade and the screen it slides with
+   (made a layer only while it moved, the TV made the layers anew at each open and close: app.css bd-stage). The
+   screens beside the rail start near the screen's edge (Settings › Screens › Left margin, 16 by default: the owner's
+   "very small" of 2026-12-08; their tiles by main.ts sidePad, laid out anew once as it changes; their right margin the
+   page's as ever). What follows the rows' margin there (the rows cut 6 short of it, the titles, statuses, the search
+   bar, Subscriptions' and Library's heads, Settings' columns, the empty screen, and the open rail's further push,
+   by-app--bare) is written from the margin chosen, in a style element of the app's own: ui/theme.ts bareRules */
+.by-app--hide-side .by-rail-slide { -webkit-transform: translate3d(-104px, 0, 0); -webkit-transition: -webkit-transform .2s ease; will-change: transform; }
+.by-app--hide-side .by-rail--open .by-rail-slide { -webkit-transform: translate3d(0, 0, 0); }
+/* Subscriptions' channels hidden with it (views/subscriptions.ts by-subs--hide: the column at the side): the column and
+   its line slide in from the left with the videos as the focus goes to them (one transform each, by the view, at the
+   videos' pace: app.css by-subs-rows), layers of their own for good there */
+.by-subs--hide .by-subs-column, .by-subs--hide .by-subs-rule { -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .7, .3, 1);
+                                                               will-change: transform; }
+/* The search bar and the clock hidden (by-app--hide-top): Home's and the topic screens' strip (its cover, microphone
+   and bar: three of their own, each by a transform at the rows' pace, base.css bd-page-content) up out of sight, down
+   with the focus on the bar (views/videos.ts by-strip--down, the rows down with it); the clock up and faded out, in
+   sight with the menus: the rail open, the search bar focused (views/rail.ts by-clock--menus); by itself where the
+   rail is not (Search, a page over a section), as ever. Only transforms and opacity: drawn by the compositor alone */
+.by-app--hide-top .by-section .by-feed-top, .by-app--hide-top .by-section .by-search-mic, .by-app--hide-top .by-section .by-search-bar {
+    -webkit-transform: translate3d(0, -104px, 0); -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .7, .3, 1); }
+.by-app--hide-top .by-section .by-strip--down { -webkit-transform: translate3d(0, 0, 0); }
+.by-app--hide-top .by-clock { opacity: 0; -webkit-transform: translate3d(0, -48px, 0); -webkit-transition: opacity .2s ease, -webkit-transform .2s ease; }
+.by-app--hide-top.by-app--rail .by-clock, .by-app--hide-top.by-app--search .by-clock, .by-app--hide-top.by-app--page .by-clock,
+.by-app--hide-top .by-clock--menus { opacity: 1; -webkit-transform: translate3d(0, 0, 0); }
 .by-rail-logo { left: 16px; top: 30px; width: 72px; height: 60px; border-radius: 10px; }
 .by-rail-logo--focused { box-shadow: 0 0 0 4px #f1f1f1; }
 /* No logo chosen: its place is empty, an empty square while focused (it still opens the menu) */
@@ -1134,6 +1162,8 @@ html, body { background: #0f0f0f; }
                   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
 .by-watch-meta { margin-top: 8px; font-size: 16px; line-height: 22px; color: #f1f1f1; text-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
 .by-watch-controls { left: 64px; top: 438px; width: 1152px; }
+/* (Settings › Screens › Related videos: hidden until Down: the controls at the screen's foot, the rows below it) */
+.by-watch--low .by-watch-controls { top: auto; bottom: 56px; }
 .by-watch-times { height: 22px; font-size: 14px; line-height: 22px; color: #e6e6e6; }
 .by-watch-bar { margin-top: 10px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .3); }
 .by-watch-loaded, .by-osd-loaded, .by-colours-bar-loaded { background: rgba(255, 255, 255, .45); }

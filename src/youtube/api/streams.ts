@@ -18,13 +18,14 @@
 // one is signed in.
 
 import { fakedStreams } from '../core/fake-net.js';
-import { ABORTED, abortSent, getText, HttpError } from '../core/http.js';
+import { ABORTED, abortSent, getText, HttpError, query } from '../core/http.js';
+import { keySystemFor, keySystemOf, keysPrefixed, prefixedHere, standardHere } from './key-system.js';
 import { language, tr } from '../core/i18n.js';
 import { android, AndroidShell, nativeLayer } from '../core/platform.js';
 import { problem, rawOf, wasTold } from '../core/problems.js';
 import { forget, load, save } from '../core/store.js';
 import { dayMonth, localClock } from '../core/time.js';
-import { Ended, paramBytes, text } from './feed.js';
+import { Ended, first, paramBytes, picture, text } from './feed.js';
 import { languageOrder, subtitleLanguages, trackName } from './languages.js';
 import { prefs } from './prefs.js';
 import { forgetScript, PlayerScript, playerScript, playerSts, scriptAtHand } from './player-script.js';
@@ -159,6 +160,13 @@ export interface Streams {
     description: string;
     /** A song's art track (musicTrack, told once: Auto asks every second) */
     song?: boolean;
+    /** What YouTube calls the video as music (videoDetails.musicVideoType without MUSIC_VIDEO_TYPE_: 'ATV' a song's art
+     * track, 'OMV' official, 'UGC' a person's, 'OFFICIAL_SOURCE_MUSIC', 'PODCAST_EPISODE'...; '' not music; absent: not
+     * told, as the guest's clients' replies never tell it, the TV's does) */
+    music?: string;
+    /** A music video whose picture stands still (player/still-cover.ts: told once its frames are read; null while they
+     * are) */
+    still?: boolean | null;
     /** Highest first */
     videos: Format[];
     /** Original audio first */
@@ -267,6 +275,9 @@ export interface NoStreams {
     refused?: boolean;
     /** A live stream that has ended, as YouTube still describes it */
     ended?: Ended;
+    /** A live stream or a premiere not begun yet (LIVE_STREAM_OFFLINE), as YouTube's reply describes it for its own
+     * players' waiting screen (upcomingOf) */
+    upcoming?: Upcoming;
     /** Both ways failed, at least one of them not by YouTube's word on the video but by its request (streamsFailure):
      * what that failed by, the one most worth asking again first ('no answer', 'http', 'refused') */
     failed?: string;
@@ -337,12 +348,20 @@ export function streams(id: string, fresh?: boolean, how?: 'ios' | 'lookup'): Pr
     // (while the bot check is known, the ask that finds out whether it still holds is one request, with a new
     // visitor id at once: not the refusal first and then that)
     var lookup = how === 'lookup';
-    return keep(id, false, function () { return ask(id, !!botKnown(), how === 'ios' || iosNow(id), lookup); }, fresh, lookup);
+    return keep(id, false, function () { return ask(id, !!botKnown(), how === 'ios' || learnedNow(iosOnly, id), lookup); }, fresh, lookup);
 }
 
 /** A video's streams as the account (askSigned; cached like streams; reloadToken: a reload's); rejects with NoStreams */
 export function sabrStreams(id: string, reloadToken?: string, fresh?: boolean): Promise<Streams> {
     return keep(id, true, function () { return askSigned(id, reloadToken || ''); }, fresh);
+}
+
+/** Whether an account is signed in, told without a request (the identity the youtube.com page keeps). Who asks the
+ * account's streams by itself, with nothing the viewer did, asks this first (the player's fullerLater): the account's
+ * way starts YouTube's player script before its request (askSigned: fetched, and ~45 MB in a worker), which a viewer
+ * who is not signed in would pay for a refusal */
+export function someoneSignedIn(): Promise<boolean> {
+    return lastAccount().then(function (key) { return !!key; }, function () { return false; });
 }
 
 /** A video's streams by one method: the account's (sabr; token: a reload's, if any), else a guest's (ios: of the iOS
@@ -355,6 +374,15 @@ export function streamsBy(id: string, sabr: boolean, token: string, fresh?: bool
  * then the Settings choice again (0: nothing learned). A refusal by the bot check ends it (botRefusedNow) */
 var learnedUntil = 0;
 var LEARNED_MS = 30 * 60 * 1000;
+/** The account's streams played where the guest's had failed (the player's ladder switched methods): the last such
+ * video and when. A second video so within SWITCHED_MS makes the account's first for every video for LEARNED_MS
+ * (sabrUntil; 0: not), on a TV where a guest's playback keeps failing; one passing failure teaches nothing (it took
+ * the guest's fallback and the Sound panel's offers away for 30 min). Seen 2026-12-05: a 2017 HD LG on a line that
+ * drops had every video stop and start anew about 32 s in since 0.1.389, which had stopped learning from a switch (up
+ * to 0.1.388 one switch made the account's first for 30 min) */
+var switched: { id: string; at: number } | null = null;
+var SWITCHED_MS = 10 * 60 * 1000;
+var sabrUntil = 0;
 /** SABR first for every video after YouTube's bot check refused the guest path (which it does for every video alike
  * while it lasts: a start would pay two refused requests first), until the guest path is asked again this much later.
  * With Settings › Streams by SABR off, SABR is for what the guest path cannot play, its starts being the slower: a start
@@ -393,7 +421,7 @@ function botKnown(): BotCheck | null {
 /** The address a stream URL was made for (its ip parameter: the one YouTube saw the request come from), as a number
  * made of it (the address itself is not kept); an IPv6 one by its network alone (its first four groups: the rest
  * changes by itself, day by day); 0: the URL names none */
-export function addressOf(url: string): number {
+function addressOf(url: string): number {
     var ip = decodeURIComponent((/[?&]ip=([^&]*)/.exec(url) || [])[1] || '');
     if (ip.indexOf(':') >= 0) {
         ip = ip.split(':').slice(0, 4).join(':');
@@ -467,10 +495,25 @@ var signedInOnly: { [id: string]: number } = {};
 /** Whether SABR goes first now (for video id, if given): for a video only SABR played lately, else the method that
  * worked lately, else sabrFirst (Settings) */
 export function sabrFirstNow(sabrFirst: boolean, id?: string): boolean {
-    if (id && signedInOnlyNow(id)) {
+    if (id && learnedNow(signedInOnly, id)) {
         return true;
     }
-    return Date.now() < learnedUntil ? false : botOn() || sabrFirst;
+    var now = Date.now();
+    return now < learnedUntil ? false : botOn() || now < sabrUntil || sabrFirst;
+}
+
+/** The account's streams played video id after the guest's failed it (the player's ladder switched methods): the
+ * second such video within SWITCHED_MS makes them first for every video for LEARNED_MS (switched) */
+export function switchedToSabr(id: string): void {
+    var now = Date.now();
+    if (switched && switched.id !== id && now - switched.at < SWITCHED_MS) {
+        switched = null;
+        learnedUntil = 0;
+        sabrUntil = now + LEARNED_MS;
+        problem('warn', 'streams', 'a guest\'s streams failed on two videos in a row where the account\'s played: the account\'s first for ' + LEARNED_MS / 60000 + ' min');
+        return;
+    }
+    switched = { id: id, at: now };
 }
 
 /** What decides how a video's streams are asked now, in words for the head of the Error log's page (a state, not a
@@ -488,6 +531,9 @@ export function routeState(): string[] {
     if (now < learnedUntil) {
         state.push('the account\'s streams failed where a guest\'s played: a guest\'s first for ' + Math.ceil((learnedUntil - now) / 60000) + ' more min');
     }
+    if (now < sabrUntil) {
+        state.push('a guest\'s streams failed on two videos in a row where the account\'s played: the account\'s first for ' + Math.ceil((sabrUntil - now) / 60000) + ' more min');
+    }
     state.push('a video\'s streams are asked first ' + (sabrFirstNow(signedInFirst()) ? 'as the account (signed in)' : 'as a guest'));
     return state;
 }
@@ -501,10 +547,20 @@ export function guestLiveToo(s: Streams, sabr: boolean): boolean {
     return sabr && !!s.live && !botOn();
 }
 
-/** Whether only SABR played video id lately (the guest path refused it for a reason of its own) */
-function signedInOnlyNow(id: string): boolean {
-    var at = signedInOnly[id];
+/** Whether video id was learned in (signedInOnly, iosOnly) within LEARNED_MS: only SABR played it lately (the guest
+ * path refused it for a reason of its own), or the iOS client did */
+function learnedNow(learned: { [id: string]: number }, id: string): boolean {
+    var at = learned[id];
     return !!at && Date.now() - at < LEARNED_MS;
+}
+
+/** What learned (signedInOnly, iosOnly) holds from LEARNED_MS ago or longer taken out (now: the time) */
+function forgetLearned(learned: { [id: string]: number }, now: number): void {
+    for (var other in learned) {
+        if (now - learned[other] >= LEARNED_MS) {
+            delete learned[other];
+        }
+    }
 }
 
 /** Videos the iOS client played (made for kids: VISIONOS refuses them as unplayable), and when: for LEARNED_MS the
@@ -512,19 +568,10 @@ function signedInOnlyNow(id: string): boolean {
  * goes by its streams' own mark, Streams.ios, whenever it comes) */
 var iosOnly: { [id: string]: number } = {};
 
-function iosNow(id: string): boolean {
-    var at = iosOnly[id];
-    return !!at && Date.now() - at < LEARNED_MS;
-}
-
 /** Video id marked as the iOS client's (on) or no longer */
 function iosLearned(id: string, on: boolean): void {
     var now = Date.now();
-    for (var other in iosOnly) {
-        if (now - iosOnly[other] >= LEARNED_MS) {
-            delete iosOnly[other];
-        }
-    }
+    forgetLearned(iosOnly, now);
     if (on) {
         iosOnly[id] = now;
     } else {
@@ -533,11 +580,12 @@ function iosLearned(id: string, on: boolean): void {
 }
 
 /** The method (sabr or as a guest) played where the other failed (why: the other's reason, if known; none: the
- * player's ladder switched methods for a start that did not move). SABR goes first for every video only after the bot
- * check (botRefused: for BOT_MS, longer after each refusal in a row, kept over a start of the app), and for one video
- * (id) only after a refusal about that video (an age check, members only: it is then played by SABR alone); any other failure of the guest path, or a ladder's switch to SABR, teaches nothing: the
- * next start asks as a guest again. The guest path goes first for a while after SABR failed for a reason not the
- * video's own */
+ * player's ladder switched methods for a start that did not move). SABR goes first for every video after the bot
+ * check (botRefused: for BOT_MS, longer after each refusal in a row, kept over a start of the app) or after the
+ * ladder's switch to SABR played a second video within SWITCHED_MS (switchedToSabr), and for one video (id) after a
+ * refusal about that video (an age check, members only: it is then played by SABR alone); any other single failure of
+ * the guest path teaches nothing: the next start asks as a guest again. The guest path goes first for a while after
+ * SABR failed for a reason not the video's own */
 export function learnMethod(sabr: boolean, why?: NoStreams, id?: string): void {
     var now = Date.now();
     var video = !!why && aboutTheVideo(why);
@@ -545,13 +593,11 @@ export function learnMethod(sabr: boolean, why?: NoStreams, id?: string): void {
         botRefusedNow();
     } else if (!sabr && !video) {
         learnedUntil = now + LEARNED_MS;
+        sabrUntil = 0;
+        switched = null;
         problem('warn', 'streams', 'the account\'s streams failed where a guest\'s played: a guest\'s first for ' + LEARNED_MS / 60000 + ' min');
     } else if (sabr && id && video) {
-        for (var other in signedInOnly) {
-            if (now - signedInOnly[other] >= LEARNED_MS) {
-                delete signedInOnly[other];
-            }
-        }
+        forgetLearned(signedInOnly, now);
         signedInOnly[id] = now;
     }
 }
@@ -588,10 +634,15 @@ export interface Drm {
     cpn: string;
     /** When the reply came (ms): the media server holds a playback's first pieces about 3 s counted from then */
     at: number;
+    /** The key system it plays by (api/key-system.ts: 'playready'; none named: Widevine), and whether by the older
+     * prefixed interface (player/keys.ts) */
+    system?: string;
+    prefixed?: boolean;
 }
 
-/** Whether this device plays copy-protected formats itself: a browser with the standard key system interface and
- * Media Source (webOS 3 and later; webOS 1-2 have neither key interface); on Android its own player, where it is on in
+/** Whether this device plays copy-protected formats itself: a browser with a key system interface (the standard one,
+ * or the older prefixed one: api/key-system.ts) and Media Source (webOS 3 and later; webOS 1-2 have neither key
+ * interface); on Android its own player, where it is on in
  * Settings and the APK's shell has a key system's way (android/native.ts drm: Android's Widevine; the web view's
  * refuses the key system, seen 2026-12-01 on the emulator: such a video goes to YouTube's player there, as before) */
 export function drmHere(): boolean {
@@ -599,22 +650,38 @@ export function drmHere(): boolean {
         var layer = nativeLayer() as { drm?: boolean } | undefined;
         return !!layer && !!layer.drm && prefs().nativePlayer;
     }
-    var nav = typeof navigator === 'undefined' ? null : navigator as unknown as { requestMediaKeySystemAccess?: unknown };
-    return !!nav && typeof nav.requestMediaKeySystemAccess === 'function' && typeof MediaSource !== 'undefined';
+    return (standardHere() || prefixedHere()) && typeof MediaSource !== 'undefined';
 }
 
-/** Whether every format of a protected reply has an address of its own (as most have: played here). A reply whose
- * addresses the player script has to sign (signatureCipher: Vevo's music videos, seen 2026-12-01) is held by the media
- * server past every try: YouTube's player plays those, as before */
+/** Whether every format of a protected reply has an address: of its own (as most have), or signed (signatureCipher:
+ * label music, Vevo's; its signature worked out by the player script, signedAddress) */
 function ownAddresses(reply: any): boolean {
-    return (reply.streamingData.adaptiveFormats as any[]).every(function (f) { return !!f.url; });
+    return (reply.streamingData.adaptiveFormats as any[]).every(function (f) { return !!(f.url || f.signatureCipher || f.cipher); });
+}
+
+/** A signed address (signatureCipher: the scrambled signature s, its parameter's name sp, the address) with its
+ * signature worked out by the player script (PlayerScript.sig), as YouTube's own app asks it */
+function signedAddress(cipher: string, script: PlayerScript): Promise<string> {
+    var q = query(cipher);
+    var url = q.url || '';
+    return script.sig(q.s || '').then(function (sig) {
+        return url + (url.indexOf('?') < 0 ? '?' : '&') + (q.sp || 'signature') + '=' + encodeURIComponent(sig);
+    });
 }
 
 /** A protected reply's format the device's key system takes: H.264 and VP9 pictures and AAC sound with an address;
- * not in HDR (the licence is asked for the SDR feature: keys.ts; an HDR one not tried on the TV yet) */
-export function drmPlayable(f: any): boolean {
-    return !!f.drmFamilies && !!f.url && /^(video\/mp4; codecs="avc1|video\/webm; codecs="vp0?9[".]|audio\/mp4; codecs="mp4a\.40\.2")/.test(f.mimeType || '') &&
-        !eotfOf(f) && shown(f) && supported(f);
+ * in HDR too, its licence asked for HDR as YouTube's TV player asks it (keys.ts licenceBody), but not on Android
+ * (its own player asks the licence for SDR: android/native.ts) */
+export function drmPlayable(f: any, system?: string): boolean {
+    return !!f.url && keyable(f, system);
+}
+
+/** A protected format the key system (api/key-system.ts; none named: Widevine) takes, whatever its address
+ * (drmPlayable; a signed one is signed only so): PlayReady only where YouTube names it (H.264 and AAC) */
+function keyable(f: any, system?: string): boolean {
+    var k = keySystemOf(system);
+    return !!f.drmFamilies && (!k.family || f.drmFamilies.indexOf(k.family) >= 0) && k.takes.test(f.mimeType || '') &&
+        (!eotfOf(f) || !android()) && shown(f) && supported(f);
 }
 
 /** A format's length (ms) as its address tells it (dur, s), else the video's (s): a protected format names none */
@@ -635,24 +702,51 @@ function withN(url: string, script: PlayerScript, transforms: { [n: string]: Pro
     });
 }
 
-/** A protected reply's streams (drmHere, ownAddresses): each address's n transformed, as every address the player is
- * given, its formats' lengths from their addresses where the reply names none; rejects as SABR_SCRIPT where the
- * transform fails */
-function protectedStreams(id: string, reply: any, script: PlayerScript, cver: string): Promise<Streams> {
+/** A protected reply's streams (drmHere, ownAddresses): a signed address signed (signedAddress), each address's n
+ * transformed, as every address the player is given, its formats' lengths from their addresses where the reply names
+ * none; rejects as SABR_SCRIPT where the transform fails, as PROTECTED where a signature does (YouTube's player is
+ * offered for it, as before signed ones were played here) */
+export function protectedStreams(id: string, reply: any, script: PlayerScript, cver: string): Promise<Streams> {
+    // (the media server's hold on the first pieces counts from the reply: Drm.at, not from after the signing)
+    var at = Date.now();
+    return keySystemFor(id).then(function (system) {
+        if (!system) {
+            throw { status: 'PROTECTED', reason: 'YouTube sent the account copy-protected formats only (no key system granted here)' } as NoStreams;
+        }
+        return protectedBy(system, id, reply, script, cver, at);
+    });
+}
+
+/** protectedStreams by key system */
+function protectedBy(system: string, id: string, reply: any, script: PlayerScript, cver: string, at: number): Promise<Streams> {
     var transforms: { [n: string]: Promise<string> } = {};
     var formats: any[] = reply.streamingData.adaptiveFormats;
     var length = +(reply.videoDetails && reply.videoDetails.lengthSeconds) || 0;
+    // (a signature the script's code failed on, not n: YouTube's player offered; the script not running or its worker
+    // not answering is the script's failure, SABR_SCRIPT, as for n (a stop, OK to try again). Each a worker's round trip,
+    // so only the formats the key system takes are signed, the others left without an address: drmPlayable)
+    var sigFailed = false;
     return Promise.all(formats.map(function (f) {
-        f.approxDurationMs = f.approxDurationMs || String(addressLength(f.url, length));
-        return withN(f.url, script, transforms).then(function (url) {
+        var signed = !f.url && keyable(f, system) ? signedAddress(f.signatureCipher || f.cipher, script).then(null, function (e: Error & { signature?: boolean }) {
+            sigFailed = sigFailed || !!e.signature;
+            throw e;
+        }) : null;
+        if (!f.url && !signed) {
+            return undefined;
+        }
+        return (signed || Promise.resolve(f.url as string)).then(function (address) {
+            f.approxDurationMs = f.approxDurationMs || String(addressLength(address, length));
+            return withN(address, script, transforms);
+        }).then(function (url) {
             f.url = url;
         });
     })).then(function () {
-        var s = streamsOf(reply, true, drmPlayable);
-        s.drm = { id: id, params: reply.streamingData.drmParams || '', cver: cver, cpn: newCpn(), at: Date.now() };
+        var s = streamsOf(reply, true, function (f) { return drmPlayable(f, system); });
+        s.drm = { id: id, params: reply.streamingData.drmParams || '', cver: cver, cpn: newCpn(), at: at, system: system, prefixed: keysPrefixed() };
         return s;
     }, function (e: Error) {
-        throw { status: 'SABR_SCRIPT', reason: e.message } as NoStreams;
+        throw (sigFailed ? { status: 'PROTECTED', reason: 'YouTube sent the account copy-protected formats only, signed (their signature: ' + e.message + ')' } :
+            { status: 'SABR_SCRIPT', reason: e.message }) as NoStreams;
     });
 }
 
@@ -671,6 +765,60 @@ export function protectedAlone(reply: any): boolean {
  * is offered (onlyYouTubePlays) */
 export function protectedOnly(e: NoStreams): boolean {
     return e.status === 'PROTECTED';
+}
+
+/** A live stream or a premiere not begun yet, as YouTube's reply describes it for its own players' waiting screen
+ * (playabilityStatus.liveStreamability's offline slate, seen 2026-12-07 on the TV and web clients): when it is to begin
+ * (ms since 1970; 0: not told, as for a stream that went offline), its picture (the slate's largest, else the video's
+ * own), how often those players ask YouTube again meanwhile (ms), its title and channel where the reply names them
+ * (the TV client's did not: ''), and the account's reminder of it (null: none offered) */
+export interface Upcoming {
+    start: number;
+    picture: string;
+    poll: number;
+    title: string;
+    channel: string;
+    remind: Remind | null;
+}
+
+/** The account's reminder of a stream not begun yet, the slate's Notify me (YouTube tells the account's devices, its
+ * phone too, when it begins): whether it is set, and YouTube's commands that set it and take it off (api/watch.ts run).
+ * Offered to an account only: a guest's slate has a button that asks to sign in (seen on the TV, 2026-12-07) */
+export interface Remind {
+    set: boolean;
+    on: any;
+    off: any;
+}
+
+/** What YouTube asks its own players to wait between asks for a stream not begun yet, where its reply does not say */
+var UPCOMING_POLL_MS = 15000;
+
+/** The waiting screen's description in a reply that did not play (playable: its playabilityStatus, details: its
+ * videoDetails), where it is one of a stream not begun yet; else undefined */
+export function upcomingOf(playable: any, details: any): Upcoming | undefined {
+    // (only YouTube's "not begun yet": a members-only or age-checked premiere's refusal may tell isUpcoming too, and is
+    // a refusal)
+    if (!playable || playable.status !== 'LIVE_STREAM_OFFLINE') {
+        return undefined;
+    }
+    var live = playable.liveStreamability && playable.liveStreamability.liveStreamabilityRenderer;
+    var slate = live && live.offlineSlate && live.offlineSlate.liveStreamOfflineSlateRenderer || {};
+    // (the largest of each list: picture's fill past any width)
+    return {
+        start: (+slate.scheduledStartTime || 0) * 1000,
+        picture: picture(slate.thumbnail, 0, 1e9) || picture(details && details.thumbnail, 0, 1e9),
+        poll: +(live && live.pollDelayMs) || UPCOMING_POLL_MS,
+        title: details && details.title || '',
+        channel: details && details.author || '',
+        remind: remindOf(first(slate.actionButtons, 'toggleButtonRenderer'))
+    };
+}
+
+/** The account's reminder in a slate's toggle (its Notify me, "Notification on" while set), else null */
+function remindOf(toggle: any): Remind | null {
+    var on = first(toggle && toggle.defaultServiceEndpoint, 'addUpcomingEventReminderEndpoint');
+    var off = first(toggle && toggle.toggledServiceEndpoint, 'removeUpcomingEventReminderEndpoint');
+    return on && off ? { set: !!toggle.isToggled, on: { addUpcomingEventReminderEndpoint: on }, off: { removeUpcomingEventReminderEndpoint: off } } : null;
 }
 
 /** Removed, or a live stream not live yet: no method plays it, nor YouTube's player */
@@ -718,7 +866,7 @@ export function firstStreams(id: string): Promise<Streams> {
 export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking): Promise<Streams> {
     var sabr = sabrFirstNow(sabrFirst, id);
     // (a video only SABR plays is marked so as when the guest path refused it: the player does not switch to that path)
-    var signedIn = sabr && signedInOnlyNow(id);
+    var signedIn = sabr && learnedNow(signedInOnly, id);
     var by = function (viaSabr: boolean): Promise<Streams> {
         var ask = function (fresh: boolean): Promise<Streams> { return streamsBy(id, viaSabr, '', fresh); };
         return asking ? patient(ask, function () { return asking(viaSabr, true); }, stuckFor(viaSabr)) : ask(false);
@@ -728,11 +876,12 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking)
             return onlyBy(s);
         }
         // (the account's copy-protected, played through the device's keys: a guest's unprotected streams first where a
-        // guest is let in, their start the quicker; not while the bot check is known to refuse them)
+        // guest is let in, their start the quicker, unless the viewer chose the protected list's higher quality
+        // (fuller); not while the bot check is known to refuse them)
         if (s.drm && !botOn() && !(asking && !asking(false, false))) {
             // (the guest's not marked as the only way: the account's played here, and the ladder may go back to them;
             // a refusal learned as the live branch's is)
-            return by(false).then(null, function (e: NoStreams) {
+            return by(false).then(function (guest) { return fuller(guest, s); }, function (e: NoStreams) {
                 learnMethod(true, e, id);
                 return onlyBy(s);
             });
@@ -812,13 +961,15 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking)
 function bothFailed(e: NoStreams, other: NoStreams, sabr: boolean): NoStreams {
     var tv = sabr ? e : other;
     var guest = sabr ? other : e;
+    // (a stream not begun yet, as either way told it: its waiting screen)
+    var upcoming = e.upcoming || other.upcoming;
     if (tv.asYouTube && guest.status === tv.status) {
-        return { status: tv.status, reason: tv.reason, refused: true, ended: guest.ended } as NoStreams;
+        return { status: tv.status, reason: tv.reason, refused: true, ended: guest.ended, upcoming: upcoming } as NoStreams;
     }
     var by = [streamsFailure(e), streamsFailure(other)];
     var lead = leading(e, other);
     return { status: lead.status, first: lead.reason, reason: e.reason + (other.reason ? ' (' + (sabr ? 'as a guest' : 'SABR') + ': ' + other.reason + ')' : ''),
-        failed: ['no answer', 'http', 'refused'].filter(function (one) { return by.indexOf(one) >= 0; })[0] } as NoStreams;
+        failed: ['no answer', 'http', 'refused'].filter(function (one) { return by.indexOf(one) >= 0; })[0], upcoming: upcoming } as NoStreams;
 }
 
 /** s, or the other method's list (ask) where that has more for the device (fuller): asked once, not patiently, and
@@ -851,18 +1002,28 @@ function top(s: Streams): number {
  * come (a kept one comes at once; one asked ahead, with the tile's streams, is kept by the time of OK) */
 var FULLER_MS = 1500;
 
-/** Whether the other method's list is worth asking for: s is short of what the video has for this device, and what
- * it has is below the most Settings › Quality play (Auto: 4K). A guest's short list only while YouTube's player
- * script is at hand (the signed-in method needs it: asked cold, while browsing or at a start, it would fetch and
- * start the script for a list that then comes too late; it is at hand from a session's first video on, which asks
- * the signed-in streams for its sound: the player's soundAhead) */
-export function shortOf(s: Streams): boolean {
-    return s.short && top(s) < (prefs().quality || AUTO_LINES) && (!!s.sabr || scriptAtHand());
+/** Whether s is short of what the video has for this device, and what it has is below the most Settings › Quality
+ * play (Auto: 4K): the other method's list may have more that is played (shortOf before a start; a guest's video once
+ * its picture moves: the player's fullerLater) */
+export function shortList(s: Streams): boolean {
+    return s.short && top(s) < (prefs().quality || AUTO_LINES);
 }
 
-/** s, or other (the other method's streams of the same video) where that has a higher format the device plays */
+/** Whether the other method's list is worth asking for before a start: s is short (shortList). A guest's short list
+ * only while YouTube's player script is at hand (the signed-in method needs it: asked cold, while browsing or at a
+ * start, it would fetch and start the script for a list that then comes too late; it is at hand on a TV that is not
+ * small once the Sound panel or a guest's short list asked the signed-in streams: the player's soundAhead and
+ * fullerLater) */
+export function shortOf(s: Streams): boolean {
+    return shortList(s) && (!!s.sabr || scriptAtHand());
+}
+
+/** s, or other (the other method's streams of the same video) where that has a higher format the device plays; a
+ * copy-protected other only where the viewer chose its quality over the quicker start (Settings › Playback ›
+ * Copy-protected videos: its start 4.5-7 s slower), whichever method came first, or where s has nothing the device
+ * plays (a start that would fail) */
 export function fuller(s: Streams, other: Streams): Streams {
-    return top(other) > top(s) ? other : s;
+    return top(other) > top(s) && (!other.drm || prefs().protectedBest || !top(s)) ? other : s;
 }
 
 /** A copy of s marked as playable by its method only (the kept one serves later plays, which try the first method
@@ -878,7 +1039,11 @@ function onlyBy(s: Streams): Streams {
 
 /** A video's streams kept by this method at now: answered within KEEP_MS, or on their way for less than stuck */
 function keptOf(id: string, sabr: boolean, now: number): typeof kept[0] | undefined {
-    return kept.filter(function (k) { return k.id === id && k.sabr === sabr && now - k.at < (k.got ? KEEP_MS : stuckFor(sabr)); })[0];
+    // (copy-protected streams kept while this device played them, and it no longer does (Android's own player given up
+    // or turned off): asked anew, not handed to the web view's engine, which refuses the key system)
+    return kept.filter(function (k) {
+        return k.id === id && k.sabr === sabr && now - k.at < (k.got ? KEEP_MS : stuckFor(sabr)) && !(k.got && k.got.drm && !drmHere());
+    })[0];
 }
 
 /** The settings that decide what is kept of a video's formats, as they are now: HDR (and on Android whether a player
@@ -969,8 +1134,8 @@ export function keeps(s: Streams, f: Format): boolean {
 
 /** A video's streams as a start would get them first, where they are at hand now (kept, answered: nothing asked;
  * null: not): a start reads from them what it is about to play before it stops what plays (the player's start) */
-export function streamsNow(id: string, sabrFirst: boolean): Streams | null {
-    var had = keptOf(id, sabrFirstNow(sabrFirst, id), Date.now());
+export function streamsNow(id: string): Streams | null {
+    var had = keptOf(id, sabrFirstNow(signedInFirst(), id), Date.now());
     if (!had || !had.got) {
         return null;
     }
@@ -1299,7 +1464,8 @@ function askSigned(id: string, reloadToken: string, restarted?: boolean): Promis
                 var message = playable.errorScreen && playable.errorScreen.playerErrorMessageRenderer;
                 var reason = playable.reason || '';
                 var under = message ? text(message.subreason) : '';
-                var failed = { status: playable.status || 'NO_REPLY', reason: under && under !== reason ? (reason ? reason + (/[.!?]$/.test(reason) ? ' ' : '. ') : '') + under : reason } as NoStreams;
+                var failed = { status: playable.status || 'NO_REPLY', reason: under && under !== reason ? (reason ? reason + (/[.!?]$/.test(reason) ? ' ' : '. ') : '') + under : reason,
+                    upcoming: upcomingOf(playable, reply.videoDetails) } as NoStreams;
                 if (!message || message.proceedButton || botCheck(playable)) {
                     throw failed;
                 }
@@ -1441,7 +1607,8 @@ function ask(id: string, again: boolean, ios?: boolean, lookup?: boolean): Promi
         }
         var details = reply && reply.videoDetails || {};
         var failure = { status: playable.status || 'NO_REPLY', reason: playable.reason || '', length: +details.lengthSeconds || undefined,
-            ended: details.isLiveContent && !details.isLive && details.title && details.channelId ? { id: id, title: details.title, channel: details.author || '', channelId: details.channelId } : undefined } as NoStreams;
+            ended: details.isLiveContent && !details.isLive && !details.isUpcoming && details.title && details.channelId ? { id: id, title: details.title, channel: details.author || '', channelId: details.channelId } : undefined,
+            upcoming: upcomingOf(playable, details) } as NoStreams;
         if (ios) {
             iosLearned(id, false);
         }
@@ -1527,7 +1694,7 @@ export function streamsOf(reply: any, sabr?: boolean, only?: (f: any) => boolean
     // audio cut is handled in the SABR engine: containers.ts wholeFrames)
     var audios = audioTracks(playable.filter(function (f) {
         var sound = soundOf(f.mimeType, +f.audioChannels || 2);
-        return !!sound && (sabr || sound === 'aac' || sound === 'opus');
+        return !!sound && (sabr || stereoSound(sound));
     }));
     var tracklist = reply.captions && reply.captions.playerCaptionsTracklistRenderer || {};
     var paid = reply.paidContentOverlay && reply.paidContentOverlay.paidContentOverlayRenderer;
@@ -1548,6 +1715,7 @@ export function streamsOf(reply: any, sabr?: boolean, only?: (f: any) => boolean
         hasHdr: playableHdr(every),
         hasUpscaled: every.some(function (f) { return !!f.upscaled; }),
         storyboard: storyboardOf(reply.storyboards),
+        music: musicTypeOf(details) || (sabr ? '' : undefined),
         live: live ? { segment: +live.targetDurationSec, dvr: +live.maxDvrDurationSec || 0 } : null
     };
     // (one that has ended reaches back over all of it where YouTube names no window)
@@ -1566,6 +1734,14 @@ export function streamsOf(reply: any, sabr?: boolean, only?: (f: any) => boolean
 /** The sounds YouTube has a video's audio in, as Settings › Audio codec lists them: stereo AAC and Opus, 5.1 AAC,
  * Dolby Digital 5.1 and Dolby Digital Plus 5.1, Eclipsa Audio 5.1 (IAMF) */
 export var SOUNDS = ['aac', 'opus', 'aac51', 'ac3', 'eac3', 'iamf'];
+/** The stereo ones among SOUNDS, AAC before Opus: what every client gets (the others only signed in) and what YouTube
+ * boosts (Voice boost) */
+var STEREO = ['aac', 'opus'];
+
+/** Whether sound (one of SOUNDS) is a stereo one (STEREO) */
+export function stereoSound(sound: string): boolean {
+    return STEREO.indexOf(sound) >= 0;
+}
 var SOUND_NAMES: { [sound: string]: string } = { aac: 'AAC', opus: 'Opus', aac51: 'AAC 5.1', ac3: 'Dolby Digital 5.1', eac3: 'Dolby Digital Plus 5.1', iamf: 'Eclipsa Audio 5.1' };
 /** A format of each sound, as YouTube names its (the device is asked about these: soundPlays) */
 var SOUND_SAMPLES: { [sound: string]: string } = {
@@ -1597,7 +1773,7 @@ export function soundPlays(sound: string): boolean {
 /** Whether Settings ask for sound only signed-in streams have: Voice boost, or a surround codec the device plays */
 export function soundSignedIn(): boolean {
     var sound: string = prefs().sound;
-    return prefs().voiceBoost || sound !== 'auto' && sound !== 'aac' && sound !== 'opus' && soundPlays(sound);
+    return prefs().voiceBoost || sound !== 'auto' && !stereoSound(sound) && soundPlays(sound);
 }
 
 /** Whether a start asks for a video's streams signed in first (by SABR): Settings › Streams by SABR, or sound only
@@ -1633,9 +1809,9 @@ function boostOf(track: AudioTrack): Format | null {
     if (own) {
         return own;
     }
-    for (var i = 0; i < 2; i++) {
-        var stereo = track.sounds[SOUNDS[i]];
-        if (stereo && stereo.boost && !failed[SOUNDS[i]]) {
+    for (var i = 0; i < STEREO.length; i++) {
+        var stereo = track.sounds[STEREO[i]];
+        if (stereo && stereo.boost && !failed[STEREO[i]]) {
             return stereo.boost;
         }
     }
@@ -1793,6 +1969,67 @@ function sameCode(language: string): string {
 /** Media Source's answers by codec, range, height and frame rate (asked once each: a video with dubs has ~100 formats
  * of a few kinds) */
 var SUPPORTED: { [key: string]: boolean } = {};
+
+/** A frame rate an Android device's decoders leave untold for a size they take (a VP9 decoder naming 3840x2160 at 30
+ * and saying nothing of 60, as Android's emulator's): it is tried as a video plays it (player/own-player.ts tryRate),
+ * its frames counted, and kept here by rateKey: 1 played without dropping frames; -1 dropped them in one run (offered
+ * no more in that run, tried again in the next: a trial's five seconds may meet the box busy); 0 dropped them in two
+ * runs (offered no more). The device's (its decoders', the same for every profile on it) */
+var RATES_KEY = 'youtube.rates';
+var rates: { [key: string]: number } | null = null;
+/** The formats tried in this run whose frames dropped, by rateKey */
+var droppedNow: { [key: string]: boolean } = {};
+/** A format as its frame rate is tried */
+type RateFormat = { mime: string; width: number; height: number; fps: number };
+/** Whether the decoders name a format's size and rate, by rateKey (asked once each) */
+var NAMED: { [key: string]: boolean } = {};
+/** rateDoubt: named, or played here; untold and not tried yet; untold and tried here with frames dropped */
+export var RATE_SURE = 0;
+export var RATE_UNTRIED = 1;
+export var RATE_DROPS = 2;
+
+/** A format's codec, size and frame rate as its trial is kept ('vp9 3840x2160@60') */
+function rateKey(f: RateFormat): string {
+    return ((/codecs="([^".]+)/.exec(f.mime) || [])[1] || '') + ' ' + f.width + 'x' + f.height + '@' + Math.floor(f.fps);
+}
+
+/** The rates tried on this device (RATES_KEY), read once */
+function triedRates(): { [key: string]: number } {
+    return rates || (rates = load<{ [key: string]: number }>(RATES_KEY) || {});
+}
+
+/** Whether this device may play a format at its frame rate (Android: RATE_SURE where its decoders name the rate for
+ * the size or it was tried and played here; RATE_UNTRIED where they take the size, in hardware past 1080 lines, but
+ * name no such rate and it was not tried, or dropped frames in an earlier run only; RATE_DROPS dropped frames in this
+ * run or in two). Elsewhere, for HDR (its decoders' answer is taken leniently: supported, androidHdr) and for a size
+ * no decoder takes, RATE_SURE: supported says what plays */
+export function rateDoubt(f: RateFormat): number {
+    var shell = typeof window === 'undefined' ? null : android();
+    if (!shell || !shell.decodes || !f.width || !f.height || !f.fps || hdrOf(f.mime)) {
+        return RATE_SURE;
+    }
+    var key = rateKey(f);
+    if (NAMED[key] === undefined) {
+        var codec = key.split(' ')[0];
+        NAMED[key] = shell.decodes(codec, f.width, f.height, f.fps) || !shell.decodes(codec, f.width, f.height, 0);
+    }
+    if (NAMED[key]) {
+        return RATE_SURE;
+    }
+    var tried = triedRates()[key];
+    return droppedNow[key] || tried === 0 ? RATE_DROPS : tried === 1 ? RATE_SURE : RATE_UNTRIED;
+}
+
+/** A trial's end (rateDoubt): the format's rate played here, or dropped frames (offered no more in this run; for good
+ * where it did in an earlier run too); the answers asked before are asked anew */
+export function rateTried(f: RateFormat, plays: boolean): void {
+    var tried = triedRates();
+    var key = rateKey(f);
+    droppedNow[key] = !plays;
+    tried[key] = plays ? 1 : tried[key] === -1 ? 0 : -1;
+    save(RATES_KEY, tried);
+    SUPPORTED = {};
+}
 /** The names this TV's Media Source took HDR formats under where they are not the app's own (hdrName), by the format's
  * mime here (Format.mime): what a buffer for it is made with (sourceMime). One name for a kind, whatever its size (the
  * name a later size was taken under stands): a pipeline makes one buffer for every size of a kind, and a size taken
@@ -1873,16 +2110,17 @@ var wordRead = false;
  * may take them all the same, the picture then mapped down by the TV, or shown flat) and Settings › HDR says so
  * (hdrBlocked). Where it says yes, they are played on an engine whose Media Source does not answer for the range
  * (hdrScreen); on one that does, nothing changes: the Media Source is asked as ever. The answers so far and the
- * streams kept are let go where the word changes what they would be: a no after anything else, a yes after a no,
- * and a first yes on an engine found not to answer for the range (not before an HDR format was asked about: nothing
- * was decided without the word then, and a start's streams loaded ahead stay) */
+ * streams kept are let go where the word changes what they would be: a no after a yes, a yes after a no, a first no
+ * once an HDR format was asked about (ranged known), and a first yes on an engine found not to answer for the range
+ * (not before an HDR format was asked about: nothing was decided without the word then, and a start's streams loaded
+ * ahead stay; a TV without HDR says no at every start, after its first tile's streams were asked ahead) */
 export function takeScreenHdr(shows: boolean): void {
     var was = screenHdr;
     if (wordRead && was !== shows) {
         save(SCREEN_KEY, shows);
     }
     screenHdr = shows;
-    if (shows ? was === false || was === null && ranged === false : was !== false) {
+    if (shows ? was === false || was === null && ranged === false : was === true || was === null && ranged !== null) {
         forgetAnswers();
     }
 }
@@ -2063,6 +2301,14 @@ function supported(f: any): boolean {
         var sizes = sized && f.width && f.height ? '; width=' + f.width + '; height=' + f.height + (f.fps ? '; framerate=' + f.fps : '') : '';
         var asked = eotf ? !!hdrName(f.mimeType, eotf, sizes) : MediaSource.isTypeSupported(f.mimeType + sizes);
         var decoders = shell && shell.decodes && f.width && f.height ? shell.decodes(codec, f.width, f.height, f.fps || 0) : null;
+        // (a frame rate the decoders leave untold for a size they take: offered unless it was tried here and dropped
+        // frames, rateDoubt)
+        if (decoders === false && f.fps && shell!.decodes!(codec, f.width, f.height, 0)) {
+            var rated = { mime: f.mimeType, width: f.width, height: f.height, fps: f.fps };
+            // (the decoders' two answers are in: not asked again)
+            NAMED[rateKey(rated)] = false;
+            decoders = rateDoubt(rated) !== RATE_DROPS;
+        }
         SUPPORTED[key] = asked && (decoders !== null ? decoders : sized || !/av01/.test(f.mimeType));
     }
     return SUPPORTED[key];
@@ -2071,7 +2317,12 @@ function supported(f: any): boolean {
 /** A format's codec as viewers name it ("VP9", "AV1", "H.264"; '' one not known) */
 export function codecName(mime: string): string {
     var kind = codecKind(mime);
-    return kind === 'video/webm vp9' ? 'VP9' : kind === 'video/mp4 av01' ? 'AV1' : kind === 'video/mp4 avc1' ? 'H.264' : '';
+    for (var codec in CODECS) {
+        if (CODECS[codec].kind === kind) {
+            return CODECS[codec].name;
+        }
+    }
+    return '';
 }
 
 /** Why this device plays no HDR now ('' it does), for Settings › HDR: 'screen', its screen shows none (webOS: also
@@ -2129,7 +2380,7 @@ export function hdrState(): string[] {
         var chrome = /Chrome\/(\d+)/.exec(typeof navigator === 'undefined' ? '' : navigator.userAgent);
         said = ['sizes checked: ' + reads(SIZE_PAIR) + ' · eotf validated: ' + reads(RANGE_PAIR) +
             ' · vp9.2 with eotf: ' + yes(takes(HDR_VP9.mimeType + '; eotf=smpte2084')) + ' · long VP9 name strict: ' + reads(LONG_PAIR) +
-            ' · AV1 8-bit: ' + yes(takes(CODEC_SAMPLES.av1)) + ', 10-bit: ' + yes(takes(HDR_AV1.mimeType)),
+            ' · AV1 8-bit: ' + yes(takes(CODECS.av1.sample)) + ', 10-bit: ' + yes(takes(HDR_AV1.mimeType)),
             'dynamic-range query: ' + yes(wideScreen()) + ' · ' + (chrome ? 'Chrome ' + chrome[1] : 'no Chrome named')];
     }
     return ['HDR played here: VP9 ' + yes(supported(HDR_VP9)) + ', AV1 ' + yes(supported(HDR_AV1)) + ' (' + settings + ')' +
@@ -2145,26 +2396,29 @@ export function screenRangesName(): string {
     return !shell || types === null ? '' : types ? types.toUpperCase().split(',').join(', ') : 'none';
 }
 
-/** Settings › Video codec's choices as format kinds without their range (codecKind) */
-var CODEC_KINDS: { [codec: string]: string } = { vp9: 'video/webm vp9', av1: 'video/mp4 av01', h264: 'video/mp4 avc1' };
-/** A format of each codec that a device playing the codec at all plays: 1080p at 30 fps, in the codec string YouTube
- * gives its 1080p (H.264 High 4.0, AV1 Main 4.0 8-bit), so the device is asked about the codec, not about 4K or 60 fps
- * (H.264 has no more than 1080p here). sizePlays asks the same strings at a format's own size and frame rate: a
+/** Settings › Video codec's choices: each one's format kind without its range (codecKind), its name as viewers know it
+ * (codecName), and a format of it (sample) that a device playing the codec at all plays: 1080p at 30 fps, in the codec
+ * string YouTube gives its 1080p (H.264 High 4.0, AV1 Main 4.0 8-bit), so the device is asked about the codec, not
+ * about 4K or 60 fps (H.264 has no more than 1080p here). sizePlays asks the same strings at a format's own size and frame rate: a
  * device that holds a size against the string's level says no there, and its list then counts as whole, as before */
-var CODEC_SAMPLES: { [codec: string]: string } = { vp9: 'video/webm; codecs="vp9"', av1: 'video/mp4; codecs="av01.0.08M.08"', h264: 'video/mp4; codecs="avc1.640028"' };
+var CODECS: { [codec: string]: { kind: string, name: string, sample: string } } = {
+    vp9: { kind: 'video/webm vp9', name: 'VP9', sample: 'video/webm; codecs="vp9"' },
+    av1: { kind: 'video/mp4 av01', name: 'AV1', sample: 'video/mp4; codecs="av01.0.08M.08"' },
+    h264: { kind: 'video/mp4 avc1', name: 'H.264', sample: 'video/mp4; codecs="avc1.640028"' }
+};
 
 /** Whether this device plays the codec ('vp9', 'av1', 'h264'), asked as its formats are (supported): Settings say so
  * on one it does not play (chosen all the same, videos play as with Auto: preferred) */
 export function codecPlays(codec: string): boolean {
-    var mime = CODEC_SAMPLES[codec];
+    var mime = CODECS[codec] ? CODECS[codec].sample : '';
     return !!mime && supported({ mimeType: mime, width: 1920, height: 1080, fps: 30 });
 }
 
 /** Whether the device plays f's size and frame rate in any codec (in SDR, asked as its formats are: supported): a list
  * that has that size only in formats the device does not play is short of it then (Streams.short) */
 function sizePlays(f: any): boolean {
-    for (var codec in CODEC_SAMPLES) {
-        if (supported({ mimeType: CODEC_SAMPLES[codec], width: f.width, height: f.height, fps: f.fps })) {
+    for (var codec in CODECS) {
+        if (supported({ mimeType: CODECS[codec].sample, width: f.width, height: f.height, fps: f.fps })) {
             return true;
         }
     }
@@ -2174,7 +2428,7 @@ function sizePlays(f: any): boolean {
 /** The formats a start or the quality menu picks from: those of the codec Settings prefer if the video has any, else
  * all (Auto: all). The streams keep every codec, for the fallback ladder's codec step */
 export function preferred(videos: Format[]): Format[] {
-    var kind = CODEC_KINDS[prefs().codec];
+    var kind = CODECS[prefs().codec] ? CODECS[prefs().codec].kind : '';
     var mine = kind ? videos.filter(function (f) { return codecKind(f.mime) === kind; }) : [];
     // (played faster than normal, none the decoder would fall behind on: player/pace.ts)
     return pacedVideos(mine.length ? mine : videos);
@@ -2187,6 +2441,13 @@ export var AUTO_LINES = 2160;
 /** A song's art track (its picture the album's cover, standing still) plays no higher than this: its picture is under
  * the player's music screen (player/own-player.ts showMusic), and a tile's preview of it still looks clean */
 export var MUSIC_LINES = 360;
+
+/** What YouTube calls a video as music, from its reply's videoDetails (musicVideoType less MUSIC_VIDEO_TYPE_: 'ATV',
+ * 'OMV', 'UGC', 'PODCAST_EPISODE'...; '' none) */
+export function musicTypeOf(details: any): string {
+    var type = details && details.musicVideoType;
+    return type ? String(type).replace('MUSIC_VIDEO_TYPE_', '') : '';
+}
 
 /** Whether a video is a song's art track: YouTube's own, made from a label's release (its channel "<artist> - Topic",
  * its description ending "Auto-generated by YouTube.", as YouTube Music marks MUSIC_VIDEO_TYPE_ATV; seen 2026-11-14);
@@ -2220,16 +2481,14 @@ export function linesFor(s: { channel: string; description: string }): number {
     var lines = prefs().quality || AUTO_LINES;
     return musicTrack(s) ? Math.min(lines, MUSIC_LINES) : lines;
 }
-/** The most lines this device shows (0: not known yet): MAX_LINES, on Android at most its display's */
-var lines = 0;
-/** Whether the device should get this format: up to its lines, by the short side so portrait videos count by width
- * (on Android, formats larger than the display drop frames) */
+/** Whether the device should get this format: up to MAX_LINES, by the short side so portrait videos count by width.
+ * On Android the decoders alone decide each size and frame rate (supported: BolliAndroid.decodes). The display's
+ * lines capped it before: a box whose display modes say 720 (set to 720p output, or drawing its UI at 1280x720)
+ * stopped every video at 720p, "Highest available" too (a viewer's report, 2026-12-05); the frame drops that cap was
+ * put in for (4K on a 1080 display, 2026-11-02) were the emulator's software decoder, a day before the decoders were
+ * asked. A 4K picture on a 1080p screen is also the sharper one: YouTube gives it several times the bitrate */
 function shown(f: any): boolean {
-    if (!lines) {
-        var shell = typeof window === 'undefined' ? null : android();
-        lines = Math.min(MAX_LINES, shell ? shell.screenHeight() : MAX_LINES);
-    }
-    return !f.height || Math.min(f.width || f.height, f.height) <= lines;
+    return !f.height || Math.min(f.width || f.height, f.height) <= MAX_LINES;
 }
 
 /** The sharpest storyboard level of a /player reply's storyboards (spec: "base|w#h#count#cols#rows#interval#name#sigh|..."),
@@ -2509,7 +2768,7 @@ export function hdrOf(mime: string): string {
 
 /** A 10-bit format in a range the player does not know (neither HDR10's nor HLG's: YouTube has none, 2026-11): never
  * played, with HDR on or off (eotfOf) */
-export var ODD_RANGE = 'other';
+var ODD_RANGE = 'other';
 
 /** A /player reply's format's range, as TVs' Media Sources name it (their eotf): 'smpte2084' (PQ: HDR10),
  * 'arib-std-b67' (HLG), '' (SDR). By what YouTube says of its colours (colorInfo's transfer); where it says nothing,

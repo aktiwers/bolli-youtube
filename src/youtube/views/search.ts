@@ -14,8 +14,8 @@ import { h, setClass, setShown, setText, toggleClass, translate } from '../core/
 import { tr } from '../core/i18n.js';
 import { ASK_MS, digit, KEY, ownPress } from '../core/keys.js';
 import { takesPointer, toPart } from '../core/pointer.js';
-import { listen } from '../core/platform.js';
-import { problemOf } from '../core/problems.js';
+import { listen, stopListening } from '../core/platform.js';
+import { problem, problemOf } from '../core/problems.js';
 import { View } from '../core/view.js';
 import { Keyboard } from '../ui/keyboard.js';
 import { RowStack } from '../ui/row-stack.js';
@@ -26,8 +26,9 @@ import { keepSearch, recentSearches, Suggestion, suggestions } from '../api/sugg
 import { icon, setIcon } from '../ui/icons.js';
 import { KEYBOARD_LANGUAGES, keyboardFor, KeyboardLanguage, keyboardLanguage, recentWith } from '../ui/keyboard-languages.js';
 import { PanelLine, SidePanel } from '../ui/side-panel.js';
-import { TvField } from '../ui/tv-field.js';
+import { ownKeyboard, TvField } from '../ui/tv-field.js';
 import { SearchKeyboard } from '../ui/youtube-keyboard.js';
+import { PROBLEM, toast } from '../ui/toast.js';
 import { metrics, ScreenTiles, searchDrawnIn, setScreenTiles } from '../ui/theme.js';
 import { brandedRows, copied, Paging, rowH, sizeClasses, sizeStack, VideoTiles, withoutVideo } from './tiles.js';
 
@@ -56,10 +57,21 @@ interface Item {
     line: HTMLElement;
 }
 
+/** Voice search's own end where the device's speech service hears no word and does not end by itself (the Android
+ * emulator's listened on for a minute and more, 2026-12-07): the microphone let go after this long without one */
+var SILENT_MS = 8000;
+/** The same once the service has heard speech begin or end, from its last sign: a service may send no partial words,
+ * only the whole at the end, and its answer is not to be cut off (one that hangs after speech still ends) */
+var SPOKEN_MS = 15000;
+
 export class SearchView implements View {
     el: HTMLElement;
     private content: HTMLElement;
     private query: HTMLElement;
+    /** Voice search's words so far while it listens in the app ('' none yet; null: not listening), and its own end
+     * after SILENT_MS without a word (SPOKEN_MS once speech is heard) */
+    private hearing: string | null = null;
+    private silence = 0;
     private back: HTMLElement;
     private list: HTMLElement;
     private status: HTMLElement;
@@ -67,6 +79,8 @@ export class SearchView implements View {
     private keyboard: Keyboard;
     /** The TV's own keyboard's field, over the shown one while it has the keys (the keyboard's TV keyboard key) */
     private tv: TvField;
+    /** The TV's own keyboard is to open as the focus goes in (enter) */
+    private tvFirst = false;
     /** The keyboard's language picker */
     private panel: SidePanel;
     private stack = new RowStack('bd-search-rows', rowH(), metrics().searchRowsTop);
@@ -165,16 +179,91 @@ export class SearchView implements View {
         });
     }
 
-    /** Entering from another screen: focus starts on the keyboard (as in YouTube's app) */
-    enter(): void {
+    /** Entering from another screen: focus starts on the keyboard (as in YouTube's app); typing (the viewer went to
+     * Search, not the app's start, a profile's start page or voice search): the TV's own keyboard first where that is
+     * set (Settings › Screens › Keyboard), once the focus goes in (setFocused: not while the sidebar only shows Search as
+     * it passes over it) */
+    enter(typing: boolean): void {
         this.at = 'keys';
+        this.tvFirst = typing && prefs().keyboard === 'tv' && ownKeyboard();
     }
 
-    /** Voice search (the remote's voice key: Android's speech input over the app): searches what was said at once, as
-     * YouTube does; false: no speech input here */
+    /** Voice search (the remote's voice key, a search bar's microphone: Android's speech service listening in the app):
+     * "Listening..." in the search field from the press, the words there as they are heard, then what was said searched
+     * at once, as YouTube does; Back, or Search hidden, stops it. Where the device's voice screen comes over the app
+     * instead, it shows its own. False: no speech input here */
     voice(): boolean {
+        // (a second press while it listens: on as it is, its words and its silence kept)
+        if (this.hearing !== null) {
+            return true;
+        }
         var self = this;
-        return listen(function (said: string) { self.submit(said); });
+        // (no keyboard over the listening: Search shown by the sidebar resting on it was entered to type)
+        this.tvFirst = false;
+        // Search's own end: SILENT_MS until the service hears speech, then SPOKEN_MS
+        var wait = SILENT_MS;
+        // (the microphone refused, the device's voice screen over the app instead: if it brings no words, why)
+        var denied = false;
+        // (the device's speech service failed before it listened, its code told: the voice screen instead, and if it
+        // brings no words, the failure told)
+        var failed = false;
+        var asked = listen(function (said: string) {
+            self.stopHearing(false);
+            self.submit(said);
+        }, function (state: string, text: string) {
+            clearTimeout(self.silence);
+            if (state === 'ready' || state === 'partial' || state === 'speech') {
+                if (state === 'speech') {
+                    wait = SPOKEN_MS;
+                } else {
+                    self.hearing = text;
+                    self.renderQuery();
+                }
+                self.silence = setTimeout(function () { self.heardOut(true); }, wait) as unknown as number;
+            } else if (state === 'over' || state === 'denied') {
+                // (the device's voice screen came over the app instead: it ends by itself, with words or 'end')
+                denied = state === 'denied';
+                failed = state === 'over' && !!text;
+                if (failed) {
+                    problem('warn', 'voice', 'voice search: the speech service failed before it listened (' + text + '); the voice screen instead');
+                }
+                self.hearing = '';
+                self.renderQuery();
+            } else if (state === 'nothing' && !denied) {
+                self.heardOut(false);
+            } else {
+                var words = self.hearing;
+                self.stopHearing(false);
+                if (state === 'error') {
+                    problem('warn', 'voice', 'voice search failed: ' + text);
+                }
+                if (denied) {
+                    toast(tr('Voice search needs the microphone: allow it in Android\'s Settings › Apps › Bolli YouTube › Permissions.'), 'mic', PROBLEM);
+                } else if (state === 'error' && words) {
+                    // (the words heard by then searched, not thrown away: the failure is in the log)
+                    self.submit(words);
+                } else if (state === 'error' || failed) {
+                    toast(tr('Voice search did not work this time.'), undefined, PROBLEM);
+                }
+            }
+        });
+        if (asked) {
+            this.hearing = '';
+            this.renderQuery();
+        }
+        return asked;
+    }
+
+    /** No word for SILENT_MS (ask: the service stopped too), or the service heard nothing it could make words of: the
+     * listening over; the words heard so far searched, else nothing was heard */
+    private heardOut(ask: boolean): void {
+        var words = this.hearing;
+        this.stopHearing(ask);
+        if (words) {
+            this.submit(words);
+        } else {
+            toast(tr('Nothing was heard.'), 'mic');
+        }
     }
 
     show(): void {
@@ -210,6 +299,10 @@ export class SearchView implements View {
 
     hide(): void {
         clearTimeout(this.restTimer);
+        // (voice search left: the microphone let go, nothing searched behind another screen)
+        if (this.hearing !== null) {
+            this.stopHearing(true);
+        }
         this.tv.leave();
         this.panel.close();
         setShown(this.el, false);
@@ -232,7 +325,16 @@ export class SearchView implements View {
     }
 
     setFocused(focused: boolean): void {
-        if (focused !== this.focused) {
+        // (the TV's own keyboard where Search was entered for it: on the first focus in after it, whatever the focus was
+        // before, so long as it is on the keyboard: not a click into the results)
+        var typing = focused && this.tvFirst && this.at === 'keys';
+        if (focused) {
+            this.tvFirst = false;
+        }
+        if (typing) {
+            this.tv.enter(this.keyboard.text);
+        }
+        if (focused !== this.focused || typing) {
             this.focused = focused;
             if (!focused) {
                 clearTimeout(this.restTimer);
@@ -252,7 +354,21 @@ export class SearchView implements View {
         return this.at !== 'rows' && digit(code) >= 0;
     }
 
+    /** Voice search's listening over: the field as before; ask: the device's service stopped too (Back, the silence) */
+    private stopHearing(ask: boolean): void {
+        clearTimeout(this.silence);
+        this.hearing = null;
+        if (ask) {
+            stopListening();
+        }
+        this.renderQuery();
+    }
+
     onKey(code: number): boolean {
+        if (this.hearing !== null && code === KEY.BACK) {
+            this.stopHearing(true);
+            return true;
+        }
         if (this.tv.onKey(code, this.keyboard)) {
             return true;
         }
@@ -415,7 +531,12 @@ export class SearchView implements View {
     }
 
     private changed(text: string): void {
-        this.renderQuery();
+        // (typed while voice search listens: the typing wins, the microphone let go, the letters in the field)
+        if (this.hearing !== null) {
+            this.stopHearing(true);
+        } else {
+            this.renderQuery();
+        }
         // Typing again: the results (or recommended searches) give way to suggestions; with the text cleared, the
         // recommended searches return
         if (this.searched && text !== this.searched || this.recommended && text) {
@@ -450,6 +571,11 @@ export class SearchView implements View {
         var term = text.trim();
         if (!term) {
             return;
+        }
+        // (searched by hand while voice search listens, a suggestion or the keyboard's Enter: the microphone let go,
+        // no late words or silence over this search)
+        if (this.hearing !== null) {
+            this.stopHearing(true);
         }
         clearTimeout(this.restTimer);
         this.panel.close();
@@ -661,8 +787,9 @@ export class SearchView implements View {
     }
 
     private renderQuery(): void {
-        var text = this.keyboard.text;
-        setText(this.query, text || this.keys.hint);
+        // (while voice search listens: the words heard so far, else "Listening...", in the hint's look)
+        var text = this.hearing === null ? this.keyboard.text : this.hearing;
+        setText(this.query, text || (this.hearing === null ? this.keys.hint : tr('Listening…')));
         setClass(this.query, text ? 'bd-search-query' : 'bd-search-query bd-search-query--empty');
     }
 

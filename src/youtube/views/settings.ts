@@ -18,13 +18,14 @@
 // that is out, the device; under it Check for new versions, in a build that
 // checks). Clearing a history asks first, with YouTube's question.
 
-import { fitImg, h, keepCentred, setShown, setSrc, setText, toggleClass, translate } from '../core/dom.js';
+import { Centring, fitImg, h, keepCentredIn, measureCentring, setShown, setSrc, setText, toggleClass, translate } from '../core/dom.js';
 import { language, LANGUAGES, setLanguage, tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
 import { android, foundOnNetwork } from '../core/platform.js';
 import { nativeHook } from '../player/engine.js';
 import { lineDown } from '../player/networks.js';
+import { keysState } from '../player/keys.js';
 import { noted } from '../core/problems.js';
 import { storageRefused } from '../core/store.js';
 import { dayMonth, localClock } from '../core/time.js';
@@ -34,7 +35,7 @@ import { Ask } from '../api/feed.js';
 import { FilterScreen } from '../api/filters.js';
 import { ALWAYS, audioLanguages, languageName, offeredLanguages } from '../api/languages.js';
 import { channelChanges, ChannelCaptions, channelList, forgetChannels, setChannel } from '../api/channel-captions.js';
-import { CAPTION_SIZES, Choice, CLOCK_STYLES, Choices, ChoiceSetting, HIGHEST, prefDefault, prefs, Prefs, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
+import { CAPTION_SIZES, Choice, CLOCK_STYLES, Choices, ChoiceSetting, HIGHEST, MARGINS, prefDefault, prefs, Prefs, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
 import { keyName, shortcutOf, shortcuts } from '../api/shortcuts.js';
 import { PARTS } from '../api/sponsorblock.js';
 import { codecPlays, hdrBlocked, hdrState, routeState, soundName, soundPlays, SOUNDS } from '../api/streams.js';
@@ -57,7 +58,7 @@ import { NOT_PICTURE, TOO_BIG, TOO_LARGE, TOO_LARGE_BY_ADDRESS } from '../ui/pic
 import { PROBLEM, toast } from '../ui/toast.js';
 import { screenOff } from '../ui/screen-off.js';
 import { LOADING_SIGNS } from '../ui/signs.js';
-import { allLooks, applyLookSoon, applyTheme, customLook, keepCustom, lookOf, lookPart, lookParts, matchingLook, MINE, SAVED,
+import { allLooks, applyLookSoon, applyTheme, customLook, keepCustom, lookApplied, lookOf, lookPart, lookParts, matchingLook, MINE, SAVED,
     savedLooks, setLook, setLookPart, subsLayout, themes, TOPICS, tryLook, tryWholeLook } from '../ui/theme.js';
 import { ColourMode, ColourPage } from './colour-page.js';
 import { IconPage } from './icon-page.js';
@@ -67,6 +68,7 @@ import { TileScreen } from '../ui/tile-sizes.js';
 import { ProblemsPage, problemsHint, problemsTitle } from './problems-page.js';
 import { ShortcutHost, ShortcutsPage } from './shortcuts.js';
 import { SignPreview, signSays } from './sign-preview.js';
+import { SongLook, SongPreview } from './song-preview.js';
 
 /** A setting: name, description, picture ('' for none); its choices, or the steps to link a phone (code: shows a TV
  * code, for a phone on another network), or lines to read (info: asked each time it is drawn); open: Right or OK opens
@@ -97,6 +99,9 @@ interface Setting {
     onFocus?: (value: Value | null) => void;
     /** Its choices change with what is set (Theme: Custom and saving come and go): drawn anew after OK, not only ticked */
     redraw?: boolean;
+    /** Its choices change with some of what is set: drawn anew after an OK where this says so (shown: how many are
+     * shown), else only ticked */
+    redrawIf?: (shown: number) => boolean;
     /** Its choices a list that grows (the looks: one's saved ones join them): a smaller picture and slimmer buttons */
     compact?: boolean;
     /** Its settings (an add-on's: group()): the right side lists them as the middle lists a category's, each with how it
@@ -202,6 +207,26 @@ function onOff(on: string, off: string): Choice[] {
     return [{ value: true, name: tr('On'), note: on }, { value: false, name: tr('Off'), note: off }];
 }
 
+/** Settings › Screens › Song screen or Song background (name: which): their choices over the app (Setting.preview), the
+ * one the focus is on shown on a sample song screen at the left with the other setting as set, its name under the
+ * cover and its note under the window (views/song-preview.ts) */
+function songSetting(brand: Brand, label: string, summary: string, name: 'songScreen' | 'songBackground', choices: Choice[]): Setting {
+    var setting = pref(label, summary, pic('clear_watch_history'), name, choices);
+    setting.preview = true;
+    setting.onFocus = function (value) {
+        var choice: Choice | null = null;
+        for (var i = 0; i < choices.length && value !== null; i++) {
+            if (choices[i].value === value) {
+                choice = choices[i];
+            }
+        }
+        var set = prefs();
+        brand.song(choice ? { style: name === 'songScreen' ? String(value) : set.songScreen,
+            background: name === 'songBackground' ? String(value) : set.songBackground, title: choice.name, artist: 'Bolli', note: choice.note } : null);
+    };
+    return setting;
+}
+
 /** Settings › Screens › Clock: the screens' clock in one of its styles (api/prefs.ts CLOCK_STYLES, ui/clock.ts) or off.
  * The style the focus is on is drawn on the clock in the corner as Theme's are on the app (onApp: at once after a key
  * of its own, a held key's once it rests; a hold as the loading sign's, REPEAT_GAP_MS: one small clock built anew,
@@ -214,6 +239,52 @@ function clockSetting(draw: (style: string | null) => void): Setting {
         CLOCK_STYLES.map(function (style) { return { value: style, name: names[style], note: '' }; }).concat([{ value: 'off', name: tr('Off'), note: '' }]),
         function () { draw(null); });
     setting.onFocus = onApp(setting.choices!.isSet, draw, REPEAT_GAP_MS);
+    return setting;
+}
+
+/** Settings › Screens › Auto-hide: the sidebar, the search bar with the clock, Subscriptions' channels, each out of sight
+ * until the viewer goes to it. Live: each choice is taken by the running app (apply: main.ts autoHide, after the key's
+ * own frame), the sidebar sliding away or back and the clock hiding or showing behind the choices. The channels are
+ * offered only where the box of Subscriptions' layout in force is ticked (the column at the side hides with the
+ * sidebar, the row at the top with the search bar: ui/theme.ts channelsHidden), so the choices are drawn anew after
+ * a choice that brings or takes that one (redrawIf), only ticked after the others */
+function autoHideSetting(apply: () => void): Setting {
+    var setting = several(tr('Auto-hide'), tr('Parts of the screens that slide out of sight until you go to them, for more room for the videos'),
+        pic('location'), 'autoHide', function () {
+            var on = prefs().autoHide;
+            var side = subsLayout() === 'side';
+            var list: Choice[] = [
+                { value: 'sidebar', name: tr('Sidebar'), note: tr('it slides in as you press Left') },
+                { value: 'top', name: tr('Search bar and clock'), note: tr('they show as you go up to the search bar or open the sidebar') }
+            ];
+            if (on.indexOf(side ? 'sidebar' : 'top') >= 0) {
+                list.push({ value: 'channels', name: tr('Subscriptions\' channels'), note: side ? tr('they slide in as you press Left') :
+                    tr('they slide down as you go up') });
+            }
+            return list;
+        }, undefined, apply);
+    setting.unset = tr('Off');
+    setting.redrawIf = function (shown) {
+        return setting.choices!.list().length !== shown;
+    };
+    return setting;
+}
+
+/** Settings › Screens › Left margin (side 'left': where the screens beside the hidden sidebar start) or Top margin ('top':
+ * where their rows start with the search bar hidden), one of MARGINS (px), each account's own. Its choices over the app
+ * (Setting.preview), the one the focus is on shown there as Theme's are (onApp: at once after a key of its own, a held
+ * key's once it rests: each lays the screen behind out anew), with its part hidden also where Auto-hide does not hide
+ * it, so that it is seen; the one set again as the focus leaves them (try: main.ts tryMargins). OK sets it (then: the
+ * app takes it, main.ts autoHide) */
+function marginSetting(side: string, apply: () => void, tryIt: (side: string, px: number | null) => void): Setting {
+    var left = side === 'left';
+    var setting = pref(left ? tr('Left margin') : tr('Top margin'),
+        left ? tr('How far from the left edge the screens start while Auto-hide hides the sidebar') :
+            tr('How far from the top the rows start while Auto-hide hides the search bar and clock'),
+        pic('location'), left ? 'autoHideLeft' : 'autoHideTop', MARGINS.map(function (px) { return { value: px, name: px + ' px', note: '' }; }), apply);
+    setting.preview = true;
+    // (every value tried, the one set too: it shows with its part hidden; null only as the focus leaves them)
+    setting.onFocus = onApp(function () { return false; }, function (px) { tryIt(side, px === null ? null : Number(px)); });
     return setting;
 }
 
@@ -370,11 +441,11 @@ var NONE = '';
 
 /** The prefs that are lists of choices, each set by itself (several) */
 type ListPref = 'skip' | 'dearrowOptions' | 'listButtons' | 'hideHome' | 'hideSubs' | 'hideSearch' | 'hideChannel' | 'hideLater' | 'hideRelated' |
-    'homeRows' | 'keywordsIn';
+    'homeRows' | 'keywordsIn' | 'autoHide';
 
 /** An app pref listing several choices, each turned on and off by itself; offNote: an Off first (with that note) that sets
- * none of them (set while none is; chosen again then, the default ones are set again) */
-function several(label: string, summary: string, picture: string, name: ListPref, list: () => Choice[], offNote?: string): Setting {
+ * none of them (set while none is; chosen again then, the default ones are set again); then: called after a choice */
+function several(label: string, summary: string, picture: string, name: ListPref, list: () => Choice[], offNote?: string, then?: () => void): Setting {
     return {
         label: label,
         summary: summary,
@@ -390,6 +461,9 @@ function several(label: string, summary: string, picture: string, name: ListPref
             choose: function (id) {
                 var on = prefs()[name];
                 setPref(name, id === NONE ? (on.length ? [] : prefDefault(name)) : on.indexOf(id as string) >= 0 ? on.filter(function (one) { return one !== id; }) : on.concat([id as string]));
+                if (then) {
+                    then();
+                }
             },
             many: true
         }
@@ -849,6 +923,8 @@ interface Brand {
     tiles(): void;
     /** Shows the loading sign the focus is on over the app (views/sign-preview.ts); null: none */
     sign(id: string | null): void;
+    /** Shows a sample song screen in the look the focus is on over the app (views/song-preview.ts); null: none */
+    song(look: SongLook | null): void;
     /** Opens the page to type on under title, nothing typed yet (Settings › Filters › Keywords); taken: told the text
      * typed, the right side drawn anew after */
     type(title: string, taken: (text: string) => void): void;
@@ -1117,11 +1193,11 @@ interface Category {
 
 /** The app's own settings, in categories (pages: possible start pages; more: Subtitles' and Audio language's "More
  * languages"; chat: Live chat settings; keys: Shortcuts; clock: draws the screens' clock in a style tried (null: as it is
- * set); restart:
- * starts the app again; brand: what the Branding settings need). Account & phone and About come after them
+ * set); hide: the app takes Auto-hide and its margins as set; margin: a margin tried on the app (null: as it is set);
+ * restart: starts the app again; brand: what the Branding settings need). Account & phone and About come after them
  * (SettingsView) */
 function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () => void, keys: () => void, sidebar: () => void, clock: (style: string | null) => void,
-    restart: () => void, brand: Brand): Category[] {
+    hide: () => void, margin: (side: string, px: number | null) => void, restart: () => void, brand: Brand): Category[] {
     // (Theme first: it sets all the parts below it at once; then the logo, then each part)
     var theme: (Setting | string)[] = [themeSetting(brand), logoSetting(brand)];
     // The registered themes, only when there is more than one (beside the look's Theme)
@@ -1156,6 +1232,9 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             pref('HDR', tr('Brighter highlights and more colours, where a video has them'), pic('clear_search_history'), 'hdr', hdrChoices),
             pref(tr('Super resolution'), tr('YouTube\'s sharper copies of videos uploaded in low resolution'), pic('clear_search_history'), 'upscaled',
                 onOff(tr('a video that has upscaled copies plays the sharpest'), tr('videos play no higher than they were uploaded'))),
+            // (your word, 2026-12-07: a setting, the quicker start by default, in Playback)
+            pref(tr('Copy-protected videos'), tr('Some videos have their best quality only copy-protected'), pic('clear_search_history'), 'protectedBest',
+                onOff(tr('in their best quality, which starts a few seconds slower'), tr('a quicker start, in the best quality without copy protection'))),
             pref(tr('Audio codec'), tr('The sound videos play with, where they have it'), pic('clear_search_history'), 'sound', soundChoices),
             // (a user's wish, r/webos 2026-11-27: the TV's sound out to an amplifier, which the TV's volume does not reach,
             // louder from this app than from others; each video starts at it: own-player.ts takeVolume)
@@ -1218,9 +1297,19 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             // (the sidebar in edit mode, the keys in it: main.ts editSidebar; Back there comes back to this row)
             pageSetting(tr('Edit sidebar'), tr('The sidebar\'s entries in your own order, and the ones you don\'t use hidden'), pic('location'), sidebar,
                 tr('Edit sidebar'), sidebarNote),
+            // (taken by the app at once, the screens moved behind the choices: main.ts autoHide)
+            autoHideSetting(hide),
+            // (each shown on the app as the focus is on it, set by OK: main.ts tryMargins, autoHide)
+            marginSetting('left', hide, margin),
+            marginSetting('top', hide, margin),
             // (its picture drawn for the app; the clock is in view here: drawn at once as set, the style the focus is on
             // drawn on it meanwhile)
             clockSetting(clock),
+            // (Search takes it as the focus goes into it next, a text box as it opens: views/search.ts, ui/text-page.ts)
+            pref(tr('Keyboard'), tr('The keyboard Search and text boxes open with'), pic('clear_search_history'), 'keyboard', [
+                { value: 'app', name: tr('Bolli\'s keyboard'), note: tr('its keyboard key brings the TV\'s') },
+                { value: 'tv', name: tr('The TV\'s keyboard'), note: tr('Back on it brings Bolli\'s') }
+            ]),
             tr('Subscriptions'),
             // The one in force is ticked: the viewer's choice, else the theme's (the screen takes it when it shows next).
             // Its picture drawn for the app, as Most replayed's
@@ -1255,6 +1344,39 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             // Its picture drawn for the app in the style of YouTube's
             pref(tr('Most replayed'), tr('A graph over the progress bar in Bolli\'s player of the parts people watch again the most, from YouTube'),
                 'replays.png', 'replays', onOff(tr('shown on videos YouTube has one for (popular ones)'), tr('no graph'))),
+            // (issue #23, your word 2026-12-07: a setting, off by default; the watch page takes it as it shows next)
+            pref(tr('Related videos'), tr('The row of videos under the player\'s buttons'), pic('clear_watch_history'), 'relatedHidden', [
+                { value: false, name: tr('Peeking under the buttons'), note: tr('their top shows under the buttons, as in YouTube\'s app') },
+                { value: true, name: tr('Hidden until Down'), note: tr('the buttons lower, at the bottom of the screen; Down brings the videos up') }
+            ]),
+            // (a song shown as its cover: player/song-screen.ts)
+            tr('Music'),
+            songSetting(brand, tr('Song screen'), tr('How a song shown as its cover looks. Each style keeps moving, so nothing sharp stands still on an OLED screen'),
+                'songScreen', [
+                    { value: 'drift', name: tr('Drift'), note: tr('moves a few pixels each minute: too little to see, enough to spare an OLED screen\'s pixels') },
+                    { value: 'breathe', name: tr('Breathe'), note: tr('the cover slowly grows and settles') },
+                    { value: 'zoom', name: tr('Zoom'), note: tr('the picture slowly zooms in and out inside the cover') },
+                    { value: 'float', name: tr('Float'), note: tr('the cover glides around the screen') },
+                    { value: 'vinyl', name: tr('Vinyl'), note: tr('a record turns beside its sleeve, which moves a few pixels to and fro: too little to see, enough to spare an OLED screen\'s pixels') },
+                    { value: 'off', name: tr('Off'), note: tr('the cover stands still') }
+                ]),
+            songSetting(brand, tr('Song background'), tr('What fills the screen behind a song\'s cover'), 'songBackground', [
+                { value: 'blur', name: tr('Blur'), note: tr('a soft blur of the cover') },
+                { value: 'colour', name: tr('Colour'), note: tr('the cover\'s own colour, as YouTube\'s TV app') },
+                { value: 'gradient', name: tr('Gradient'), note: tr('the cover\'s colours, softly where they are') },
+                { value: 'black', name: tr('Black'), note: tr('the pixels around the cover stay off on an OLED screen') }
+            ]),
+            // (a cover uploaded as a video: player/still-cover.ts)
+            pref(tr('Still music videos'), tr('A music video that is only a picture of its cover (official audio, a full album) shows as a song, found from its own frames'),
+                pic('clear_watch_history'), 'songStill', onOff(tr('shown as songs'), tr('played as videos'))),
+            tr('Shorts'),
+            // (the Shorts screen takes them as a key comes and as a Short moves: player/shorts.ts wakeRing, glow)
+            pref(tr('Border around the Short'), tr('The ring round a Short while it has the focus'), pic('clear_watch_history'), 'shortsRing', [
+                { value: 'fades', name: tr('Fades'), note: tr('after a few seconds without a key') },
+                { value: 'always', name: tr('Always'), note: '' },
+                { value: 'never', name: tr('Never'), note: '' }
+            ]),
+            pref(tr('Glow beside the Short'), tr('The Short\'s colours softly beside it, from its picture'), pic('clear_watch_history'), 'shortsGlow', onOff('', '')),
             tr('Previews'),
             pref(tr('Previews'), tr('The video whose tile you rest on plays in the tile (in Bolli\'s player)'), pic('clear_watch_history'), 'previews', [
                 { value: 'sound', name: tr('With sound'), note: '' },
@@ -1554,12 +1676,14 @@ interface Rows {
 }
 
 /** A category as shown: its row on the left (with how many settings it has), its settings' list in the middle, how far
- * that scrolled and for which setting (-1: none yet) */
+ * that scrolled and for which setting (-1: none yet), and where its rows are (SettingsView.measure; null: filled anew
+ * since) */
 interface Shown extends Rows {
     el: HTMLElement;
     count: HTMLElement;
     scrolled: number;
     centredAt: number;
+    centring: Centring | null;
 }
 
 export class SettingsView implements View {
@@ -1595,9 +1719,18 @@ export class SettingsView implements View {
     private inner: Setting | null = null;
     private focused = false;
     private shown = false;
-    /** Scroll offsets of the categories (whether they scroll at all: measured when shown) and the right side */
+    /** Scroll offsets of the categories (whether they scroll at all, and where their rows are: measure) and the right
+     * side; the view's changes and the looks given (ui/theme.ts lookApplied: text sizes applied frames after the page
+     * that set them closed) when the lists were measured last (-1: not laid out then) */
     private scrolled = 0;
     private categoriesScroll = false;
+    private categoriesCentring: Centring | null = null;
+    private measuredAt = -1;
+    private measuredLook = -1;
+    /** About's lines (the setting, the changes then and its lines) measured last, and whether they did not fit under
+     * its picture (drawPanel) */
+    private tightFor = '';
+    private tight = false;
     private panelScrolled = 0;
     /** What the right side's scroll moves: the whole body, or the choices only (Logo); null: nothing yet */
     private panelMoving: HTMLElement | null = null;
@@ -1619,6 +1752,11 @@ export class SettingsView implements View {
     onRailOpen: (on: boolean) => void = function () { return undefined; };
     /** The sidebar out of sight, or back, under a page over the whole screen (Live chat settings: main.ts) */
     onCover: (on: boolean) => void = function () { return undefined; };
+    /** Settings › Screens › Auto-hide was changed: the app takes it (main.ts autoHide) */
+    onAutoHide: () => void = function () { return undefined; };
+    /** Settings › Screens › Left margin or Top margin: the one the focus is on tried on the app (null: the one set again;
+     * gone: as Settings itself goes, the screen coming shown as set at once; main.ts tryMargins) */
+    onMargin: (side: string, px: number | null, gone: boolean) => void = function () { return undefined; };
     /** The right side's drawing waiting for the next frame (a step through the categories: the left and the middle show
      * first; on the TV that halved a step's time) */
     private panelFrame = 0;
@@ -1638,6 +1776,8 @@ export class SettingsView implements View {
     private tileSizes: TileSizePage | null = null;
     /** Settings › Theme › Loading spinner's preview over the app (built on its first use) */
     private signs: SignPreview | null = null;
+    /** Settings › Screens › Song screen and Song background's preview over the app (built on its first use) */
+    private songs: SongPreview | null = null;
     /** The setting told of the choice the focus is on (Setting.onFocus; null: none), and that choice */
     private toldSetting: Setting | null = null;
     private toldValue: Value | null = null;
@@ -1700,12 +1840,12 @@ export class SettingsView implements View {
         // (a home screen choice the TV did not take: said in one line, the right side anew with the choice put back)
         onHomeRefused(function (e) { self.brandChosen(e); });
         bolli(pages, function (pref) { self.moreLanguages(pref); }, function () { self.openChat(); }, function () { self.openKeys(); },
-            function () { self.forSidebar = true; editSidebar(); }, clock, restart,
+            function () { self.forSidebar = true; editSidebar(); }, clock, function () { self.onAutoHide(); }, function (side, px) { self.onMargin(side, px, !self.shown); }, restart,
             { address: function (take) { self.pictureAddress(take); }, name: function () { self.namePage(); },
                 chosen: function (e) { self.brandChosen(e); }, colours: function (mode) { self.openColours(mode); },
                 saveLook: function () { self.saveLook(); }, icons: function () { self.openIcons(); }, sizes: function () { self.openSizes(); },
                 tiles: function () { self.openTiles(pages); },
-                sign: function (id) { self.previewSign(id); }, type: function (title, taken) { self.typeText(title, taken); } }).forEach(function (c) {
+                sign: function (id) { self.previewSign(id); }, song: function (look) { self.previewSong(look); }, type: function (title, taken) { self.typeText(title, taken); } }).forEach(function (c) {
             self.addCategory(c);
         });
         // (History first: the account's own come and go after it)
@@ -1757,11 +1897,11 @@ export class SettingsView implements View {
         var self = this;
         this.shown = true;
         setShown(this.el, true);
-        // (measured here: a step reads no layout)
-        this.categoriesScroll = this.categoryList.offsetHeight > this.menu.offsetHeight;
         // Set elsewhere meanwhile (the player's settings, a shortcut set from a page): the lines and the right side anew
         this.drawn = null;
         this.changes++;
+        // (measured here, before anything is drawn: a step reads no layout)
+        this.measure();
         this.drawFocus();
         this.drawValues();
         // Returning to "Link with TV code": request a code if there is none, as when focus rests on it
@@ -1770,6 +1910,13 @@ export class SettingsView implements View {
         }
         // On failure show none, rather than a previous account's
         historySettings().then(function (got) { self.putHistory(got); }, function () { self.putHistory(null); });
+    }
+
+    /** A video covers it (or not): Live chat settings' example messages go on once it is seen again */
+    cover(covered: boolean): void {
+        if (!covered && this.chat) {
+            this.chat.seen();
+        }
     }
 
     hide(): void {
@@ -2016,7 +2163,7 @@ export class SettingsView implements View {
                     break;
                 }
                 chosen.choices!.choose(this.choices[this.button].value);
-                if (chosen.redraw) {
+                if (chosen.redraw || chosen.redrawIf && chosen.redrawIf(this.choices.length)) {
                     this.drawPanel(true);
                 } else {
                     this.drawButtons();
@@ -2064,7 +2211,7 @@ export class SettingsView implements View {
             var on = device();
             return 'Bolli YouTube ' + appVersion() + (on ? ' · ' + on : '');
         }, function () { return account().then(function (key) { return !!key; }); }, function () {
-            return routeState().concat(hdrState(), lineDown() ? ['the line is down: nothing answers'] : [],
+            return routeState().concat(hdrState(), keysState(), lineDown() ? ['the line is down: nothing answers'] : [],
                 storageRefused() ? ['the TV\'s storage did not take a write (' + storageRefused() + '): what the app keeps may be gone at its next start'] : []);
         });
         this.log.open();
@@ -2265,7 +2412,7 @@ export class SettingsView implements View {
         el.appendChild(document.createTextNode(c.title));
         var list = this.middle.appendChild(h('div', 'by-settings-list')) as HTMLElement;
         setShown(list, false);
-        var shown: Shown = { el: el, count: count, list: list, rows: [], at: 0, scrolled: 0, centredAt: -1, drawnAt: -1 };
+        var shown: Shown = { el: el, count: count, list: list, rows: [], at: 0, scrolled: 0, centredAt: -1, drawnAt: -1, centring: null };
         this.categories.push(shown);
         this.fill(shown, c.settings);
         return shown;
@@ -2275,6 +2422,7 @@ export class SettingsView implements View {
      * alone: a page's arrow, or nothing) */
     private fill(shown: Shown, settings: (Setting | string)[]): void {
         shown.centredAt = -1;
+        shown.centring = null;
         rowsIn(shown, settings);
         var one = shown.rows.length === 1 ? shown.rows[0].setting : null;
         setText(shown.count, one ? (one.open ? '›' : '') : String(shown.rows.length));
@@ -2331,6 +2479,18 @@ export class SettingsView implements View {
         var self = this;
         var shown = this.categories[this.category];
         var keys = this.focused;
+        // (a list scrolls only once its focus moved, or it was filled anew, centred from where its rows were measured:
+        // a step reads no layout. Read at each step, the middle's places cost a step 10-20 ms on the 2017 TV
+        // (2026-12-08), more as the lists grew. Measured again, all at once, at the first step that centres after a
+        // change (a choice set, a look given: a text size); a list filled anew alone. Here, before this step writes
+        // anything: the layout read is the one the change left, laid out since by a frame, not one forced anew)
+        var centring = this.categoriesScroll || shown.centredAt !== shown.at;
+        if (centring && (this.measuredAt !== this.changes || this.measuredLook !== lookApplied())) {
+            this.measure();
+        } else if (shown.centredAt !== shown.at && !(shown.centring && shown.centring.view)) {
+            // (a list filled anew, or not laid out when measured)
+            shown.centring = this.measured(shown);
+        }
         // (out of the choices, also where the right side waits for a frame)
         this.tellFocus();
         this.categories.forEach(function (c, i) {
@@ -2362,15 +2522,35 @@ export class SettingsView implements View {
         } else {
             this.drawPanel();
         }
-        // (a list scrolls only once its focus moved, or it was filled anew: a category step reads no layout)
         if (this.categoriesScroll) {
-            this.scrolled = keepCentred(this.categoryList, this.menu.offsetHeight, shown.el, this.scrolled);
+            this.scrolled = keepCentredIn(this.categoryList, this.categoriesCentring as Centring, this.category, this.scrolled);
         }
         if (shown.centredAt !== shown.at) {
-            var view = this.middle.offsetHeight;
-            shown.scrolled = keepCentred(shown.list, view, shown.rows[shown.at].el, shown.scrolled);
-            shown.centredAt = view ? shown.at : -1;
+            var c = shown.centring as Centring;
+            shown.scrolled = keepCentredIn(shown.list, c, shown.at, shown.scrolled);
+            shown.centredAt = c.view ? shown.at : -1;
         }
+    }
+
+    /** Measures what centring the lists needs, all in one layout (the lists the middle does not show are hidden, still
+     * laid out): whether the categories scroll (taller than their column), where their rows are, and where each
+     * category's settings are in its list. When Settings shows, before anything is drawn, and after a change */
+    private measure(): void {
+        var self = this;
+        var view = this.menu.offsetHeight;
+        this.categoriesScroll = this.categoryList.offsetHeight > view;
+        this.categoriesCentring = measureCentring(this.categoryList, view, this.categories);
+        this.categories.forEach(function (c) {
+            c.centring = self.measured(c);
+        });
+        // (not laid out yet: measured again at the next step that centres)
+        this.measuredAt = this.categoriesCentring.view ? this.changes : -1;
+        this.measuredLook = lookApplied();
+    }
+
+    /** Where a category's settings are in its list */
+    private measured(shown: Shown): Centring {
+        return measureCentring(shown.list, this.middle.offsetHeight, shown.rows);
     }
 
     /** Something may be set anew: the lines say how (a group's list on the right: its lines too) */
@@ -2458,13 +2638,10 @@ export class SettingsView implements View {
             self.steps.appendChild(h('li', 'by-settings-step', one));
         });
         this.info.innerHTML = '';
-        (s.info ? s.info() : []).forEach(function (line) {
+        var lines = s.info ? s.info() : [];
+        lines.forEach(function (line) {
             self.info.appendChild(h('div', 'by-settings-fact', line));
         });
-        // (lines to read beside the middle column that still do not fit under their picture: without it)
-        if (s.info && !this.alone() && this.body.offsetHeight > this.panel.offsetHeight) {
-            this.body.className += ' by-settings-body--tight';
-        }
         if (s.code) {
             this.drawCode();
             clearTimeout(this.codeTimer);
@@ -2494,6 +2671,19 @@ export class SettingsView implements View {
         }
         this.button = keep && this.place === 'choices' ? Math.min(at, this.buttons.length - 1) : this.setButton();
         this.drawButtons();
+        // Lines to read beside the middle column that still do not fit under their picture: without it. Measured once
+        // they are drawn, its own parts in (not the setting's before: its buttons and note were still there), and again
+        // only when the lines, the view or the look change (a step onto About reads no layout)
+        if (s.info && !this.alone()) {
+            var key = s.label + '\n' + this.changes + ' ' + lookApplied() + '\n' + lines.join('\n');
+            if (key !== this.tightFor) {
+                this.tightFor = key;
+                this.tight = this.body.offsetHeight > this.panel.offsetHeight;
+            }
+            if (this.tight) {
+                this.body.className += ' by-settings-body--tight';
+            }
+        }
     }
 
     /** What a grid's tiles are drawn from ('' not a grid) */
@@ -2571,6 +2761,16 @@ export class SettingsView implements View {
             (this.signs = this.signs || new SignPreview(this.el)).focus(id);
         } else if (this.signs) {
             this.signs.hide();
+        }
+    }
+
+    /** Settings › Screens › Song screen or Song background's choice the focus is on, on a sample song screen over the
+     * app (null: none) */
+    private previewSong(look: SongLook | null): void {
+        if (look) {
+            (this.songs = this.songs || new SongPreview(this.el)).focus(look);
+        } else if (this.songs) {
+            this.songs.hide();
         }
     }
 

@@ -56,8 +56,9 @@ export interface VideoShell {
     hold(s: number): void;
     /** The live stream playing has ended (the player asked YouTube): it plays out what it has and ends */
     over(): void;
-    /** The answer to the shell's licence request n (BolliNative.licence): base64, '' where it was refused. An APK's
-     * shell from before it has none, and plays nothing copy-protected (Hook.drm) */
+    /** The answer to the shell's licence request n (BolliNative.licence): base64, '' where it was refused, '!' where
+     * YouTube's service did not answer or failed with its own trouble, asked once more already (keys.ts licence: the
+     * shell fails as 'network', not as the key system's). An APK's shell from before it has none, and plays nothing copy-protected (Hook.drm) */
     licensed(n: number, licence: string, key: string): void;
     /** The video let go (its decoders kept for the next one) */
     stop(): void;
@@ -164,6 +165,8 @@ var CATCH_UP_S = 15;
  * stand as they are meant to), and after MISSES of them in a row the web view's plays the videos */
 var MISS_MS = 8000;
 var MISSES = 2;
+/** Failures the shell tells that are not its player's own: the licence, an address, the line (Report.err) */
+var NOT_OWN = ['protection', 'expired', 'network'];
 /** The shell's player given up is tried again: the web view's plays for this long (ms) after the first time, twice
  * as long after each time more, and after TRIES times for the rest of the run of the app. The best player first
  * again where what failed it has passed (it had stayed given up until the app was started anew, which on a TV can be
@@ -419,6 +422,8 @@ export class NativeEngine implements LivePlays {
     private playAt = 0;
     private moved = false;
     private late = false;
+    /** The shell told a failure that is not its player's own (NOT_OWN): no missed start */
+    private notOwn = false;
     private watcher: MutationObserver | null = null;
     /** The box and whether it shows, as last told; the element's members set over its own (shadow) */
     private placed = '';
@@ -560,9 +565,11 @@ export class NativeEngine implements LivePlays {
         if (this.watcher) {
             this.watcher.disconnect();
         }
+        // (a start the shell told a failure of that is not its player's own (the licence, an address, the line) shows
+        // no picture for that, not for the player: not counted)
         if (this.moved) {
             missed = 0;
-        } else if ((this.late || this.overdue()) && ++missed >= (gaveUp ? 1 : MISSES)) {
+        } else if (!this.notOwn && (this.late || this.overdue()) && ++missed >= (gaveUp ? 1 : MISSES)) {
             note(NATIVE_OFF, missed + (missed > 1 ? ' starts in a row' : ' start') + ' showed no picture: ' + giveUp(false));
             missed = 0;
         }
@@ -576,6 +583,12 @@ export class NativeEngine implements LivePlays {
     }
 
     renew(video: Format, audio: Format, sabr?: Sabr | null): boolean {
+        // (a copy-protected video: renewed whole, as on webOS (drm-engine.ts has no renew), with fresh streams and their
+        // playback's number and reply time: the shell's in-place renewal swaps addresses only, and one refused while
+        // its indexes were read restarted nothing: the page was told the video had ended)
+        if (this.s.drm) {
+            return false;
+        }
         // (a live stream's formats are known by their itag alone, as the page's own live engine knows them)
         var live = this.live;
         var alike = function (a: Format, b: Format): boolean { return live ? a.itag === b.itag : same(a, b); };
@@ -610,18 +623,19 @@ export class NativeEngine implements LivePlays {
         }
         this.ask(drm, session, request).then(function (got) {
             shell.licensed(n, got, key);
-        }, function () {
-            shell.licensed(n, '', key);
+        }, function (e: unknown) {
+            shell.licensed(n, e === 'network' || e === 'http' ? '!' : '', key);
         });
         return true;
     }
 
-    switchVideo(f: Format, ahead?: number, soon?: boolean, after?: boolean): void {
+    // (the player names a distance only with soon, so the shell's own is taken either way: SWITCH_S)
+    switchVideo(f: Format, _ahead?: number, _soon?: boolean, after?: boolean): void {
         var i = indexOf(this.videos, f);
         if (active === this && i >= 0) {
             // (as the player has it now: its address may be a newer one than the load sent)
             this.videos[this.v = i] = f;
-            this.shell.pick('v', i, after ? 0 : soon ? SWITCH_S : ahead || SWITCH_S, this.addressOf(f), key);
+            this.shell.pick('v', i, after ? 0 : SWITCH_S, this.addressOf(f), key);
         }
     }
 
@@ -702,6 +716,11 @@ export class NativeEngine implements LivePlays {
         if (r.stands) {
             this.onFail('stands');
         }
+        // (the player stopped this engine in its answer to stale or stands: nothing more of it, no time interval
+        // started on it that its stop could no longer clear)
+        if (active !== this) {
+            return;
+        }
         if (r.err) {
             this.failed(r.err, r.text || '');
             return;
@@ -777,13 +796,13 @@ export class NativeEngine implements LivePlays {
 
     private failed(why: string, text: string): void {
         note(NATIVE_FAILED, why + (text ? ': ' + text : ''));
+        this.notOwn = this.notOwn || NOT_OWN.indexOf(why) >= 0;
         this.stand();
         // The shell's player itself (not the line, an address, a file or a decoder, which the page's ladder answers as
-        // its own engines'): the web view's plays the videos from here on, this one started anew where it stood
-        // (the account's streams alone where it was those it could not read)
+        // its own engines'): the web view's plays the videos from here on, this one started anew where it stood from
+        // the streams in hand, told as 'player' (the account's streams alone where it was those it could not read)
         if (why === 'player') {
             note(NATIVE_OFF, (this.s.sabr ? 'the account\'s streams: ' : '') + giveUp(!!this.s.sabr));
-            why = 'stalled';
         }
         this.onFail(why);
     }
@@ -964,11 +983,8 @@ export class NativeEngine implements LivePlays {
     }
 }
 
-/** What the script names on the page: the player's hook, a switch for comparing the two players, and where the shell
- * sends its reports */
+/** What the script names on the page: the player's hook, and where the shell sends its reports */
 interface Hook extends NativeHook {
-    /** Off: every video in the web view's own player */
-    on: boolean;
     take(r: Report): void;
     /** The shell's answer to hello: its key */
     unlock(k: string): void;
@@ -1006,19 +1022,13 @@ export function install(): void {
     // (a page that starts anew, the app's restart: what the page before it left in the shell's player is let go)
     shell.stop();
     var licensing = typeof shell.licensed === 'function';
-    /** The shell's player takes videos now: switched on, the page given its key, not given up for a while */
+    /** The shell's player takes videos now: the page given its key, not given up for a while */
     var usable = function (now: number): boolean {
-        return hook.on && !!key && now >= brokenUntil;
+        return !!key && now >= brokenUntil;
     };
-    var hook: Hook = w.BolliNative = {
-        on: true,
+    w.BolliNative = {
         engine: function (video, s, failed, licence) {
-            if (s && hook.plays(s)) {
-                return new NativeEngine(video, shell, s, failed, licence);
-            }
-            // The web view's own player is to play
-            hook.free();
-            return null;
+            return new NativeEngine(video, shell, s, failed, licence);
         },
         free: function () {
             if (holding) {

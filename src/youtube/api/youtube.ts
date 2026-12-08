@@ -271,11 +271,19 @@ export function tvClient(): Promise<Client> {
     return client;
 }
 
-/** The language YouTube is asked in for the requests not in SHOWN (the player, accounts, writes): English (the TV's own,
- * e.g. en-GB, when it is English), as the player's refusal reasons are read as English ones (api/streams.ts) */
+/** The Englishes YouTube takes as a language (hl), written exactly so. Any other it refuses with HTTP 400 "Request
+ * contains an invalid argument." for every request, Home first: an LG C9 with English menus in Europe could load
+ * nothing (r/webos, 2026-12-08); asked from here that day, en, en-US, en-GB, en-IN and en-AU were taken, en-NO, en-DK,
+ * en-SE, en-CA, en-IE, en-NZ, en-ZA, en-SG, en-150, en-gb and EN-GB refused (the app's 50 languages all taken) */
+var ENGLISHES = ['en-US', 'en-GB', 'en-IN', 'en-AU'];
+
+/** The language YouTube is asked in for the requests not in SHOWN (the player, accounts, writes), and for the screens'
+ * where the app is in English: English (the TV's own where YouTube has it, e.g. en-GB, however the TV writes it; else
+ * plain en), as the player's refusal reasons are read as English ones (api/streams.ts) */
 function english(): string {
-    var tvs = navigator.language || '';
-    return /^en(-|$)/.test(tvs) ? tvs : 'en';
+    var m = /^en[-_]([a-z]{2})$/i.exec(navigator.language || '');
+    var tvs = m ? 'en-' + m[1].toUpperCase() : '';
+    return ENGLISHES.indexOf(tvs) >= 0 ? tvs : 'en';
 }
 
 /** Requests whose texts the screens show (pages, search, a video's details and comments, the guide, panels, the

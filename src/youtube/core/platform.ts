@@ -11,18 +11,19 @@ export interface AndroidShell {
     /** Starts Android's speech recognition; what was said goes to
      * window.bolliHeard. False: the device has none */
     listen(): boolean;
+    /** Listening in the app (the device's speech service), its progress told (window.bolliListening); else as listen */
+    listenHere(): boolean;
+    stopListening(): void;
     canListen(): boolean;
     /** True when the TV runs at this refresh rate, or switches to it (only
      * when Google TV is set to always match the content's rate: the switch
      * blanks the screen a moment); 0: the TV's own rate again (shells built
      * before it: false) */
     preferFrameRate(hz: number): boolean;
-    /** The display's maximum height in lines (its largest mode: 1080 on an
-     * HD Chromecast) */
-    screenHeight(): number;
     /** Whether a decoder here plays this video codec (avc1, vp9, av01) at
-     * this size and frame rate (0: any); AV1 only in hardware. Missing in
-     * shells built before it */
+     * this size and frame rate (0: any): what decides the sizes this device
+     * gets (api/streams.ts supported); AV1, and past 1080 lines any codec,
+     * only in hardware. Missing in shells built before it */
     decodes?(codec: string, width: number, height: number, fps: number): boolean;
     /** The HDR ranges the screen shows in its mode now, commas between: hdr10, hlg, hdr10+, dv ('' none, and before
      * Android 7.0). Missing in shells built before it */
@@ -88,15 +89,32 @@ export function canListen(): boolean {
     return !!shell && shell.canListen();
 }
 
-/** What the user says, as text (Android's speech recognition); false when
- * nothing can listen here */
-export function listen(heard: (text: string) => void): boolean {
+/** What the user says, as text (Android's speech recognition); false when nothing can listen here. With told: by the
+ * device's speech service in the app, how it goes told as it goes ('ready' listening now, 'speech' speech begun or
+ * ended, 'partial' with the words so far, 'over' the voice screen over the app instead, 'denied' the same for the app's
+ * microphone refused, 'nothing' nothing heard, 'error', 'end' stopped: the app left), its voice screen over the app
+ * where it has no such service, its microphone was refused or the service failed before it listened; without: that
+ * voice screen (issue #24: it fails on an NVIDIA Shield) */
+export function listen(heard: (text: string) => void, told?: (state: string, text: string) => void): boolean {
     var shell = android();
     if (!shell) {
         return false;
     }
-    (window as unknown as { bolliHeard?: (text: string) => void }).bolliHeard = heard;
-    return shell.listen();
+    var w = window as unknown as { bolliHeard?: (text: string) => void; bolliListening?: ((state: string, text: string) => void) | null };
+    w.bolliHeard = heard;
+    w.bolliListening = told || null;
+    return told ? shell.listenHere() : shell.listen();
+}
+
+/** The listening in the app stopped: nothing more is told of it */
+export function stopListening(): void {
+    var shell = android();
+    var w = window as unknown as { bolliHeard?: ((text: string) => void) | null; bolliListening?: unknown };
+    w.bolliHeard = null;
+    w.bolliListening = null;
+    if (shell) {
+        shell.stopListening();
+    }
 }
 
 /** Pictures at this refresh rate, where the TV lets the app ask (Android:
@@ -123,8 +141,12 @@ export function exitApp(): void {
 }
 
 /** The pointer's events never reach the app's elements (no native focus, text selection, scrolling or dragging): on
- * Android it is unused; on webOS core/pointer.ts takes them (its own listeners on document still get them) */
+ * Android it is unused, and a mouse's pointer not drawn (bd-no-cursor, themes/base.css); on webOS core/pointer.ts
+ * takes them (its own listeners on document still get them) */
 export function ignorePointer(): void {
+    if (android()) {
+        document.documentElement.className += ' bd-no-cursor';
+    }
     var events = ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'mousewheel', 'wheel', 'contextmenu', 'mouseover',
         'mouseout', 'selectstart', 'dragstart'];
     var swallow = function (e: Event) {

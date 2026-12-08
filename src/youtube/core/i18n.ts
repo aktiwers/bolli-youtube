@@ -98,6 +98,49 @@ export function tr(text: string, a?: string | number, b?: string | number, c?: s
     return out;
 }
 
+/** text for a count n (a whole number) in the chosen language, {1} replaced by n: its table's forms, separated by |,
+ * in the order of Unicode CLDR's plural categories the language has (pluralForm), the one n takes; English and a
+ * language with one form, as written */
+export function trn(text: string, n: number): string {
+    var forms = (table[text] || text).split('|');
+    return forms[forms.length > 1 ? Math.min(forms.length - 1, pluralForm(code, n, forms.length)) : 0].replace(/\{1\}/g, String(n));
+}
+
+/** Which of count forms a whole number n takes in language c, by Unicode CLDR's plural rules (cardinal), its forms in
+ * the order of its categories: one, two, few, many, other where it has them; Latvian zero, one, other */
+export function pluralForm(c: string, n: number, count: number): number {
+    var ten = n % 10;
+    var hundred = n % 100;
+    var teen = hundred >= 11 && hundred <= 19;
+    var fewEnd = ten >= 2 && ten <= 4 && !(hundred >= 12 && hundred <= 14);
+    if (count >= 4 && c === 'sl') {
+        return hundred === 1 ? 0 : hundred === 2 ? 1 : hundred === 3 || hundred === 4 ? 2 : 3;
+    }
+    if (count >= 3) {
+        switch (c) {
+            case 'ru': case 'uk': case 'be': case 'sr': case 'sr-Latn': case 'hr': case 'bs':
+                return ten === 1 && hundred !== 11 ? 0 : fewEnd ? 1 : 2;
+            case 'pl':
+                return n === 1 ? 0 : fewEnd ? 1 : 2;
+            case 'cs': case 'sk':
+                return n === 1 ? 0 : n >= 2 && n <= 4 ? 1 : 2;
+            case 'lt':
+                return ten === 1 && !teen ? 0 : ten >= 2 && !teen ? 1 : 2;
+            case 'lv':
+                return ten === 0 || teen ? 0 : ten === 1 && hundred !== 11 ? 1 : 2;
+            case 'ro':
+                return n === 1 ? 0 : n === 0 || hundred >= 1 && hundred <= 19 ? 1 : 2;
+        }
+    }
+    switch (c) {
+        case 'is': case 'mk':
+            return ten === 1 && hundred !== 11 ? 0 : 1;
+        case 'fr': case 'pt':
+            return n < 2 ? 0 : 1;
+    }
+    return n === 1 ? 0 : 1;
+}
+
 /** The chosen language's code ('en' by default) */
 export function language(): string {
     return code;

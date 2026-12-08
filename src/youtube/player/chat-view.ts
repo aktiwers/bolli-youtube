@@ -161,7 +161,11 @@ export class ChatView {
         // with an even border (its height the theme's)
         // (a band would cut too much of it: whole)
         this.fill = strip && this.beside && p.chatPicture === 'fill' && style !== 'band';
-        if (strip && this.beside && !this.fill) {
+        // (measured, here and below, only while the chat is on: a read lays the page out there and then, with all the
+        // same turn has changed in it: 25 ms of every start and every close of a video without chat on the 2017 TV,
+        // whose reset stops the chat (stop: showing); what is measured is used only while it shows, and it is laid
+        // out again as it comes on)
+        if (strip && this.beside && !this.fill && this.on) {
             var tall = LAYOUT_HEIGHT - this.el.offsetHeight - BESIDE_GAP - 2 * BESIDE_BORDER;
             var wide = Math.round(tall * 16 / 9);
             s.left = Math.round((LAYOUT_WIDTH - wide) / 2) + 'px';
@@ -177,9 +181,9 @@ export class ChatView {
             this.remake();
         }
         // (held: covered or paused, nothing joins the ticker)
-        this.strip = mode === 'ticker' && !this.held ? this.el.clientWidth : 0;
-        this.top = this.el.offsetTop;
-        this.height = this.el.offsetHeight;
+        this.strip = mode === 'ticker' && !this.held && this.on ? this.el.clientWidth : 0;
+        this.top = this.on ? this.el.offsetTop : 0;
+        this.height = this.on ? this.el.offsetHeight : 0;
         this.makeRoom();
         this.lifted = -1;
         this.lift();

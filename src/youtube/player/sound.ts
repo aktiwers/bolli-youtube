@@ -159,12 +159,21 @@ function audioContext(): AudioContext | null {
     return context;
 }
 
-/** One worker for the stretch, made from its code's text (a blob's address: the app's files need no second script,
- * and Android's web view starts no worker from them) the first time; null: none, the stretch then runs here */
+/** One worker for the stretch, made from its code's text (a blob's address, kept: the app's files need no second
+ * script, and Android's web view starts no worker from them) the first time; null: none, the stretch then runs here.
+ * Ended IDLE_MS after the last stand-in closed (the speed normal again: its state and isolate not held through every
+ * video after), made anew by the next */
 var worker: Worker | null = null;
 var workerTried = false;
+var workerUrl = '';
+var standIns = 0;
+var idleTimer = 0;
+var IDLE_MS = 60000;
 /** Who hears its answers (the stand-in in use) */
 var hearer: ((m: any) => void) | null = null;
+/** The last run's number, on across stand-ins: the one worker keeps its run from one to the next, so a new stand-in's
+ * first run taken for the old one would wait one decode and stretch more for its first sound */
+var runs = 0;
 /** The stand-in whose clock the player shows the time by (the latest made, until it is closed) */
 var shown: SoundStandIn | null = null;
 
@@ -188,7 +197,7 @@ function stretcher(): Worker | null {
     if (!workerTried) {
         workerTried = true;
         try {
-            worker = new Worker(URL.createObjectURL(new Blob([stretchScript()], { type: 'application/javascript' })));
+            worker = new Worker(workerUrl = workerUrl || URL.createObjectURL(new Blob([stretchScript()], { type: 'application/javascript' })));
             worker.onmessage = function (e) {
                 if (hearer) {
                     hearer(e.data);
@@ -197,6 +206,10 @@ function stretcher(): Worker | null {
             worker.onerror = function () {
                 note('sound', 'the stretch worker failed: the stretch runs on the page');
                 worker = null;
+                // (the stand-in in use too: what it posted is lost with the worker, its run starts anew here)
+                if (shown) {
+                    shown.onPage();
+                }
             };
         } catch (e) {
             worker = null;
@@ -226,7 +239,7 @@ export class SoundStandIn {
     private dirty = false;
     /** The run of sound decoded and stretched: its number (answers of another are dropped), the content time its first
      * sample is at, where its input ends (-1: none yet), and its last part (decoded before the next one) */
-    private run = 0;
+    private run = ++runs;
     private runFrom = 0;
     private runTo = -1;
     private runLast: Chunk | null = null;
@@ -273,11 +286,10 @@ export class SoundStandIn {
             this.loudness();
         }
         this.heard = function (m) { self.answer(m); };
+        standIns++;
+        clearTimeout(idleTimer);
         if (!stretcher()) {
-            // (no worker: the same code on this thread, answering as the worker would)
-            var kit = stretchKit();
-            var scope = this.here = { onmessage: null as ((e: MessageEvent) => void) | null, postMessage: function (m: unknown) { self.answer(m); } };
-            stretchWorker(kit, scope);
+            this.onPage();
         }
         this.readNext = function () {
             clearTimeout(self.reader);
@@ -295,6 +307,20 @@ export class SoundStandIn {
         this.onEvent = function (e) { self.event(e.type); };
         EVENTS.forEach(function (type) { video.addEventListener(type, self.onEvent); });
         shown = this;
+    }
+
+    /** The stretch on this thread, answering as the worker would (no worker, or it failed: a run begun is begun anew,
+     * from where the video stands) */
+    onPage(): void {
+        var self = this;
+        if (!this.here) {
+            var scope = this.here = { onmessage: null as ((e: MessageEvent) => void) | null, postMessage: function (m: unknown) { self.answer(m); } };
+            stretchWorker(stretchKit(), scope);
+        }
+        if (this.runTo >= 0) {
+            this.newRun();
+            this.feed();
+        }
     }
 
     /** The video's time by its fitted clock now (content s; NaN: no fit, or it does not play) */
@@ -368,6 +394,15 @@ export class SoundStandIn {
     /** Let go with its pipeline: nodes stopped, nothing more decoded, the video no longer listened to */
     close(): void {
         var self = this;
+        if (!this.closed && --standIns === 0 && worker) {
+            idleTimer = setTimeout(function () {
+                if (!standIns && worker) {
+                    worker.terminate();
+                    worker = null;
+                    workerTried = false;
+                }
+            }, IDLE_MS) as unknown as number;
+        }
         this.closed = true;
         clearTimeout(this.timer);
         clearTimeout(this.reader);
@@ -498,7 +533,7 @@ export class SoundStandIn {
     }
 
     private newRun(): void {
-        this.run++;
+        this.run = ++runs;
         this.runTo = -1;
         this.runLast = null;
         // (the nodes alone: the sound stays set to the clock, the new run's pieces start as they come)
@@ -586,7 +621,7 @@ export class SoundStandIn {
         }
         this.spare = [];
         hearer = this.heard;
-        var m = { run: this.run, rate: rate, s: this.runS, input: input, length: length, end: false };
+        var m = { run: this.run, rate: rate, s: this.runS, input: input, length: length };
         var w = worker;
         if (w) {
             w.postMessage(m, input.map(function (x) { return x.buffer; }));
@@ -913,6 +948,8 @@ function joined(parts: Uint8Array[]): Uint8Array {
 /** For tests: the stretch worker and the context made anew */
 export function forgetSound(): void {
     worker = null;
+    standIns = 0;
+    clearTimeout(idleTimer);
     workerTried = false;
     context = null;
     contextTried = false;

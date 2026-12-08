@@ -47,6 +47,15 @@
    every open and close and drew the page under it again, ~20 ms of rasterizing a time; traced on the TV 2026-11-17) */
 .bd-stage { -webkit-transition: -webkit-transform .2s ease; will-change: transform; }
 .by-rail-divider { position: absolute; }
+/* What slides out of sight with Settings › Screens › Auto-hide's Sidebar (views/rail.ts): placed as the rail is, its
+   parts placed in it as they were in the rail (its moves: themes/youtube.css) */
+.by-rail-slide { position: absolute; left: 0; top: 0; width: 1280px; height: 0; }
+/* With that Sidebar hidden, a strip at the screen's left edge a pointer opens the rail by (views/rail.ts pointToOpen),
+   as Left does: nothing drawn (no paint, no layer), out of the layout with the setting off; under the open shade, and
+   not on Search or a page over a section, which have no rail to open there */
+.by-rail-edge { position: absolute; left: 0; top: 0; width: 12px; height: 720px; display: none; }
+.by-app--hide-side .by-rail-edge { display: block; }
+.by-app--search .by-rail-edge, .by-app--page .by-rail-edge { visibility: hidden; }
 .by-app--search .by-rail-item, .by-app--search .by-rail-logo, .by-app--search .by-rail-divider { display: none; }
 /* A page over a section (views/videos.ts page: History, a playlist) has no rail either (main.ts by-app--page): its back
    arrow at the left, its buttons at the top right */
@@ -192,7 +201,8 @@
 .by-shortcut-key { float: right; }
 .by-shortcut-name { display: block; overflow: hidden; text-overflow: ellipsis; }
 .by-shortcut-dot { display: inline-block; }
-.by-shortcut-overview { text-align: left; }
+/* Every button's lines: a box that cuts them while they are read, the list moved in it (ui/pager.ts) */
+.by-shortcut-overview { position: relative; overflow: hidden; text-align: left; }
 
 /* "Who's watching?" (views/accounts.ts): its title, and the accounts in a row that moves along; a picture in each
    circle (or its name's first letter), the handle only under the focused one */
@@ -357,16 +367,109 @@
 .by-loader-spin.by-loader-spin--on { display: block; }
 .by-player--peek > .by-loader-spin { display: none; }
 
-/* A song's music screen over its picture (player/own-player.ts showMusic, coverOf): a blur of the cover (a small
+/* A live stream or a premiere not begun yet (player/live-wait.ts), laid out as YouTube's own TV app lays out its waiting
+   screen: the title at the top left, how far off and when under it, its channel and that it plays by itself, over its
+   slate's picture (the poster) darkened there (a slate's own lettering at its foot: nothing written over it) */
+/* (darker at the top under its words, and at the foot under its buttons: a slate's own lettering is often there) */
+.by-player-live { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: linear-gradient(to bottom, rgba(0, 0, 0, .8) 0%, rgba(0, 0, 0, .5) 28%, rgba(0, 0, 0, 0) 50%, rgba(0, 0, 0, 0) 66%, rgba(0, 0, 0, .55) 84%, rgba(0, 0, 0, .85) 100%); background-color: rgba(0, 0, 0, .2); }
+.by-player-live-title, .by-player-live-when, .by-player-live-channel, .by-player-live-note { position: absolute; left: 110px; right: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.by-player-live-title { top: 56px; font-size: 30px; line-height: 40px; font-weight: 600; color: #fff; }
+.by-player-live-when { top: 100px; font-size: 20px; line-height: 28px; font-weight: 500; color: #fff; }
+.by-player-live-channel { top: 130px; font-size: 18px; line-height: 26px; color: #c8c8c8; }
+.by-player-live-note { top: 162px; font-size: 16px; line-height: 24px; color: #a8a8a8; }
+/* (Play and Notify me at its foot, as YouTube's app has its Notify me) */
+.by-player-live-buttons { position: absolute; left: 110px; bottom: 72px; white-space: nowrap; }
+/* A song's music screen over its picture (player/song-screen.ts): a blur of the cover (a small
    canvas made from it, stretched: no filter), darkened; the cover in the middle (a canvas of its size); its title
    and artist under it */
 .by-player-music { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
 .by-player-music-blur { position: absolute; left: 0; top: -280px; width: 1280px; height: 1280px; }
 .by-player-music-shade { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, .45); }
-.by-player-music-cover { position: absolute; left: 50%; top: 168px; width: 256px; height: 256px; margin-left: -128px; border-radius: 8px; }
+.by-player-music-art { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.by-player-music-cover { position: absolute; left: 0; right: 0; top: 168px; text-align: center; line-height: 0; }
+/* (the cover in its own shape: each style sets its height, its width follows the picture's (a still upload's frame may
+   be wider than a square: player/song-screen.ts contentBox); the sleeve holds it and Vinyl's record, the clip rounds it
+   and holds Zoom's picture in) */
+.by-player-music-sleeve, .by-player-music-clip { display: inline-block; position: relative; vertical-align: top; }
+.by-player-music-clip { overflow: hidden; border-radius: 8px; }
+.by-player-music-pic { display: block; width: auto; height: 256px; }
 .by-player-music-title, .by-player-music-artist { position: absolute; left: 120px; right: 120px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .by-player-music-title { top: 448px; font-size: 26px; line-height: 34px; font-weight: 500; color: #fff; }
 .by-player-music-artist { top: 486px; font-size: 20px; line-height: 28px; color: #c8c8c8; }
+/* The song screen's styles (Settings › Screens › Song screen: player/song-screen.ts). Each keeps every sharp
+   part moving, so nothing stands still on an OLED screen; only transforms are animated, on layers of their own, and
+   only while the screen shows (Drift is the player's own small move each minute). The card holds the cover, title and
+   artist: Float moves the art one way and the card the other, a path that bounces round the screen. The art fills the
+   screen but is clear outside its parts, which the TV leaves undrawn: measured with it moving, the same video memory
+   as Drift (2026-12-06) */
+.by-player-music-card { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.by-player-music-disc { display: none; }
+/* The backgrounds (Settings › Screens › Song background): the blur, the colour or the gradient on the background's
+   canvas (a few pixels for the colour and the gradient, stretched smoothly), under the shade; black: neither */
+.by-player-music--black .by-player-music-blur, .by-player-music--black .by-player-music-shade { display: none; }
+/* Settings' preview of the song screen (views/song-preview.ts): the TV's screen made smaller (one transform, so its
+   moving parts are drawn small) in a window between the sidebar and Settings' narrowed choices, over the app */
+.by-song-preview { display: none; position: absolute; left: 84px; top: 162px; width: 704px; height: 396px; overflow: hidden; border-radius: 12px;
+    z-index: 4; box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 16px 48px rgba(0, 0, 0, .6); }
+.by-song-preview.by-song-preview--on { display: block; }
+/* (the choice's note under the window: what its look does, which Settings' own note shows only below its choices) */
+.by-song-preview-note { display: none; position: absolute; left: 84px; top: 574px; width: 672px; padding: 10px 16px; border-radius: 10px; z-index: 4;
+    font-size: 20px; line-height: 28px; text-align: center; color: #fff; background: rgba(0, 0, 0, .72); }
+.by-song-preview-note.by-song-preview--on { display: block; }
+.by-song-preview-screen { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; -webkit-transform: scale(.55); -webkit-transform-origin: 0 0;
+    transform: scale(.55); transform-origin: 0 0; }
+.by-player-music--breathe .by-player-music-art, .by-player-music--vinyl .by-player-music-art,
+.by-player-music--zoom .by-player-music-art { -webkit-animation: by-song-wander 240s linear infinite; animation: by-song-wander 240s linear infinite; }
+/* Breathe: a bigger cover slowly swelling and settling, its title and artist going down and back with its lower edge
+   (half of its 6% growth: 9.6 px), in the same time, so they stay under it */
+.by-player-music--breathe .by-player-music-cover { top: 120px; }
+.by-player-music--breathe .by-player-music-pic { height: 320px; }
+.by-player-music--breathe .by-player-music-clip { -webkit-animation: by-song-breathe 9s ease-in-out infinite; animation: by-song-breathe 9s ease-in-out infinite; }
+.by-player-music--breathe .by-player-music-title, .by-player-music--breathe .by-player-music-artist { -webkit-animation: by-song-breathe-under 9s ease-in-out infinite; animation: by-song-breathe-under 9s ease-in-out infinite; }
+.by-player-music--breathe .by-player-music-title, .by-player-music--vinyl .by-player-music-title, .by-player-music--zoom .by-player-music-title { top: 478px; }
+.by-player-music--breathe .by-player-music-artist, .by-player-music--vinyl .by-player-music-artist, .by-player-music--zoom .by-player-music-artist { top: 516px; }
+/* Zoom: the picture slowly zooming in and out inside the cover's still frame. Only the picture moves, a layer the
+   cover's size: an animated layer is drawn whole at the TV's own pixels (a 1920 window at twice its pixels: three
+   per layout px) and as large as it grows, so a picture filling the screen took ~200 MB of the TV's video memory and
+   the TV's web app manager with it (2026-12-06) */
+.by-player-music--zoom .by-player-music-cover { top: 110px; }
+.by-player-music--zoom .by-player-music-clip { border-radius: 0; }
+.by-player-music--zoom .by-player-music-pic { height: 340px; -webkit-animation: by-song-zoom 24s ease-in-out infinite alternate; animation: by-song-zoom 24s ease-in-out infinite alternate; }
+/* Float: a small card gliding round the screen */
+.by-player-music--float .by-player-music-art { -webkit-animation: by-song-float-x 37s linear infinite alternate; animation: by-song-float-x 37s linear infinite alternate; }
+.by-player-music--float .by-player-music-card { width: 360px; height: 300px; -webkit-animation: by-song-float-y 23s linear infinite alternate; animation: by-song-float-y 23s linear infinite alternate; }
+.by-player-music--float .by-player-music-cover { top: 0; }
+.by-player-music--float .by-player-music-pic { height: 200px; }
+.by-player-music--float .by-player-music-title, .by-player-music--float .by-player-music-artist { left: 0; right: 0; }
+.by-player-music--float .by-player-music-title { top: 216px; font-size: 22px; line-height: 30px; }
+.by-player-music--float .by-player-music-artist { top: 248px; font-size: 18px; line-height: 26px; }
+/* Vinyl: the cover as the sleeve, its record half out behind it at its right edge whatever its width, turning, the
+   cover small on its label; the sleeve and the record's part out (130 px) centred together */
+.by-player-music--vinyl .by-player-music-cover { top: 150px; padding-right: 130px; }
+.by-player-music--vinyl .by-player-music-pic { height: 300px; }
+.by-player-music--vinyl .by-player-music-clip { border-radius: 4px; -webkit-animation: by-song-sway 40s ease-in-out infinite alternate; animation: by-song-sway 40s ease-in-out infinite alternate; }
+.by-player-music--vinyl .by-player-music-disc { display: block; position: absolute; right: -130px; top: 10px; width: 280px; height: 280px; border-radius: 50%;
+    background-color: #111; background-image: -webkit-repeating-radial-gradient(center, circle, #111 0, #111 3px, #242424 4px, #111 5px); background-image: repeating-radial-gradient(circle, #111 0, #111 3px, #242424 4px, #111 5px);
+    -webkit-animation: by-song-spin 4s linear infinite; animation: by-song-spin 4s linear infinite; }
+.by-player-music-label { position: absolute; left: 50%; top: 50%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; }
+@-webkit-keyframes by-song-wander { 0%, 100% { -webkit-transform: translate(0, 0); } 25% { -webkit-transform: translate(16px, -10px); } 50% { -webkit-transform: translate(0, 12px); } 75% { -webkit-transform: translate(-16px, -6px); } }
+@keyframes by-song-wander { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(16px, -10px); } 50% { transform: translate(0, 12px); } 75% { transform: translate(-16px, -6px); } }
+@-webkit-keyframes by-song-breathe { 0%, 100% { -webkit-transform: scale(1); } 50% { -webkit-transform: scale(1.06); } }
+@keyframes by-song-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@-webkit-keyframes by-song-breathe-under { 0%, 100% { -webkit-transform: translate(0, 0); } 50% { -webkit-transform: translate(0, 9.6px); } }
+@keyframes by-song-breathe-under { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(0, 9.6px); } }
+@-webkit-keyframes by-song-zoom { from { -webkit-transform: scale(1) translate(0, 0); } to { -webkit-transform: scale(1.25) translate(-12px, 8px); } }
+@keyframes by-song-zoom { from { transform: scale(1) translate(0, 0); } to { transform: scale(1.25) translate(-12px, 8px); } }
+@-webkit-keyframes by-song-float-x { from { -webkit-transform: translate(40px, 0); } to { -webkit-transform: translate(880px, 0); } }
+@keyframes by-song-float-x { from { transform: translate(40px, 0); } to { transform: translate(880px, 0); } }
+@-webkit-keyframes by-song-float-y { from { -webkit-transform: translate(0, 40px); } to { -webkit-transform: translate(0, 380px); } }
+@keyframes by-song-float-y { from { transform: translate(0, 40px); } to { transform: translate(0, 380px); } }
+@-webkit-keyframes by-song-spin { from { -webkit-transform: rotate(0); } to { -webkit-transform: rotate(360deg); } }
+@keyframes by-song-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+/* (Vinyl's sleeve moving a few pixels to and fro beside its turning record, as slowly as Drift: too little to see, enough
+   that its sharp edges never stand still) */
+@-webkit-keyframes by-song-sway { from { -webkit-transform: translate(-3px, 0); } to { -webkit-transform: translate(3px, 0); } }
+@keyframes by-song-sway { from { transform: translate(-3px, 0); } to { transform: translate(3px, 0); } }
 /* A tile's preview (player/preview.ts) in the player's own video (by-player--peek): the player clipped to the tile,
    its video filling it (wider videos cropped), the rest of the player hidden and transparent, a ring over the
    video's corners beside the player (themes: by-peek-ring) */
@@ -397,6 +500,13 @@
 .by-shorts-corner--bl { left: 397px; top: 702px; -webkit-mask-image: radial-gradient(circle at 100% 0, transparent 11.5px, currentColor 12px); }
 .by-shorts-corner--br { left: 783px; top: 702px; -webkit-mask-image: radial-gradient(circle at 0 0, transparent 11.5px, currentColor 12px); }
 .by-shorts-dim, .by-shorts-ring { position: absolute; left: 397px; top: 6px; width: 398px; height: 708px; border-radius: 12px; }
+/* (the ring fading after a while without a key, or none: Settings › Screens › Border around the Short) */
+.by-shorts-ring--rest { opacity: 0; -webkit-transition: opacity .8s; }
+.by-shorts-ring--off { display: none; }
+/* (the Short's picture drawn a few pixels small each side, stretched: Settings › Screens › Glow beside the Short) */
+.by-shorts-glow { position: absolute; top: 0; height: 720px; opacity: .7; -webkit-transform: translateZ(0); }
+.by-shorts-glow--left { left: 0; width: 397px; }
+.by-shorts-glow--right { left: 795px; width: 485px; }
 .by-shorts-dim { visibility: hidden; }
 .by-shorts--column .by-shorts-dim { visibility: inherit; }
 .by-shorts-progress { position: absolute; left: 397px; top: 711px; width: 398px; height: 3px; overflow: hidden; border-radius: 0 0 12px 12px; }

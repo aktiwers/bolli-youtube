@@ -64,6 +64,9 @@ export interface TileShape {
 export interface TileLayout {
     /** Left/right margin */
     pad: number;
+    /** The right margin where it is not the left's (absent: pad; beside the hidden sidebar, Settings › Screens ›
+     * Auto-hide: the page's, the rows starting nearer the edge: views/tiles.ts end) */
+    end?: number;
     /** Between two tiles */
     gap: number;
     /** The text area under a tile's image (title and lines) */
@@ -396,6 +399,9 @@ export class TileRow {
             return;
         }
         this.layout = { pad: l.pad, gap: l.gap, under: under, head: head, rowGap: l.rowGap };
+        if (l.end) {
+            this.layout.end = l.end;
+        }
         if (this.title && head !== l.head) {
             this.title.style.height = head + 'px';
         }
@@ -718,7 +724,7 @@ export class TileRow {
      * tile fits. Tiles past the margin fade out instead of hanging off the screen edge (only those crossing it
      * change). */
     private scroll(): void {
-        var room = LAYOUT_WIDTH - 2 * this.layout.pad;
+        var room = LAYOUT_WIDTH - this.layout.pad - (this.layout.end || this.layout.pad);
         var wide = this.options.wideShape;
         var max = Math.max(0, this.items.length * this.step - this.layout.gap - room + (wide ? wide.w - this.shape.w : 0));
         var first = this.options.still && this.shape === this.options.shape ? 0 : Math.max(0, this.focusIndex - this.home);

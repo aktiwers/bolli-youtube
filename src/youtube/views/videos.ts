@@ -25,7 +25,7 @@ import { FillLoader } from '../ui/fill-loader.js';
 import { homeScreen } from '../ui/home-screen.js';
 import { logo, logoRound, rowsDrawn } from '../ui/logo.js';
 import { icon } from '../ui/icons.js';
-import { metrics, RowSpacing, screenTiles, word } from '../ui/theme.js';
+import { bareTop, metrics, RowSpacing, screenTiles, word } from '../ui/theme.js';
 import { NORMAL_TILE, TileScreen } from '../ui/tile-sizes.js';
 import { listButtons, ListStage, shuffle } from './list-stage.js';
 import { brandedRows, copied, gridLines, Paging, rowH, sizeClasses, sizeStack, VideoTiles, withoutVideo } from './tiles.js';
@@ -173,6 +173,13 @@ export class SearchBar {
     setFocused(focused: boolean): void {
         toggleClass(this.bar, 'by-search-bar--focused', focused && !this.onMic);
         toggleClass(this.mic, 'by-search-mic--focused', focused && this.onMic);
+    }
+
+    /** Down in sight (on) or up out of it, where Settings › Screens › Auto-hide hides it (themes/youtube.css
+     * by-strip--down under by-app--hide-top): a class on each of its two parts, each restyled alone */
+    setDown(on: boolean): void {
+        toggleClass(this.bar, 'by-strip--down', on);
+        toggleClass(this.mic, 'by-strip--down', on);
     }
 
     /** OK searches, Left and Right move between the microphone and the bar; false: not handled (Left from the
@@ -325,6 +332,11 @@ export interface FeedOptions {
     fade?: boolean;
     /** A search bar above the first row, as on YouTube's Home: called on OK */
     onSearch?: (voice: boolean) => void;
+    /** That search bar out of sight while the rows have the focus, down with the focus on it (Up from the first row),
+     * the rows starting higher meanwhile (ui/theme.ts bareTop: Settings › Screens › Top margin): Settings › Screens › Auto-hide's Search bar and clock */
+    barHides?: boolean;
+    /** The search bar took the focus (true) or left it (Auto-hide: the clock shows with it, main.ts) */
+    onBar?: (focused: boolean) => void;
     /** One of the buttons of YouTube's message shown instead of rows (Rows.nudge): called on OK */
     onNudge?: (command: any, view: FeedView) => void;
     /** A page over a section (History, a playlist, a channel's sub page), as in YouTube's TV app: no rail, a round back
@@ -334,6 +346,9 @@ export interface FeedOptions {
     onButton?: (button: PageButton, view: FeedView) => void;
     /** Left margin of the rows (default: the rail's width) */
     pad?: number;
+    /** That margin is the hidden sidebar's (Settings › Screens › Auto-hide, a screen beside the rail): a grid's lines take
+     * as many as fit from it (else from the rail's edge, whatever the margin: a channel page's as ever) */
+    sideHidden?: boolean;
     /** The screen whose tile sizes it takes (Settings › Theme › Tile size: ui/theme.ts screenTiles, read as it is made;
      * omitted: the theme's, none grows): its rows' and its grid's 16:9 tiles that wide, a grid as many to a line as fit
      * and its lines as far apart as the tiles are tall; where the focused row grows, it does as YouTube's Home's (480
@@ -486,6 +501,8 @@ export class FeedView implements View {
     constructor(private load: (renew?: boolean) => Promise<Rows | null>, private texts: FeedTexts, private open: (video: Video, shorts?: Video[]) => void,
         private opts: FeedOptions = {}) {
         this.tiles.pad = opts.pad || 0;
+        // (beside the hidden sidebar the rows start near the screen's edge, their ends at the page's right margin as ever)
+        this.tiles.end = opts.sideHidden ? metrics().page.right : 0;
         var size = opts.tiles ? screenTiles(opts.tiles) : null;
         this.tiles.setSize(size);
         // (rows spaced by what it was given (Library's): their pitch grown by as much as its tiles are taller, less the
@@ -514,6 +531,8 @@ export class FeedView implements View {
         };
         this.el = h('div', 'bd-page');
         setShown(this.el, false);
+        // (before the stack, whose reach it sets: rowsTop; only with the bar there is to hide)
+        this.barHides = !!opts.barHides && !!opts.onSearch;
         this.stack = this.newStack(false);
         this.heading = h('div', 'by-heading');
         this.headingText = h('span', 'by-heading-text');
@@ -553,7 +572,7 @@ export class FeedView implements View {
         this.loader = opts.logo ? new FillLoader(this.el, false) : null;
         if (opts.onSearch) {
             // Covers the rows scrolling up under the bar
-            this.el.appendChild(h('div', 'by-feed-top'));
+            this.barTop = this.el.appendChild(h('div', 'by-feed-top')) as HTMLElement;
             this.bar = new SearchBar(this.el, '', opts.onSearch);
         }
         // A click moves the focus to the part it is in (what it is on takes the focus there: a tile, a tab, a button),
@@ -565,6 +584,14 @@ export class FeedView implements View {
             return part ? toPart(under, function (p: Part) { self.goTo(p); }, self.at, part, part === 'back') : null;
         });
     }
+
+    /** The search bar's cover over the rows (null: no bar); the bar hidden (opts.barHides, where there is a bar: read
+     * once, at a key as one field), whether it is down in sight (the focus on it: placeBar) and whether the bar has the
+     * focus as last told (opts.onBar) */
+    private barTop: HTMLElement | null = null;
+    private barHides = false;
+    private barDown = false;
+    private barFocused = false;
 
     /** Made for a preview behind Settings (main.ts previewBehind: the sizes tried on the Tile size page, or the looks
      * shown on the app): drawn from the rows it holds, nothing asked of YouTube until it is shown for itself once that
@@ -670,6 +697,9 @@ export class FeedView implements View {
     hide(): void {
         this.shown = false;
         this.kept = false;
+        if (this.opts.onBar) {
+            this.toldBar(false);
+        }
         standsBy(this.el, false);
         setShown(this.el, false);
         this.stack.setShown(false);
@@ -848,6 +878,18 @@ export class FeedView implements View {
         this.nudgePills.setFocused(focused && this.at === 'rows' && !!this.nudge);
         if (this.bar) {
             this.bar.setFocused(focused && this.at === 'bar');
+            // (only where it is to be told: Auto-hide on; nothing more at a key otherwise)
+            if (this.opts.onBar) {
+                this.toldBar(focused && this.at === 'bar');
+            }
+        }
+    }
+
+    /** Tells opts.onBar whether the search bar has the focus, where that changed (Auto-hide: the clock shows with it) */
+    private toldBar(on: boolean): void {
+        if (on !== this.barFocused) {
+            this.barFocused = on;
+            this.opts.onBar!(on);
         }
     }
 
@@ -1268,6 +1310,10 @@ export class FeedView implements View {
     private goTo(at: Part): void {
         this.at = at;
         this.setFocused(this.focused);
+        // (the search bar hidden: it comes down with the focus onto it and goes up as the focus leaves, the rows with it)
+        if (this.barHides && (at === 'bar') !== this.barDown) {
+            this.place();
+        }
     }
 
     /** Draws the page's buttons, each with icon and text (again when a button's state changes) */
@@ -1538,7 +1584,7 @@ export class FeedView implements View {
         this.stack.respace(pitch);
         // (a row that grows: the room under its grown tiles, and the rows below it as much lower: sizeStack)
         if (now && !this.list) {
-            sizeStack(this.stack, now, pitch, m.rowsTop);
+            sizeStack(this.stack, now, pitch, this.rowsTop());
         }
         var under = this.list ? 0 : now ? now.under : m.rows.under;
         var bigUnder = now && now.grow ? now.growUnder : undefined;
@@ -1981,7 +2027,7 @@ export class FeedView implements View {
         var m = metrics();
         var lines = !this.list && grid ? this.opts.lines : undefined;
         var pitch = this.pitch(grid);
-        var top = lines ? lines.top : m.rowsTop;
+        var top = lines ? lines.top : this.rowsTop();
         var stack = new RowStack('bd-page-content', pitch, top);
         // A playlist's lines are short: several on screen, so more are drawn around the focus; the screen's tiles as
         // their sizes have them (views/tiles.ts sizeStack: the focused row growing, more of small ones drawn)
@@ -1995,6 +2041,25 @@ export class FeedView implements View {
         // (over a playlist's frame)
         this.el.insertBefore(stack.el, this.stage ? this.stage.back.nextSibling : this.el.firstChild);
         return stack;
+    }
+
+    /** Where the focused row's heading lands, as far as the screen's rows are drawn and wait for it (RowStack focusTop,
+     * sizeStack's reach): with the search bar hidden (opts.barHides) the bare top, as the rows stand while it is up
+     * (more rows come into sight below, drawn: place) */
+    private rowsTop(): number {
+        var m = metrics();
+        return this.barHides ? bareTop() : m.rowsTop;
+    }
+
+    /** With the search bar hidden (opts.barHides), it is down in sight with the focus on it, else up out of it: one
+     * class on each of its parts where that changed (no style written at a key between rows) */
+    private placeBar(): void {
+        var down = this.at === 'bar';
+        if (down !== this.barDown) {
+            this.barDown = down;
+            (this.bar as SearchBar).setDown(down);
+            toggleClass(this.barTop as HTMLElement, 'by-strip--down', down);
+        }
     }
 
     /** The rows' pitch in the theme's sizes now: a playlist's lines, a grid's (Subscriptions': as given; taller tiles'
@@ -2056,9 +2121,12 @@ export class FeedView implements View {
         // (the focused line grows where the screen's focused row does)
         var grow = !this.list && !this.shortGrid && size && size.grow || undefined;
         // (the screen's tiles their gap and the room for their text, Shorts the theme's gap and that room)
+        // (from the rail's edge; with the sidebar hidden from the screen's own margin, as its rows: as many as fit up to the
+        // right margin)
+        var pad = this.opts.sideHidden ? this.tiles.pad : m.rows.pad;
         var layout = this.list ? copied(m.rows, { pad: m.list.left, under: 0, rowGap: this.pitch() - shape.h }) :
-            size ? copied(m.rows, { gap: size.gap, under: size.under }) : m.rows;
-        var perLine = this.list ? 1 : Math.max(1, Math.floor((LAYOUT_WIDTH - m.rows.pad - m.page.right + layout.gap) / (shape.w + layout.gap)));
+            size ? copied(m.rows, { pad: pad, gap: size.gap, under: size.under }) : pad !== m.rows.pad ? copied(m.rows, { pad: pad }) : m.rows;
+        var perLine = this.list ? 1 : Math.max(1, Math.floor((LAYOUT_WIDTH - pad - m.page.right + layout.gap) / (shape.w + layout.gap)));
         // A playlist's numbers before its videos (Settings › Rank numbers): their places, one video to a line
         var numbers = prefs().listNumbers;
         if (this.list && (numbers === 'all' || numbers === 'charts' && this.chart)) {
@@ -2118,9 +2186,16 @@ export class FeedView implements View {
             return;
         }
         // Below the search bar, which stays above the rows (as on YouTube's Home); slightly higher with a big row (a
-        // grid has none: newStack)
+        // grid has none: newStack). With the bar hidden (Settings › Screens › Auto-hide) the rows start at the bare top
+        // while it is up, and stand below it as ever while it is down with the focus: the stack and the heading slide
+        // with it, by the same two transforms as a step between rows, from the layout's own sizes (nothing read)
         var grows = !!this.tiles.size && !!this.tiles.size.grow;
-        var y = m.rowsTop + (this.bar ? m.searchBarSpace : 0) - (grows && !this.grid ? m.bigUp : 0) - this.stack.top;
+        var bare = this.barHides;
+        if (bare) {
+            this.placeBar();
+        }
+        var top = bare && !this.barDown ? bareTop() : m.rowsTop + (this.bar ? m.searchBarSpace : 0);
+        var y = top - (grows && !this.grid ? m.bigUp : 0) - this.stack.top;
         // A grid's first line below its heading (untitled: as close as a row's tiles to its title)
         var named = !!this.headingText.textContent || this.tabPills.count > 0;
         translate(this.stack.el, 0, this.grid ? y + (named ? m.gridHead : m.rows.head) : y);

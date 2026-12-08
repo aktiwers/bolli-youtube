@@ -5,14 +5,16 @@
 // picks one of your subscriptions and what its button opens (its page, its videos, its newest video), "A playlist…"
 // one of your Library's playlists and what its button does (open it, play it, play it shuffled), in the side panel.
 // The last rows: every button's two places, and Reset to defaults. Up/Down move, Right or OK go to the buttons, Left
-// or Back return, Back again closes the page.
+// or Back return, Back again closes the page. Every button's lines, where they are more than the screen holds: Right or
+// OK (or a click on them) go into them, Up/Down then move them by half a page under its name (ui/pager.ts, as the Error
+// log's), Left or Back return.
 // ShortcutPrompt (over the whole screen, as the app's questions) sets one: "Press the button for …" (any button that
 // reaches the app; arrows, OK and Back move around it), then for a go-to shortcut where it works, each choice saying
 // what it would replace on that button (Everywhere chosen first, else the first that replaces nothing), and for a
 // player one a question first when its button already does something in the player. Channel and playlist pages set
 // one for themselves with it (main.ts). Styled by themes/<id>.css (by-shortcuts, by-shortcut-prompt).
 
-import { fitImg, h, keepCentred, setShown, setSrc, setText, toggleClass } from '../core/dom.js';
+import { Centring, fitImg, h, keepCentredIn, measureCentring, setShown, setSrc, setText, toggleClass } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { digit, KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
@@ -20,6 +22,7 @@ import { Page, SubChannel, Video } from '../api/feed.js';
 import { Shortcut, ShortcutTarget } from '../api/prefs.js';
 import { clashes, EVERYWHERE, isJump, jumping, keyName, PLAYER, removeShortcut, resetShortcuts, SCREENS, setJumping,
     setShortcut, shortcutAt, shortcutKeys, shortcutOf, shortcuts, targetAction } from '../api/shortcuts.js';
+import { Pager } from '../ui/pager.js';
 import { Pills } from '../ui/pills.js';
 import { Question } from '../ui/question.js';
 import { PanelLine, SidePanel } from '../ui/side-panel.js';
@@ -78,6 +81,9 @@ var WAYS: { [way: string]: { name: string; about: string } } = {
     shuffle: { name: tr('Play it shuffled'), about: tr('Plays the playlist in a random order.') }
 };
 var WAYS_OF: { [kind: string]: string[] } = { channel: ['page', 'videos', 'newest'], playlist: ['open', 'play', 'shuffle'] };
+
+/** Room left under Every button's lines at the screen's foot while they are read (px, as Settings' ROOM) */
+var ROOM = 24;
 
 function noop(): void {
     return undefined;
@@ -434,7 +440,13 @@ export class ShortcutsPage {
     private heading: HTMLElement;
     private summary: HTMLElement;
     private now: HTMLElement;
+    private panel: HTMLElement;
+    /** Every button's lines: their box, the list moved in it, how it moves; whether they are read now (Up/Down move
+     * them) */
     private overview: HTMLElement;
+    private lines: HTMLElement;
+    private pager: Pager;
+    private reading = false;
     private box: HTMLElement;
     private note: HTMLElement;
     private entries: Entry[] = [];
@@ -446,6 +458,9 @@ export class ShortcutsPage {
     private buttons: Button[] = [];
     private pills = new Pills('by-settings-button--focused');
     private scrolled = 0;
+    /** Where the list's rows are, measured at the first step after the list was built (null: not since; a step after it
+     * reads no layout, as in Settings) */
+    private centring: Centring | null = null;
     shown = false;
 
     constructor(parent: HTMLElement, private host: ShortcutHost, private question: Question) {
@@ -455,12 +470,14 @@ export class ShortcutsPage {
         this.menu = this.el.appendChild(h('div', 'by-settings-menu')) as HTMLElement;
         this.list = this.menu.appendChild(h('div', 'by-settings-list')) as HTMLElement;
         this.el.appendChild(h('div', 'by-settings-line'));
-        var panel = this.el.appendChild(h('div', 'by-settings-panel')) as HTMLElement;
+        var panel = this.panel = this.el.appendChild(h('div', 'by-settings-panel')) as HTMLElement;
         var body = panel.appendChild(h('div', 'by-settings-body')) as HTMLElement;
         this.heading = body.appendChild(h('div', 'by-settings-heading')) as HTMLElement;
         this.summary = body.appendChild(h('div', 'by-settings-summary')) as HTMLElement;
         this.now = body.appendChild(h('div', 'by-shortcut-now')) as HTMLElement;
         this.overview = body.appendChild(h('div', 'by-shortcut-overview')) as HTMLElement;
+        this.lines = this.overview.appendChild(h('div', 'by-shortcut-lines')) as HTMLElement;
+        this.pager = new Pager(this.lines);
         this.box = body.appendChild(h('div', 'by-settings-buttons')) as HTMLElement;
         this.note = body.appendChild(h('div', 'by-settings-note')) as HTMLElement;
         setShown(this.el, false);
@@ -473,8 +490,14 @@ export class ShortcutsPage {
                 self.focusRow(i);
                 return { key: 0 };
             }
+            // (Every button's lines: read, the wheel then moves them)
+            if (self.overview.contains(target)) {
+                self.read();
+                return { key: 0 };
+            }
             if (under) {
                 self.inButtons = true;
+                self.reading = false;
                 self.drawFocus();
             }
             return under;
@@ -508,6 +531,15 @@ export class ShortcutsPage {
             });
             return true;
         }
+        if (this.reading) {
+            if (code === KEY.UP || code === KEY.DOWN) {
+                this.pager.page(code === KEY.UP ? -1 : 1);
+            } else if (code === KEY.LEFT || code === KEY.BACK) {
+                this.reading = false;
+                this.drawFocus();
+            }
+            return true;
+        }
         switch (code) {
             case KEY.UP:
             case KEY.DOWN:
@@ -525,6 +557,8 @@ export class ShortcutsPage {
                     this.inButtons = true;
                     this.pills.focus(0);
                     this.drawFocus();
+                } else if (this.entries[this.at].kind === 'overview') {
+                    this.read();
                 }
                 break;
             case KEY.BACK:
@@ -542,6 +576,7 @@ export class ShortcutsPage {
         this.entries = this.host.prompt().entries();
         this.list.innerHTML = '';
         this.marked = -1;
+        this.centring = null;
         this.rows = this.entries.map(function (e) {
             if (e.kind === 'head') {
                 if (e.name) {
@@ -570,27 +605,32 @@ export class ShortcutsPage {
     /** Focuses entry i: it shows on the right */
     private focusRow(i: number): void {
         this.at = i;
+        this.reading = false;
         this.drawPanel();
         this.drawFocus();
     }
 
-    /** The focused row marked (focused, or at while the buttons have the focus), the buttons' focus and note, the list
-     * scrolled to it */
+    /** The focused row marked (focused, or at while the buttons or Every button's lines have the focus), the buttons'
+     * focus and note, the list scrolled to it */
     private drawFocus(): void {
         var self = this;
+        var away = this.inButtons || this.reading;
         [this.marked, this.at].forEach(function (i) {
             var row = self.rows[i];
             if (row) {
-                toggleClass(row.el, 'by-settings-item--focused', i === self.at && !self.inButtons);
-                toggleClass(row.el, 'by-settings-item--at', i === self.at && self.inButtons);
+                toggleClass(row.el, 'by-settings-item--focused', i === self.at && !away);
+                toggleClass(row.el, 'by-settings-item--at', i === self.at && away);
             }
         });
         this.marked = this.at;
         this.pills.setFocused(this.inButtons);
         this.drawNote();
-        var row = this.rows[this.at];
-        if (row) {
-            this.scrolled = keepCentred(this.list, this.menu.offsetHeight, row.el, this.scrolled);
+        if (this.rows[this.at]) {
+            // (not laid out when measured: measured again)
+            if (!this.centring || !this.centring.view) {
+                this.centring = measureCentring(this.list, this.menu.offsetHeight, this.rows);
+            }
+            this.scrolled = keepCentredIn(this.list, this.centring, this.at, this.scrolled);
         }
     }
 
@@ -617,10 +657,15 @@ export class ShortcutsPage {
             setText(this.now, e.kind === 'go' || e.kind === 'player' ? tr('No button yet') : '');
         }
         setShown(this.now, !!this.now.textContent);
-        this.overview.innerHTML = '';
+        // (lines read before: their box as it was, unmoved)
+        if (this.pager.scrolls()) {
+            this.pager.forget();
+            this.overview.style.height = '';
+        }
+        this.lines.innerHTML = '';
         if (e.kind === 'overview') {
             this.overviewLines().forEach(function (line) {
-                putKey(self.overview.appendChild(h('div', 'by-shortcut-line')) as HTMLElement, line.key, line.text);
+                putKey(self.lines.appendChild(h('div', 'by-shortcut-line')) as HTMLElement, line.key, line.text);
             });
         }
         this.buttons = this.buttonsFor(e, s);
@@ -689,6 +734,24 @@ export class ShortcutsPage {
             } });
         }
         return list;
+    }
+
+    /** Every button's lines read (Right or OK on it, a click on them), where they are more than the screen holds: their
+     * box cut ROOM above the screen's foot, Up/Down then move them by half a page. Where they lie is read once, on
+     * this key, not as the entry is drawn: a step in the list reads no layout for them */
+    private read(): void {
+        if (!this.pager.scrolls()) {
+            // (the box's top on the right side: the body is at its top)
+            var view = this.panel.offsetHeight - this.overview.offsetTop - ROOM;
+            if (this.lines.offsetHeight <= view) {
+                return;
+            }
+            // (the rows read before the box's height is set: one layout, not two)
+            this.pager.measure(view);
+            this.overview.style.height = view + 'px';
+        }
+        this.reading = true;
+        this.drawFocus();
     }
 
     /** Every button that does something: its two places (the numbers that only jump in one line) */

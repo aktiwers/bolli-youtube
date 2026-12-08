@@ -17,7 +17,7 @@ import { language, setLanguage, tr } from './core/i18n.js';
 import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, ownPress, setActive, setHoldOk } from './core/keys.js';
 import { initPerf, mark, noteKey } from './core/perf.js';
 import { dropped, watchScripts } from './core/problems.js';
-import { android, exitApp, ignorePointer } from './core/platform.js';
+import { android, exitApp, ignorePointer, stopListening } from './core/platform.js';
 import { initPointer, Layer, takesPointer } from './core/pointer.js';
 import { initScreenSaver } from './core/screensaver.js';
 import { load, save } from './core/store.js';
@@ -33,6 +33,7 @@ import { allVideos, first, get, home, keepable, keptPage, listNext, OLD_MS, page
 import { freshGuideNames, guideNames } from './api/guide.js';
 import { forgetLooks, visited } from './api/looked.js';
 import { forgetChannelCaptions } from './api/channel-captions.js';
+import { remindersAnew, tellAgain, tellReminders } from './api/reminders.js';
 import { forgetKept, pruneKept } from './api/kept-pages.js';
 import { prepareNames } from './api/languages.js';
 import { ownerIs, ownKey, prefs, setPref, Shortcut, ShortcutTarget } from './api/prefs.js';
@@ -53,8 +54,8 @@ import { TvApp } from './player/tv-app.js';
 import { apply, askToClear, flipSubscription } from './ui/account.js';
 import { Question } from './ui/question.js';
 import { SidePanel } from './ui/side-panel.js';
-import { applyTheme, layBehindSoon, screenTiles, lookOf, metrics, MINE, onTextSize, onTrying, plainLook, prepareSheets, setSpaceKey, sizesTrying, spaceKey, tilesTrying, TOPICS,
-    useWhoDark } from './ui/theme.js';
+import { applyTheme, hideKey, layBehindSoon, marginTried, screenTiles, lookOf, metrics, MINE, onTextSize, onTrying, plainLook, prepareSheets, setAutoHide,
+    setSpaceKey, showHides, sideHidden, sidePad, sizesTrying, spaceKey, tilesTrying, topHidden, TOPICS, tryMargin, useWhoDark } from './ui/theme.js';
 import { TileScreen } from './ui/tile-sizes.js';
 import { shownStyle } from './ui/clock.js';
 import { openTileMenu } from './ui/tile-menu.js';
@@ -84,8 +85,10 @@ watchScripts();
 mark('start');
 var root = document.getElementById('app') as HTMLElement;
 var stage = h('div', 'bd-stage');
-// Theme first: screens are laid out with its sizes
+// Theme first: screens are laid out with its sizes, and beside the rail as Settings › Screens › Auto-hide has them
 applyTheme(prefs().theme);
+setAutoHide(prefs().autoHide, prefs().autoHideLeft, prefs().autoHideTop);
+hideClasses();
 /** Screens that are one YouTube browse page: Library and the topic pages from the TV app's rail (/guide). Films are
  * left out: mostly paid films, which the app's player cannot play */
 var BROWSE: { [id: string]: { label: string; browseId: string } } = {
@@ -261,6 +264,10 @@ interface Screen extends View {
     /** Its layout as it was made or spaced anew (layoutOf: a section or a page made for another is made anew or goes:
      * laidOtherwise) */
     laid?: string;
+    /** A section beside the rail (not Search or Settings): laid out for Settings › Screens › Auto-hide too (layoutOf) */
+    besideRail?: boolean;
+    /** A section with the search bar (Home, the topic screens: onSearch), its rows laid out for the bar hidden too */
+    hasBar?: boolean;
     /** Made for a preview behind Settings: from the rows it holds, nothing asked of YouTube (on), or no longer
      * (views/videos.ts) */
     holdAsk?: (on: boolean) => void;
@@ -302,13 +309,107 @@ function startPage(): string {
     return menu.shows(page) ? page : menu.firstShown;
 }
 
-/** Section options: rows stored across starts, logo on the start page only */
+/** Section options: rows stored across starts, logo on the start page only; beside the rail as Settings › Screens ›
+ * Auto-hide has it (read as the section is made: it is made anew as that changes, autoHide) */
 function feedOptions(id: string, opts?: FeedOptions): FeedOptions {
     var o: FeedOptions = opts || {};
     o.kept = keptFeed(id);
     o.logo = id === startPage();
+    // (the rows from the screen's edge with the sidebar hidden: as ever, the rail's width, where it is not)
+    if (sideHidden()) {
+        o.pad = sidePad();
+        o.sideHidden = true;
+    }
+    // (Home's and the topic screens' search bar up out of sight but with the focus on it, the clock shown with it)
+    if (topHidden() && o.onSearch) {
+        o.barHides = true;
+        o.onBar = clockWith;
+    }
     return o;
 }
+
+/** The search bar has the focus or not (FeedOptions.onBar): the clock shows with it (views/rail.ts clockWith) */
+function clockWith(on: boolean): void {
+    menu.clockWith(on);
+}
+
+/** Settings › Screens › Auto-hide taken as the app's (at the start, as a choice is made, as an account's settings are
+ * taken: ui/theme.ts setAutoHide). Where it changed what shows: one class on the app each for the sidebar and the
+ * top (themes/youtube.css slides them and moves what follows the rows' margin), and the screens beside the rail laid
+ * out anew for their margin and top, once, as Tile size does (layOutAnew: the one in view at once, the others as they
+ * show next; Settings, in view as it is chosen, is the stylesheet's alone) */
+function autoHide(): void {
+    if (!setAutoHide(prefs().autoHide, prefs().autoHideLeft, prefs().autoHideTop)) {
+        return;
+    }
+    hidesTaken();
+    fitBehind();
+    layOutAnew();
+}
+
+/** Settings › Screens › Left margin or Top margin (side 'left' or 'top'): the margin the focus is on (px) shown on the
+ * app, nothing stored, its part hidden where Auto-hide does not hide it; null: the one set again (the focus left the
+ * choices, or Settings went). Taken after the key's own frame, once for the keys before it (showMargins); but as
+ * Settings itself goes from the choices (gone), at once: the screen coming in its place is then shown laid out as set,
+ * not for one frame as tried and then made (and its rows asked) a second time */
+function tryMargins(side: string, px: number | null, gone?: boolean): void {
+    tryMargin(side, px);
+    if (gone) {
+        showMargins();
+    } else if (!marginFrame) {
+        marginFrame = true;
+        afterFrame(marginDue);
+    }
+}
+var marginFrame = false;
+
+/** The frame tryMargins waited for: the margins taken, unless they were already (Settings went: showMargins at once) */
+function marginDue(): void {
+    if (marginFrame) {
+        showMargins();
+    }
+}
+
+/** The margins as tried (tryMargins) taken where that changed what shows: the app's classes, the rules written from the
+ * margin (ui/theme.ts bareRules) and the screen behind Settings laid out anew for them (fitBehind), as a Tile size tried;
+ * the other screens stay laid out as set. The try over: the screens laid out otherwise than as set (an OK while
+ * trying set another margin) laid out anew, once (layOutAnew) */
+function showMargins(): void {
+    marginFrame = false;
+    if (showHides()) {
+        hidesTaken();
+        fitBehind();
+    }
+    if (!marginTried()) {
+        layOutAnew();
+    }
+}
+
+/** The app's classes for Settings › Screens › Auto-hide as taken (ui/theme.ts setAutoHide) */
+function hideClasses(): void {
+    toggleClass(root, 'by-app--hide-side', sideHidden());
+    toggleClass(root, 'by-app--hide-top', topHidden());
+}
+
+/** Auto-hide changed (setAutoHide true): the app's classes, and the clock with the menus alone (the bar that had the
+ * focus goes with the screen it was on, until another takes it) */
+function hidesTaken(): void {
+    hideClasses();
+    drawBare();
+    menu.clockWith(false);
+}
+
+/** The screen shown starts at the hidden sidebar's pad (a section beside the rail, or Settings; not Search or a page
+ * over a section, which keep their own margins): the open rail pushes it further (by-app--bare, ui/theme.ts
+ * setRailWidth). Written only where that changed (after every key: no string made at one otherwise) */
+function drawBare(): void {
+    var bare = sideHidden() && current !== 'search' && !pages.length;
+    if (bare !== bareShown) {
+        bareShown = bare;
+        toggleClass(root, 'by-app--bare', bare);
+    }
+}
+var bareShown = false;
 
 /** OK on a channel in Subscriptions opens its channel page; without one, its latest videos as a grid */
 function openSubChannel(c: SubChannel): void {
@@ -434,6 +535,9 @@ function section(id: string): Screen {
         // (its rows are cut off at the rail's edge: themes/youtube.css)
         if (id !== 'search') {
             toggleClass(sections[id].el, 'by-section', true);
+            // (Settings lays out no tiles: never laid otherwise)
+            sections[id].besideRail = id !== 'settings';
+            sections[id].hasBar = id === 'home' || !!browse && id !== 'library';
         }
         stage.appendChild(sections[id].el);
         // (the layout it is made for; Settings lays out no tiles: none, never laid otherwise)
@@ -454,6 +558,9 @@ function section(id: string): Screen {
                 toggleClass(root, 'by-app--rail', on || menuFocused);
             };
             (sections[id] as SettingsView).onCover = function (on) { menu.cover(on); };
+            // (after the key's own frame, as the clock's style: the choice ticked first, the screens moved after)
+            (sections[id] as SettingsView).onAutoHide = function () { afterFrame(autoHide); };
+            (sections[id] as SettingsView).onMargin = tryMargins;
             (sections[id] as SettingsView).onBehind = tilesBehind;
         }
     }
@@ -651,7 +758,16 @@ function laidOtherwise(view: Screen): boolean {
  * and the sizes its tiles take (Settings › Theme › Tile size; none for a screen of no such tiles, or Search, which takes
  * them with its next results) */
 function layoutOf(view: Screen): string {
-    return spaceKey(view.tileScreen);
+    // (and what of Settings › Screens › Auto-hide a section beside the rail is laid out for, after a '|': nothing more
+    // with it off, so the key is as it ever was)
+    var hides = view.besideRail ? hideKey(!!view.hasBar, view === sections.subscriptions) : '';
+    return spaceKey(view.tileScreen) + (hides ? '|' + hides : '');
+}
+
+/** What of Auto-hide layout (layoutOf) was made for ('' none) */
+function hidesOf(layout: string): string {
+    var bar = layout.indexOf('|');
+    return bar < 0 ? '' : layout.slice(bar + 1);
 }
 
 /** Section id goes for another layout (dropSection): made anew from its stored rows, it takes its fresh rows at once
@@ -748,7 +864,8 @@ function refit(id: string): boolean {
     if (!view || !laidOtherwise(view)) {
         return true;
     }
-    if (view.respace && view.respace()) {
+    // (another margin or top for the rows, Settings › Screens › Auto-hide: their tiles placed anew, not only spaced)
+    if (view.respace && hidesOf(view.laid as string) === hidesOf(layoutOf(view)) && view.respace()) {
         view.laid = layoutOf(view);
         return true;
     }
@@ -816,7 +933,7 @@ function trialsBack(): void {
 
 /** Shows section id with its open pages; selecting the current section again (Back in the rail) closes its pages;
  * rest: shown in passing while the rail moves through it */
-function switchSection(id: string, rest?: boolean): void {
+function switchSection(id: string, rest?: boolean, quiet?: boolean): void {
     trialsBack();
     // Leaving these pages: Back no longer returns to the video they came from; stop the tile preview
     fromPlayer = null;
@@ -851,9 +968,11 @@ function switchSection(id: string, rest?: boolean): void {
     menu.select(id);
     sectionFresh(id);
     section(id);
-    // Entering Search focuses its keyboard, as YouTube (not when a page over it closes)
+    // Entering Search focuses its keyboard, as YouTube (not when a page over it closes); the TV's own keyboard where that
+    // is set, but where the viewer did not go to Search to type (quiet: the app's start, a profile's start page, voice)
+    // nor to a page over it (Back from that page comes to Search's keyboard as it was)
     if (id === 'search') {
-        (sections[id] as SearchView).enter();
+        (sections[id] as SearchView).enter(!quiet && !pages.length);
     }
     bring(screen(), rest);
     // Its focus as the rail's: none while the rail has it (a section shown by resting on its entry)
@@ -871,7 +990,7 @@ function openSearch(voice: boolean): void {
 
 /** Opens Search and listens (Android's speech recognition over the app); what is said is searched */
 function voiceSearch(): void {
-    switchSection('search');
+    switchSection('search', false, true);
     leaveMenu();
     if (!(sections.search as SearchView).voice()) {
         toast(tr('Voice search does not work on this device.'), undefined, PROBLEM);
@@ -1443,10 +1562,17 @@ function ownSettings(account: string): boolean {
     forgetRecentSearches();
     forgetLooks();
     forgetChannelCaptions();
+    remindersAnew();
     if (theirs.language !== language() || prefs().theme !== was.theme || setSpaceKey() !== was.space) {
         setLanguage(theirs.language);
         restartApp();
         return true;
+    }
+    // (what of the screens hides as theirs, Settings › Screens › Auto-hide, taken before their look: a screen their tile
+    // or text sizes lay out anew (applyTheme) is laid out for it too, once, not again after it)
+    var hid = setAutoHide(prefs().autoHide, prefs().autoHideLeft, prefs().autoHideTop);
+    if (hid) {
+        hidesTaken();
     }
     // (the look: the logo with it, drawn anew where theirs is another (ui/logo.ts showLogo); their picture as the logo:
     // logoAccount, once the account is told)
@@ -1454,9 +1580,14 @@ function ownSettings(account: string): boolean {
     menu.arrange(prefs().railOrder, prefs().railHidden);
     // (the screens' clock in their style, or off as theirs: not at the next minute)
     tickClock();
+    // (the screens laid out anew where Auto-hide differs: none left where the look did it already)
+    if (hid) {
+        fitBehind();
+        layOutAnew();
+    }
     // (the start page the account switch showed was the one leaving's)
     if (startPage() !== was.startPage && current === was.startPage && !pages.length) {
-        switchSection(startPage());
+        switchSection(startPage(), false, true);
     }
     return false;
 }
@@ -1465,6 +1596,8 @@ function ownSettings(account: string): boolean {
 function restartApp(): void {
     saveAvatars();
     saveDearrow();
+    // (the microphone let go: the page after the reload knows of no listening)
+    stopListening();
     window.location.reload();
 }
 
@@ -1689,7 +1822,7 @@ function switched(): void {
     if (current === startPage()) {
         bring(screen());
     } else {
-        switchSection(startPage());
+        switchSection(startPage(), false, true);
     }
     accountChanged();
     updateMenu();
@@ -1842,9 +1975,10 @@ function listScreen(): FeedView | null {
 }
 
 /** Where the focused video would start, for loading it ahead: on a playlist's page with Settings › Starting from a
- * playlist: From the start, at its start */
+ * playlist: From the start, at its start; a Short at its start too (the Shorts screen starts each there, and a start
+ * elsewhere than the readied one loads anew: primedFor) */
 function aheadAt(video: Video): number {
-    return !prefs().listCarryOn && listScreen() ? 0 : startTime(video);
+    return video.short || !prefs().listCarryOn && listScreen() ? 0 : startTime(video);
 }
 
 /** A playlist's queue (the screen is its page) knows the playlist and grows with it: as it nears its end the page,
@@ -2059,7 +2193,7 @@ function readyFocused(late: boolean): void {
     }
     var id = video.id;
     own.ready(id, aheadAt(video), function () { return firstStreams(id); }, function () {
-        var now = focusedTile();
+        var now = tileUnder();
         return !!now && now.id === id;
     });
 }
@@ -2080,8 +2214,8 @@ function readyForFilms(tile: Video | null, ahead?: boolean): void {
         }
     } else if (tv.warming || tv.ready) {
         filmTimer = setTimeout(function () {
-            // Still starting: check again later; a film focused again: keep it
-            var now = focusedTile();
+            // Still starting: check again later; a film focused again (or under a question): keep it
+            var now = tileUnder();
             if (tv.warming) {
                 readyForFilms(now);
             } else if (!(now && now.movie)) {
@@ -2091,17 +2225,26 @@ function readyForFilms(tile: Video | null, ahead?: boolean): void {
     }
 }
 
-/** The focused tile's video or page (null: none, or the rail, tile menu or a player has the keys) */
+/** The focused tile's video or page (null: none, or the rail, tile menu, a question or a player has the keys: no
+ * preview starts under a question, whose layer the player's would cover) */
 function focusedTile(): Video | null {
+    return asking() ? null : tileUnder();
+}
+
+/** The focused tile's video or page as focusedTile, also under an open question: what was loaded ahead for it stays
+ * while the question is open (it had been let go a second after a question came, as no longer focused) */
+function tileUnder(): Video | null {
     var view = screen();
     return !menuFocused && !tileMenu.shown && !own.busy && !tv.busy && view.focusedVideo ? view.focusedVideo() : null;
 }
 
+/** Whether a question or the shortcut prompt is open over the screen */
+function asking(): boolean {
+    return question.shown || !!(promptMade && promptMade.shown);
+}
+
 /** The video tile in focus where holding OK means something (its menu), or null */
 function holdTile(): Video | null {
-    if (question.shown || promptMade && promptMade.shown) {
-        return null;
-    }
     var video = focusedTile();
     return video && !video.page ? video : null;
 }
@@ -2109,7 +2252,7 @@ function holdTile(): Video | null {
 /** Whether OK held means something to the screen for what it has focused (Settings: a custom logo's tile) */
 function screenHolds(): boolean {
     var s = screen();
-    return !question.shown && !(promptMade && promptMade.shown) && !menuFocused && !own.busy && !tv.busy && !tileMenu.shown && !!s.holds && s.holds();
+    return !asking() && !menuFocused && !own.busy && !tv.busy && !tileMenu.shown && !!s.holds && s.holds();
 }
 
 /** Pages over a section (History, a playlist, a channel) have no rail, as a page made for the preview behind Settings
@@ -2126,6 +2269,7 @@ function updateMenu(): void {
     toggleClass(root, 'by-app--rail', menuFocused);
     toggleClass(root, 'by-app--search', current === 'search' && !menuFocused);
     drawPageClass();
+    drawBare();
     if (view.setFocused) {
         view.setFocused(!menuFocused);
     }
@@ -2637,6 +2781,9 @@ function drawTried(): void {
  * at once, not at the next minute beside its frames */
 function tryClock(style: string | null): void {
     clockTried = style;
+    // (in sight while a style is tried, also where Settings › Screens › Auto-hide hides it: as with the menus, one class
+    // as the focus comes onto the choices and leaves them)
+    menu.clockWith(style !== null);
     afterFrame(style === null ? drawClock : drawTried);
 }
 
@@ -2818,6 +2965,9 @@ function pressKey(code: number): boolean {
     }
     cancelPreload();
     var was = focusedTile();
+    // (a question open before or after the key: the screen's focus stays where it was under it, with what was loaded
+    // and built for it)
+    var asked = asking();
     var handled = route(code);
     // (a playlist's preview plays on for the arrows to its buttons and back, and OK on a button that played nothing:
     // Repeat, Shuffle, Save; Settings › Preview on the buttons)
@@ -2828,11 +2978,12 @@ function pressKey(code: number): boolean {
     // A video loaded ahead goes once its tile has lost the focus (a key that moved nothing keeps it, as does its tile
     // drawn again)
     var now = focusedTile();
-    if (code !== KEY.OK && (now ? now.id : '') !== (was ? was.id : '')) {
+    var moved = code !== KEY.OK && !asked && !asking();
+    if (moved && (now ? now.id : '') !== (was ? was.id : '')) {
         own.unready();
     }
     // (a page built ahead belongs to what had the focus: a tile, or with none focused a channel of Subscriptions' strip)
-    if (code !== KEY.OK && (!now || !was || now.id !== was.id)) {
+    if (moved && (!now || !was || now.id !== was.id)) {
         dropBuilt();
     }
     if (code === KEY.OK && !keep) {
@@ -3048,6 +3199,8 @@ own.onOfferYouTube = function (id, t, reason) {
         toast((reason ? reason + ' ' : '') + tr('Bolli\'s player cannot play this video, and YouTube\'s player does not run on this TV.'), undefined, PROBLEM);
         return;
     }
+    // (a preview the screen started once the player closed, before the reason came: the question is over it)
+    preview.stop();
     question.open({
         title: tr('Play it in YouTube\'s player?'),
         subtitle: (reason ? reason + '\n\n' : '') + tr('Bolli\'s player cannot play this video. YouTube\'s player may, but it may show ads.'),
@@ -3143,6 +3296,12 @@ debugHooks({
         updateMenu();
     },
     page: openPage,
+    autoHide: function (list) {
+        if (list) {
+            prefs().autoHide = list;
+        }
+        autoHide();
+    },
     screen: screen,
     focused: function () {
         var view = screen();
@@ -3153,7 +3312,7 @@ debugHooks({
     cast: cast
 });
 tickClock();
-switchSection(startPage());
+switchSection(startPage(), false, true);
 // The logo's list names the account; a guest gets "Who's watching?"
 knowAccount();
 updateMenu();
@@ -3212,7 +3371,17 @@ whenScreenRests(function () {
     document.addEventListener('visibilitychange', function () {
         if (!document.hidden) {
             checkAgain();
+            tellAgain();
         }
+    });
+    // A stream the viewer asked to be reminded of (its waiting screen's Notify me), told as it begins while the app is
+    // on screen, or as it comes back on it within minutes (YouTube tells the account's phone too)
+    tellReminders(function (r) {
+        if (document.hidden) {
+            return false;
+        }
+        toast(r.title ? tr('{1} is starting now', r.title) : tr('Starting soon'), 'bell');
+        return true;
     });
 });
 

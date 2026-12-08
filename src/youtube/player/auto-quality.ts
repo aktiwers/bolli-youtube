@@ -3,14 +3,14 @@
 // enough for the next quality up with room to spare step one up again (the player keeps to Auto's ceiling, 4K). A
 // quality the viewer chose, Highest available too, is never changed (the player does not ask then).
 
+import { medianSpeed, SPEED_BYTES } from './engine.js';
+
 var STALLS_MS = 60000;
 var STALLS = 2;
 /** After a stall or a step, this long (ms) before a step up (and before another step down for slow downloads) */
 var CALM_MS = 10000;
-/** The recent video downloads read for the speed (their median), those of at least SPEED_BYTES (a smaller one, as the
- * first after a jump, is mostly the round trip) */
+/** The recent video downloads read for the speed (their median), those of at least SPEED_BYTES (engine.ts) */
 var SPEEDS = 3;
-var SPEED_BYTES = 512 * 1024;
 /** Slow: downloads under this share of the playing format's bitrate, with under LOW_S buffered ahead */
 var SLOW = 1;
 var LOW_S = 10;
@@ -114,10 +114,6 @@ export class AutoQuality {
 
     /** The median of the recent downloads' speeds (bit/s; 0: none yet) */
     private speed(): number {
-        if (!this.speeds.length) {
-            return 0;
-        }
-        var sorted = this.speeds.slice().sort(function (a, b) { return a - b; });
-        return sorted[sorted.length >> 1];
+        return medianSpeed(this.speeds);
     }
 }

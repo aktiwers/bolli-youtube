@@ -14,8 +14,12 @@
 // there moves entries by their top, nothing else. An entry may start hidden (shown once the viewer shows it there, so it
 // comes in hidden also into an order stored before it), and may open something of its own instead of a section (the
 // Shorts screen): Right or OK opens it, a rest on it shows nothing.
+// Settings › Screens › Auto-hide's Sidebar slides it out of sight while it does not have the focus: all but the clock
+// and edit mode's parts are in one part of their own (by-rail-slide) that themes/youtube.css moves by one transform under
+// main.ts by-app--hide-side, in with the focus as the names show (by-rail--open); its Search bar and clock hides the
+// clock but while the menus show (clockWith: the search bar's focus; the open rail, by the stylesheet).
 
-import { h, onFontsLoaded, setClass, setShown, setSrc, setText } from '../core/dom.js';
+import { h, onFontsLoaded, setClass, setShown, setSrc, setText, toggleClass } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { KEY, KeyHandler, KEYS_GAP } from '../core/keys.js';
 import { takesPointer } from '../core/pointer.js';
@@ -131,10 +135,18 @@ export class Rail implements KeyHandler {
     constructor(private items: RailItem[], private onSelect: (id: string, rested: boolean) => void, private onLeave: () => void,
                 private logoEntries: () => RailEntry[], private ready: (id: string) => boolean) {
         this.el = h('div', 'by-rail');
-        this.el.appendChild(h('div', 'by-rail-shade'));
+        // With the Sidebar hidden, the strip at the screen's edge a pointer opens it by (app.css by-rail-edge): first,
+        // under the open shade
+        this.pointToOpen(this.el.appendChild(h('div', 'by-rail-edge')) as HTMLElement);
+        // What slides out of sight with Settings › Screens › Auto-hide's Sidebar, by one transform of its own
+        // (themes/youtube.css by-rail-slide, under main.ts by-app--hide-side): the shade, the logo, the line, the
+        // entries and the logo's menu. Not the clock, which stays in its corner, nor edit mode's parts over the whole
+        // screen; the entries keep their own transforms (moved up for the line, carried) inside it
+        var slide = this.el.appendChild(h('div', 'by-rail-slide')) as HTMLElement;
+        slide.appendChild(h('div', 'by-rail-shade'));
         this.logo = h('div', 'by-rail-logo');
-        this.el.appendChild(this.logo);
-        this.line = this.el.appendChild(h('div', 'by-rail-divider')) as HTMLElement;
+        slide.appendChild(this.logo);
+        this.line = slide.appendChild(h('div', 'by-rail-divider')) as HTMLElement;
         for (var i = 0; i < items.length; i++) {
             var item = h('div', 'by-rail-item');
             this.tops.push(false);
@@ -143,7 +155,7 @@ export class Rail implements KeyHandler {
             }
             item.appendChild(railIcon(items[i].icon, items[i].label, i + 1, 'by-rail-icon'));
             item.appendChild(h('div', 'by-rail-label', items[i].label));
-            this.els.push(this.el.appendChild(item) as HTMLElement);
+            this.els.push(slide.appendChild(item) as HTMLElement);
             this.pointTo(item, i);
         }
         this.order = this.defaultOrder();
@@ -152,7 +164,7 @@ export class Rail implements KeyHandler {
         this.pointTo(this.logo, -1);
         this.drop = h('div', 'bd-menu-drop by-rail-drop');
         setShown(this.drop, false);
-        this.el.appendChild(this.drop);
+        slide.appendChild(this.drop);
         this.clock = h('div', 'by-clock');
         this.clockFace = new Clock(this.clock, 'by-clock');
         setShown(this.clock, false);
@@ -342,6 +354,14 @@ export class Rail implements KeyHandler {
         setShown(this.clock, style !== 'off');
     }
 
+    /** With the search bar and the clock hidden (Settings › Screens › Auto-hide), the clock shows while the search bar
+     * has the focus or a style of Settings › Screens › Clock is tried on it (on), as it does while the rail is open
+     * (themes/youtube.css by-clock--menus): its own class alone changes (where it does: toggleClass), the clock
+     * restyled and nothing else */
+    clockWith(on: boolean): void {
+        toggleClass(this.clock, 'by-clock--menus', on);
+    }
+
     onKey(code: number): boolean {
         if (this.editing) {
             return this.editKey(code);
@@ -421,6 +441,20 @@ export class Rail implements KeyHandler {
             self.dropIndex = -1;
             self.at = at;
             return {};
+        });
+    }
+
+    /** A click on el opens the rail on the section shown, no key pressed (the strip at the edge while Settings › Screens
+     * › Auto-hide hides the sidebar, which takes no click of its own there: main.ts's taker focuses it, as Left does) */
+    private pointToOpen(el: HTMLElement): void {
+        var self = this;
+        takesPointer(el, function () {
+            if (self.editing) {
+                return null;
+            }
+            self.dropIndex = -1;
+            self.at = self.home();
+            return { key: 0 };
         });
     }
 

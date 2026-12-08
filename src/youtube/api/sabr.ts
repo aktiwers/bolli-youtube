@@ -100,8 +100,8 @@ export interface SabrSegment {
 export interface SabrAnswer {
     /** Its segments (a reader told of each, onSegment, keeps none) */
     segments: SabrSegment[];
-    /** The last segment of each format (by itag), and its end (ms) */
-    ends: { [itag: number]: { segment: number; endMs: number } };
+    /** The last segment of each format (by itag) */
+    ends: { [itag: number]: { segment: number } };
     /** Wait this long before the next request; the cookie to send back (null: keep the last) */
     backoffMs: number;
     /** How far ahead of the playhead the server means to send the video (ms; 0: not told) */
@@ -128,6 +128,21 @@ export interface SabrAnswer {
     /** A live stream's ad breaks the answer names, and the ids of those it says are over */
     ads: SabrAd[];
     adsOver: string[];
+}
+
+/** What a SABR answer fails with by its own fields ('' none), in this order: the server's error ('sabr ' and it), new
+ * streams wanted ('expired': its reload token kept on sabr, for the renewal's /player request), its attestation
+ * refused ('protection'). Both engines' verdict (sabr-engine.ts answered, live-sabr.ts request): each keeps its own
+ * order around it */
+export function sabrFault(a: SabrAnswer, sabr: { reloadToken?: string }): string {
+    if (a.error) {
+        return 'sabr ' + a.error;
+    }
+    if (a.reload) {
+        sabr.reloadToken = a.reloadToken;
+        return 'expired';
+    }
+    return a.protection === 3 ? 'protection' : '';
 }
 
 /** What a SABR server has a client keep between a video's requests: the last answer's cookie, and the contexts it
@@ -221,8 +236,9 @@ export class Writer {
     }
 }
 
-/** Protocol buffers reader: each field's values (varints as numbers, length-delimited as bytes) */
-export function fields(p: Uint8Array): { [field: number]: (number | Uint8Array)[] } {
+/** Protocol buffers reader: each field's values (varints as numbers, length-delimited as bytes; the 64-bit floats in
+ * field float64, if given, as numbers: other fixed-size ones are passed over) */
+export function fields(p: Uint8Array, float64?: number): { [field: number]: (number | Uint8Array)[] } {
     var out: { [field: number]: (number | Uint8Array)[] } = {};
     var at = { i: 0 };
     while (at.i < p.length) {
@@ -236,6 +252,9 @@ export function fields(p: Uint8Array): { [field: number]: (number | Uint8Array)[
             var length = varint(p, at);
             value = p.subarray(at.i, at.i + length);
             at.i += length;
+        } else if (type === 1 && field === float64 && at.i + 8 <= p.length) {
+            value = new DataView(p.buffer, p.byteOffset + at.i, 8).getFloat64(0, true);
+            at.i += 8;
         } else if (type === 1) {
             at.i += 8;
             continue;
@@ -261,30 +280,6 @@ function varint(p: Uint8Array, at: { i: number }): number {
         scale *= 128;
     } while (c & 128 && at.i < p.length);
     return n;
-}
-
-/** A message's 64-bit float in field (0: none): fields() passes those over */
-function double(p: Uint8Array, field: number): number {
-    var at = { i: 0 };
-    while (at.i < p.length) {
-        var key = varint(p, at);
-        var type = key % 8;
-        if (type === 0) {
-            varint(p, at);
-        } else if (type === 2) {
-            at.i += varint(p, at);
-        } else if (type === 1) {
-            if (Math.floor(key / 8) === field && at.i + 8 <= p.length) {
-                return new DataView(p.buffer, p.byteOffset + at.i, 8).getFloat64(0, true);
-            }
-            at.i += 8;
-        } else if (type === 5) {
-            at.i += 4;
-        } else {
-            break;
-        }
-    }
-    return 0;
 }
 
 /** A message's first number in field (0: none) */
@@ -493,9 +488,9 @@ export class SabrReader {
     private chunks: Uint8Array[] = [];
     private size = 0;
     private received = 0;
-    /** Segments coming in, by header id: their pieces so far, and their media's length as the header tells (0: not told);
+    /** Segments coming in, by header id: their pieces so far (their media's length as the header tells: segment.length);
      * the one whose header or media came last (-1: none) */
-    private open: { [id: number]: { segment: SabrSegment; pieces: Uint8Array[]; size: number; length: number; given: number } } = {};
+    private open: { [id: number]: { segment: SabrSegment; pieces: Uint8Array[]; size: number; given: number } } = {};
     private current = -1;
 
     /** onSegment: told of each segment once whole (else kept in answer.segments); onHeader: of each as its header comes;
@@ -539,8 +534,9 @@ export class SabrReader {
         var self = this;
         var end = function (id: number): number {
             var o = self.open[id];
-            var left = o.length - o.size;
-            return o.length && left >= 0 ? self.received - self.size + left + Math.ceil(left / 100) + 64 : -1;
+            var length = o.segment.length!;
+            var left = length - o.size;
+            return length && left >= 0 ? self.received - self.size + left + Math.ceil(left / 100) + 64 : -1;
         };
         if (this.open[this.current]) {
             return end(this.current);
@@ -604,7 +600,7 @@ export class SabrReader {
                 f = fields(data);
                 var header = { itag: num(f, 3), init: !!num(f, 8), num: num(f, 9), startMs: num(f, 11), durationMs: num(f, 12), data: new Uint8Array(0), length: num(f, 14) };
                 this.current = num(f, 1);
-                this.open[this.current] = { segment: header, pieces: [], size: 0, length: num(f, 14), given: 0 };
+                this.open[this.current] = { segment: header, pieces: [], size: 0, given: 0 };
                 if (this.onHeader) {
                     this.onHeader(header);
                 }
@@ -653,7 +649,7 @@ export class SabrReader {
             case FORMAT_INITIALIZATION_METADATA:
                 f = fields(data);
                 var format = fields(bytes(f, 2) || new Uint8Array(0));
-                a.ends[num(format, 1)] = { segment: num(f, 4), endMs: num(f, 3) };
+                a.ends[num(format, 1)] = { segment: num(f, 4) };
                 break;
             case NEXT_REQUEST_POLICY:
                 f = fields(data);
@@ -713,7 +709,7 @@ export class SabrReader {
                     if (num(c, 2) === CUE_STOP) {
                         a.adsOver.push(id);
                     } else if (!a.ads.some(function (ad) { return ad.id === id; })) {
-                        a.ads.push({ id: id, startMs: Math.floor(num(range, 1) * 1000 / (num(range, 3) || 1000) - double(cue, 4) * 1000), durationMs: Math.round(double(cue, 3) * 1000) });
+                        a.ads.push({ id: id, startMs: Math.floor(num(range, 1) * 1000 / (num(range, 3) || 1000) - num(fields(cue, 4), 4) * 1000), durationMs: Math.round(num(fields(cue, 3), 3) * 1000) });
                     }
                 });
                 break;

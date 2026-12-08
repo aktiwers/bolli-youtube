@@ -2,7 +2,7 @@
 // screen and its focused tile, the players, the settings and InnerTube requests. Async results go to __bolli.reply
 // (null until they come; a failure as { error }).
 
-import { problem } from './core/problems.js';
+import { noted, problem } from './core/problems.js';
 import { Page, Video } from './api/feed.js';
 import { offThreadStats } from './api/off-thread.js';
 import { tryLook } from './ui/theme.js';
@@ -17,7 +17,11 @@ import { OwnPlayer, startFormats } from './player/own-player.js';
 import { pipelineStats } from './player/pipeline.js';
 import { preloadVideo } from './player/preload.js';
 import { pace } from './player/pace.js';
+import { forgetRoom, memoryTried, roomMb } from './player/room.js';
+import { licenceTried } from './player/keys.js';
+import { keySystemFirst } from './api/key-system.js';
 import { soundNow, soundOffset, soundStats } from './player/sound.js';
+import { lowestBitrate, mayBeStill, measureStill, stillSheet } from './player/still-cover.js';
 import { TvApp } from './player/tv-app.js';
 import { toast } from './ui/toast.js';
 
@@ -29,6 +33,7 @@ export interface DebugApp {
     page: (p: Page) => void;
     screen: () => unknown;
     focused: () => Video | null;
+    autoHide: (list?: string[]) => void;
     own: OwnPlayer;
     tv: TvApp;
     cast: Cast;
@@ -112,6 +117,26 @@ export function debugHooks(app: DebugApp): void {
             return ask('signed', function () { return sabrStreams(id, '', true); });
         }).then(function () { debug.reply = out; });
     };
+    // stillOf(id): whether a music video's picture stands still (player/still-cover.ts), its storyboard read as the player
+    // would after its start, with what decided it: YouTube's music type, the formats' lowest bitrate, the sheet's frames;
+    // the frames read whatever the rest says (nothing played)
+    debug.stillOf = function (id: string): void {
+        debug.reply = null;
+        sabrStreams(id, '', true).then(function (s) {
+            var sb = s.storyboard;
+            var level = sb ? stillSheet(sb) : null;
+            var out: { [what: string]: unknown } = { music: s.music || '', lowestKbps: Math.round(lowestBitrate(s) / 1000), may: mayBeStill(s),
+                level: level ? [level.level, level.w, level.h, level.cols, level.rows, level.count, level.interval] : null };
+            if (!sb) {
+                debug.reply = out;
+                return;
+            }
+            measureStill(sb, function (m) {
+                out.measure = m;
+                debug.reply = out;
+            });
+        }, function (e) { debug.reply = { error: String(e) }; });
+    };
     // sabrTry({name: value}): the signed-in engine's loading tried otherwise (api/sabr.ts sabrTried: watch, slow,
     // slowAfter, ahead, aheadMb, cut, whole, keepWorker); sabrTry(null): none again.
     // sabrPolicies: the answers' policies while watched
@@ -125,6 +150,29 @@ export function debugHooks(app: DebugApp): void {
         return sabrTried;
     };
     debug.sabrPolicies = sabrPolicies;
+    // memoryTry({mb, how}): appends to the video's buffer while it holds mb megabytes or more refused as a full buffer
+    // (how 'quota', the default), failed as the decoder's ('media') or dropped as a TV making room by itself would
+    // ('evict'): a smaller TV's buffer (player/room.ts); memoryTry(null): none again; memoryTry({forget: 1}): none, and
+    // the room learned forgotten. Gives the knob and the room in force (MB; 0: none)
+    // keySystem(name, prefixed): copy-protected videos played by that key system first from now on ('playready',
+    // 'widevine', 'ytplayready': YouTube's own PlayReady, a trial's; '' as ever: Widevine, then PlayReady), by the older prefixed interface alone where prefixed is true
+    // (after an app start: the browser refuses mixing the two interfaces on one video, either way round, so after
+    // a prefixed one keySystem(name) needs an app start too); the choice asked again at the next protected video
+    debug.keySystem = keySystemFirst;
+    // keysRefused(name): YouTube's licence refused for that key system from now on, as its service refuses one
+    // ('widevine', 'playready'; '' none): the player's ladder then takes the next key system (its 'keys' step)
+    debug.keysRefused = function (name: string): string {
+        licenceTried.refuse = name || '';
+        return licenceTried.refuse;
+    };
+    debug.memoryTry = function (tried: { mb?: number; how?: string; forget?: number } | null): { mb: number; how: string; room: number } {
+        memoryTried.mb = tried && tried.mb || 0;
+        memoryTried.how = tried && tried.how || 'quota';
+        if (tried && tried.forget) {
+            forgetRoom();
+        }
+        return { mb: memoryTried.mb, how: memoryTried.how, room: roomMb() };
+    };
     // sabr(id): the formats the signed-in method (SABR) gets for a video and the time it took, or why it failed
     debug.sabr = function (id: string): void {
         debug.reply = null;
@@ -141,6 +189,9 @@ export function debugHooks(app: DebugApp): void {
         toReply(keySources(keep));
     };
     debug.section = app.section;
+    // autoHide(list?): Settings › Screens › Auto-hide set to list in memory and taken as a choice there is ('sidebar',
+    // 'top', 'channels'); with none, what the settings hold taken again (after reloadPrefs: put back as stored)
+    debug.autoHide = app.autoHide;
     // innertubeAs(n, endpoint, body): an InnerTube request as the n-th signed-in account
     debug.innertubeAs = function (n: number, endpoint: string, body: { [key: string]: unknown }): void {
         toReply(identities().then(function (got) { return innertubeAs(got.list[n], endpoint, body); }));
@@ -153,6 +204,8 @@ export function debugHooks(app: DebugApp): void {
     debug.tryLook = tryLook;
     // problem(level, kind, text): notes a line for Settings › About › Latest problems (core/problems.ts), as the app does
     debug.problem = problem;
+    // noted(): those lines, newest first, warnings too (a TV check's own lines are told from the run's start time: at)
+    debug.noted = noted;
     // toast(text, icon): shows a toast
     debug.toast = toast;
     // innertube(endpoint, body): an InnerTube request as the app makes it (signed in)

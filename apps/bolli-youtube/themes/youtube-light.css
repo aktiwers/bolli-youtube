@@ -43,10 +43,18 @@ html, body { background: #fff; color: #0f0f0f }
 .by-screen-off-blind { background: #000 }
 .by-screen-off .by-screen-off-sweep { background: linear-gradient(90deg, rgba(0, 0, 0, 0) 0, #000 200px) }
 .by-chat-matte { background: #000 }
+.by-player-live { background: linear-gradient(to bottom, rgba(0, 0, 0, .8) 0%, rgba(0, 0, 0, .5) 28%, rgba(0, 0, 0, 0) 50%, rgba(0, 0, 0, 0) 66%, rgba(0, 0, 0, .55) 84%, rgba(0, 0, 0, .85) 100%); background-color: rgba(0, 0, 0, .2) }
+.by-player-live-title { color: #fff }
+.by-player-live-when { color: #fff }
+.by-player-live-channel { color: #c8c8c8 }
+.by-player-live-note { color: #a8a8a8 }
 .by-player-music { background: #000 }
 .by-player-music-shade { background: rgba(0, 0, 0, .45) }
 .by-player-music-title { color: #fff }
 .by-player-music-artist { color: #c8c8c8 }
+.by-song-preview { box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 16px 48px rgba(0, 0, 0, .6) }
+.by-song-preview-note { color: #fff; background: rgba(0, 0, 0, .72) }
+.by-player-music--vinyl .by-player-music-disc { background-color: #111; background-image: -webkit-repeating-radial-gradient(center, circle, #111 0, #111 3px, #242424 4px, #111 5px); background-image: repeating-radial-gradient(circle, #111 0, #111 3px, #242424 4px, #111 5px) }
 .by-player--peek { background: transparent }
 .by-player.by-player--shorts { background: transparent }
 .by-seek-preview-frame { background-color: #000 }
@@ -572,11 +580,11 @@ html, body { background: #fff }
 .by-channel-buttons .by-pill--focused { background: #0f0f0f; color: #fff }
 .by-channel-head .by-channel-buttons .by-pill--focused { background: #f1f1f1; color: #0f0f0f }
 .by-pill { background: rgba(0, 0, 0, 0.086); color: #0f0f0f }
-.by-channel-head .by-pill, .by-upnext .by-pill { background: #373737; color: #f1f1f1 }
+.by-channel-head .by-pill, .by-upnext .by-pill, .by-player .by-pill { background: #373737; color: #f1f1f1 }
 .by-pill--on { background: rgba(0, 0, 0, 0.05); color: #606060 }
-.by-channel-head .by-pill--on, .by-upnext .by-pill--on { background: #272727; color: #aaa }
+.by-channel-head .by-pill--on, .by-upnext .by-pill--on, .by-player .by-pill--on { background: #272727; color: #aaa }
 .by-pill--focused { background: #0f0f0f; color: #fff }
-.by-channel-head .by-pill--focused, .by-upnext .by-pill--focused { background: #f1f1f1; color: #0f0f0f }
+.by-channel-head .by-pill--focused, .by-upnext .by-pill--focused, .by-player .by-pill--focused { background: #f1f1f1; color: #0f0f0f }
 .by-tab { background: rgba(0, 0, 0, 0.084); color: #0f0f0f }
 .by-tab--chosen { background: rgba(0, 0, 0, 0.173) }
 .by-tab--focused { background: #0f0f0f; color: #fff }
