@@ -344,6 +344,12 @@ export interface FeedOptions {
     page?: { back: () => void };
     /** One of the page's buttons (Rows.buttons: History's All, Pause watch history, Clear all): called on OK */
     onButton?: (button: PageButton, view: FeedView) => void;
+    /** The focus taken to another row by the list itself, no key moving it: fresh rows put in place keeping the focus on
+     * the same video (newer ones above it move it down), the rows filtered anew (Settings › Filters: told once, where the
+     * focus ends), the rows dropped for another account (reload, or kept rows found another's), a tile removed, a
+     * playlist's focusOn; not toFirst, whose callers place themselves after it. The screen around the rows places what goes with them (Subscriptions' row of
+     * channels at the top, shown only over the first row) */
+    onRow?: () => void;
     /** Left margin of the rows (default: the rail's width) */
     pad?: number;
     /** That margin is the hidden sidebar's (Settings › Screens › Auto-hide, a screen beside the rail): a grid's lines take
@@ -860,6 +866,7 @@ export class FeedView implements View {
             setText(this.status, this.texts.empty);
         }
         this.place();
+        this.rowMoved();
     }
 
     setFocused(focused: boolean): void {
@@ -1114,6 +1121,7 @@ export class FeedView implements View {
             this.goTo('rows');
         }
         this.place();
+        this.rowMoved();
         this.paging.ahead(this.stack, false);
     }
 
@@ -1169,6 +1177,13 @@ export class FeedView implements View {
     toFirst(): void {
         this.stack.focusRow(0);
         this.place();
+    }
+
+    /** The list took its focus to another row by itself (FeedOptions.onRow): the screen around it told */
+    private rowMoved(): void {
+        if (this.opts.onRow) {
+            this.opts.onRow();
+        }
     }
 
     /** The video (or page) whose tile has the focus */
@@ -1457,6 +1472,8 @@ export class FeedView implements View {
     reload(): void {
         this.paging.set([], '');
         this.stack.setRows([]);
+        // (the focus back on the first row: the screen around told)
+        this.rowMoved();
         // Clear the status of the old rows too
         setText(this.status, '');
         this.drawNudge(null);
@@ -1787,8 +1804,9 @@ export class FeedView implements View {
     /** Swaps in the fresh rows once out of view (covered by a video, or hidden), keeping focus on the same video. The
      * tile last opened from here (a video, or a page hiding the screen), or under the focus while a video covers the
      * screen (one opened by the pointer in place, or cast), keeps its place even if the fresh rows lack it, so Back
-     * returns to it */
-    private freshen(now?: boolean): void {
+     * returns to it. untold: the screen around not told of the row now focused (FeedOptions.onRow; refilter tells it
+     * once its focus is settled) */
+    private freshen(now?: boolean, untold?: boolean): void {
         var fresh = this.fresh;
         if (!fresh || !now && this.shown && !this.covered && !document.hidden) {
             return;
@@ -1823,6 +1841,9 @@ export class FeedView implements View {
         }
         this.stack.focusRow(at);
         this.place();
+        if (!untold) {
+            this.rowMoved();
+        }
         if (!this.shown) {
             this.letGoLater();
         }
@@ -1837,12 +1858,15 @@ export class FeedView implements View {
         var fresh = this.fresh;
         this.stale = false;
         this.fresh = this.unchecked = null;
+        // (either way the focus back on the first row: the screen around told)
         if (fresh) {
             this.drawFresh(fresh.rows);
+            this.rowMoved();
             return;
         }
         this.paging.set([], '');
         this.stack.setRows([]);
+        this.rowMoved();
         if (this.loading) {
             this.settled = false;
             if (this.loader && logo()) {
@@ -1994,6 +2018,7 @@ export class FeedView implements View {
         // from their token)
         if (this.stale && !this.fresh) {
             this.draw(rows);
+            this.rowMoved();
             return;
         }
         if (!this.fresh) {
@@ -2005,11 +2030,13 @@ export class FeedView implements View {
         var video = this.tiles.video(row ? row.focused : null);
         var was = this.stack.index;
         var col = row ? row.index : 0;
-        this.freshen(true);
+        // (the screen around told once, where the focus ends: not on the first row freshen may pass through first)
+        this.freshen(true, true);
         if ((!video || this.rowOf(video.id) < 0) && this.stack.rows.length) {
             this.stack.focusPlace(was, col);
             this.place();
         }
+        this.rowMoved();
     }
 
     /** The screen whose filters its rows pass ('' none) */

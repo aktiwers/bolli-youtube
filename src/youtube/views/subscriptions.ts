@@ -224,6 +224,7 @@ export class SubscriptionsView extends FeedHost implements View {
         this.lines = { pitch: m.subs.pitch, head: m.subs.head, top: 0, rowTop: 0 };
         this.listLines = { pitch: m.subs.pitch, head: m.subs.head, top: m.subs.channelTop, rowTop: m.subs.channelTop };
         opts.lines = this.lines;
+        opts.onRow = function () { self.rowMoved(); };
         this.feed = new FeedView(function () {
             var gen = self.gen;
             var asked = Date.now();
@@ -345,6 +346,8 @@ export class SubscriptionsView extends FeedHost implements View {
             this.relevant = prefs().subsRelevant;
             if (this.all) {
                 this.feed.showRows(this.filtered(this.all));
+                // (back on the first row: the row at the top placed for it)
+                this.place();
             }
         }
         standsBy(this.el, false);
@@ -570,6 +573,18 @@ export class SubscriptionsView extends FeedHost implements View {
     private go(at: Place): void {
         this.at = at;
         this.setFocused(this.focused);
+        this.place();
+    }
+
+    /** The videos' focus taken to another row by the list itself (FeedOptions.onRow: fresh videos put in above the one
+     * it was on, the focus kept on that one; a video removed). The row at the top shows only over the first row: placed
+     * anew for the row now focused (else it stayed down over the rows, the newest under it: the owner's TV, 2026-12-09,
+     * after Auto-hide was turned off and the screen made anew took its fresh videos). With the focus up in that row
+     * (the pills, the channels: reached only from the first row) the videos under it go back to their first row */
+    private rowMoved(): void {
+        if (!this.side && this.at !== 'rows' && this.feed.rowIndex !== 0) {
+            this.feed.toFirst();
+        }
         this.place();
     }
 
