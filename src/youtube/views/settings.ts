@@ -99,9 +99,6 @@ interface Setting {
     onFocus?: (value: Value | null) => void;
     /** Its choices change with what is set (Theme: Custom and saving come and go): drawn anew after OK, not only ticked */
     redraw?: boolean;
-    /** Its choices change with some of what is set: drawn anew after an OK where this says so (shown: how many are
-     * shown), else only ticked */
-    redrawIf?: (shown: number) => boolean;
     /** Its choices a list that grows (the looks: one's saved ones join them): a smaller picture and slimmer buttons */
     compact?: boolean;
     /** Its settings (an add-on's: group()): the right side lists them as the middle lists a category's, each with how it
@@ -116,6 +113,9 @@ interface Setting {
     made?: number;
     /** Its name in the middle's list where that is not its own (an add-on of one setting: the add-on's) */
     name?: string;
+    /** The setting a choice opens in place of these choices (Auto-hide's margins; null: the choice is set as any):
+     * OK shows that one's choices there, Left or Back come back to these, on that choice */
+    opens?: (value: Value) => Setting | null;
 }
 
 /** The pages of Settings' own, by the names it holds them under, in the order one is looked for before another (the
@@ -243,35 +243,54 @@ function clockSetting(draw: (style: string | null) => void): Setting {
 }
 
 /** Settings › Screens › Auto-hide: the sidebar, the search bar with the clock, Subscriptions' channels, each out of sight
- * until the viewer goes to it. Live: each choice is taken by the running app (apply: main.ts autoHide, after the key's
- * own frame), the sidebar sliding away or back and the clock hiding or showing behind the choices. The channels are
- * offered only where the box of Subscriptions' layout in force is ticked (the column at the side hides with the
- * sidebar, the row at the top with the search bar: ui/theme.ts channelsHidden), so the choices are drawn anew after
- * a choice that brings or takes that one (redrawIf), only ticked after the others */
-function autoHideSetting(apply: () => void): Setting {
+ * until the viewer goes to it, and under its part each margin (the owner, 2026-12-09: "when you choose the sidebar, the
+ * margin setting shows up inside the same area ... They could even be there grayed out"): Left margin under the sidebar,
+ * Top margin under the search bar and clock, each with how it is set, greyed while its part is not ticked; OK on one
+ * shows its choices in its place (Setting.opens: tried on the app as the focus moves), Left or Back come back here.
+ * Live: each part is taken by the running app (apply: main.ts autoHide, after the key's own frame), the sidebar sliding
+ * away or back and the clock hiding or showing behind the choices. The channels are offered only where the box of
+ * Subscriptions' layout in force is ticked (the column at the side hides with the sidebar, the row at the top with the
+ * search bar: ui/theme.ts channelsHidden), right under that box, before its margin; a line comes or goes only under the
+ * one OK was on, which keeps the focus. Drawn anew after each choice: a margin greyed or not, the channels come or
+ * gone (tryIt: a margin tried on the app, null: the one set) */
+function autoHideSetting(apply: () => void, tryIt: (side: string, px: number | null) => void): Setting {
+    var margins: { [value: string]: Setting } = { 'margin-left': marginSetting('left', apply, tryIt), 'margin-top': marginSetting('top', apply, tryIt) };
+    // (its name and how it is set, read as set: no list of its own made at each draw; its description as its note)
+    var margin = function (value: string, px: number, on: boolean): Choice {
+        var s = margins[value];
+        return { value: value, name: s.label + ': ' + px + ' px', note: s.summary, off: !on };
+    };
     var setting = several(tr('Auto-hide'), tr('Parts of the screens that slide out of sight until you go to them, for more room for the videos'),
         pic('location'), 'autoHide', function () {
             var on = prefs().autoHide;
             var side = subsLayout() === 'side';
-            var list: Choice[] = [
-                { value: 'sidebar', name: tr('Sidebar'), note: tr('it slides in as you press Left') },
-                { value: 'top', name: tr('Search bar and clock'), note: tr('they show as you go up to the search bar or open the sidebar') }
-            ];
-            if (on.indexOf(side ? 'sidebar' : 'top') >= 0) {
-                list.push({ value: 'channels', name: tr('Subscriptions\' channels'), note: side ? tr('they slide in as you press Left') :
-                    tr('they slide down as you go up') });
+            // (Subscriptions' channels right under the part they hide with, once that is ticked: the owner, 2026-12-09, of
+            // them coming at the list's end, "It's confusing")
+            var channels: Choice | null = on.indexOf(side ? 'sidebar' : 'top') < 0 ? null : { value: 'channels', name: tr('Subscriptions\' channels'),
+                note: side ? tr('they slide in as you press Left') : tr('they slide down as you go up') };
+            var list: Choice[] = [{ value: 'sidebar', name: tr('Sidebar'), note: tr('it slides in as you press Left') }];
+            if (channels && side) {
+                list.push(channels);
             }
+            list.push(margin('margin-left', prefs().autoHideLeft, on.indexOf('sidebar') >= 0),
+                { value: 'top', name: tr('Search bar and clock'), note: tr('they show as you go up to the search bar or open the sidebar') });
+            if (channels && !side) {
+                list.push(channels);
+            }
+            list.push(margin('margin-top', prefs().autoHideTop, on.indexOf('top') >= 0));
             return list;
         }, undefined, apply);
     setting.unset = tr('Off');
-    setting.redrawIf = function (shown) {
-        return setting.choices!.list().length !== shown;
+    setting.redraw = true;
+    setting.opens = function (value) {
+        return margins[String(value)] || null;
     };
     return setting;
 }
 
-/** Settings › Screens › Left margin (side 'left': where the screens beside the hidden sidebar start) or Top margin ('top':
- * where their rows start with the search bar hidden), one of MARGINS (px), each account's own. Its choices over the app
+/** Settings › Screens › Auto-hide › Left margin (side 'left': where the screens beside the hidden sidebar start) or Top
+ * margin ('top': where their rows start with the search bar hidden), one of MARGINS (px), each account's own, opened from
+ * Auto-hide's choices (autoHideSetting) while its part is ticked there. Its choices over the app
  * (Setting.preview), the one the focus is on shown there as Theme's are (onApp: at once after a key of its own, a held
  * key's once it rests: each lays the screen behind out anew), with its part hidden also where Auto-hide does not hide
  * it, so that it is seen; the one set again as the focus leaves them (try: main.ts tryMargins). OK sets it (then: the
@@ -1297,11 +1316,9 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             // (the sidebar in edit mode, the keys in it: main.ts editSidebar; Back there comes back to this row)
             pageSetting(tr('Edit sidebar'), tr('The sidebar\'s entries in your own order, and the ones you don\'t use hidden'), pic('location'), sidebar,
                 tr('Edit sidebar'), sidebarNote),
-            // (taken by the app at once, the screens moved behind the choices: main.ts autoHide)
-            autoHideSetting(hide),
-            // (each shown on the app as the focus is on it, set by OK: main.ts tryMargins, autoHide)
-            marginSetting('left', hide, margin),
-            marginSetting('top', hide, margin),
+            // (taken by the app at once, the screens moved behind the choices: main.ts autoHide; its margins in its
+            // choices, each shown on the app as the focus is on it, set by OK: main.ts tryMargins)
+            autoHideSetting(hide, margin),
             // (its picture drawn for the app; the clock is in view here: drawn at once as set, the style the focus is on
             // drawn on it meanwhile)
             clockSetting(clock),
@@ -1717,6 +1734,9 @@ export class SettingsView implements View {
     private place: Place = 'categories';
     /** The setting of a group whose choices show on the right (place 'choices'; null: none, the focused setting's do) */
     private inner: Setting | null = null;
+    /** The choices a setting shown in their place was opened from (Setting.opens): the inner setting then, and the
+     * choice the focus was on (null: none opened) */
+    private outer: { inner: Setting | null; button: number } | null = null;
     private focused = false;
     private shown = false;
     /** Scroll offsets of the categories (whether they scroll at all, and where their rows are: measure) and the right
@@ -1754,7 +1774,7 @@ export class SettingsView implements View {
     onCover: (on: boolean) => void = function () { return undefined; };
     /** Settings › Screens › Auto-hide was changed: the app takes it (main.ts autoHide) */
     onAutoHide: () => void = function () { return undefined; };
-    /** Settings › Screens › Left margin or Top margin: the one the focus is on tried on the app (null: the one set again;
+    /** Settings › Screens › Auto-hide › Left margin or Top margin: the one the focus is on tried on the app (null: the one set again;
      * gone: as Settings itself goes, the screen coming shown as set at once; main.ts tryMargins) */
     onMargin: (side: string, px: number | null, gone: boolean) => void = function () { return undefined; };
     /** The right side's drawing waiting for the next frame (a step through the categories: the left and the middle show
@@ -1875,10 +1895,12 @@ export class SettingsView implements View {
                 self.category = c;
                 self.place = 'categories';
                 self.inner = null;
+                self.outer = null;
             } else if (r >= 0) {
                 shown.at = r;
                 self.place = 'settings';
                 self.inner = null;
+                self.outer = null;
             } else if (b >= 0) {
                 self.place = 'choices';
                 self.button = b;
@@ -1933,8 +1955,10 @@ export class SettingsView implements View {
             return;
         }
         this.focused = focused;
-        // (left for the sidebar's edit mode: kept on its row, which Back there comes back to, its note drawn anew)
+        // (left for the sidebar's edit mode: kept on its row, which Back there comes back to, its note drawn anew. Left
+        // from choices shown over the app, the pointer on the sidebar: Settings whole again, as when it goes)
         if (!focused && !this.forSidebar) {
+            this.previewOff();
             this.closeOwn();
         } else if (focused && this.forSidebar) {
             this.forSidebar = false;
@@ -2116,10 +2140,19 @@ export class SettingsView implements View {
         }
     }
 
-    /** Out of the choices: back to the group's list they were shown from (on that setting, its line as it is set now),
-     * else to the middle (to the categories for a setting alone) */
+    /** Out of the choices: back to the choices they were opened from (Setting.opens: on that choice, its line as it is
+     * set now), or to the group's list they were shown from (on that setting, likewise), else to the middle (to the
+     * categories for a setting alone) */
     private choicesBack(): void {
         this.previewOff();
+        var outer = this.outer;
+        if (outer) {
+            this.outer = null;
+            this.inner = outer.inner;
+            this.button = outer.button;
+            this.drawPanel(true);
+            return;
+        }
         if (this.inner) {
             this.inner = null;
             this.place = 'group';
@@ -2140,8 +2173,9 @@ export class SettingsView implements View {
         return this.drawn && this.drawn.group ? groupRows(this.drawn) : null;
     }
 
-    /** Keys in the choices: Up/Down move, OK sets, Left or Back return to the settings (to the categories for one
-     * alone; to its group's list for a group's) */
+    /** Keys in the choices: Up/Down move, OK sets (one that opens a setting: that one's choices in their place,
+     * Setting.opens), Left or Back return to the settings (to the categories for one alone; to its group's list for a
+     * group's; to the choices they were opened from for those of a setting opened so) */
     private choicesKey(code: number): void {
         var columns = this.setting().grid || 0;
         switch (code) {
@@ -2162,8 +2196,17 @@ export class SettingsView implements View {
                 if (this.choices[this.button].off) {
                     break;
                 }
+                // (a choice that opens a setting: its choices in place of these, as a group's setting's)
+                var opened = chosen.opens ? chosen.opens(this.choices[this.button].value) : null;
+                if (opened) {
+                    this.outer = { inner: this.inner, button: this.button };
+                    this.inner = opened;
+                    this.drawPanel();
+                    this.previewOn(opened);
+                    break;
+                }
                 chosen.choices!.choose(this.choices[this.button].value);
-                if (chosen.redraw || chosen.redrawIf && chosen.redrawIf(this.choices.length)) {
+                if (chosen.redraw) {
                     this.drawPanel(true);
                 } else {
                     this.drawButtons();
@@ -2824,6 +2867,7 @@ export class SettingsView implements View {
         }
         this.place = 'categories';
         this.inner = null;
+        this.outer = null;
     }
 
     /** Shows YouTube's question; yes runs the action (and shows YouTube's reply); focus returns to the button after */

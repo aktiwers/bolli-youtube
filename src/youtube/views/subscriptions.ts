@@ -18,12 +18,12 @@
 // may hide the channels while the videos have the focus: the focus starts in the videos, and the column slides in from
 // the left with the first Left (the videos aside by its width, as ever), the rail with the next; the row at the top
 // slides away also over the first row, Up from it brings it down. With the search bar hidden the rows start higher
-// below the row at the top (ui/theme.ts bareTop: Settings › Screens › Top margin).
+// below the row at the top (ui/theme.ts bareTop: Settings › Screens › Auto-hide › Top margin).
 // A channel with new videos has a dot until it is looked at: its list asked for, its page opened or its newest video
 // started (api/looked.ts). The places come from the theme (metrics.subs, subscriptionsTop), the look from
 // themes/<id>.css (by-subs).
 
-import { h, releaseImages, restoreImages, setShown, setSrc, setText, standsBy, toggleClass, translate } from '../core/dom.js';
+import { afterFrame, h, releaseImages, restoreImages, setShown, setSrc, setText, standsBy, toggleClass, translate } from '../core/dom.js';
 import { language, tr } from '../core/i18n.js';
 import { KEY, ownPress } from '../core/keys.js';
 import { takesPointer, toPart } from '../core/pointer.js';
@@ -138,6 +138,9 @@ export class SubscriptionsView extends FeedHost implements View {
     private beside = true;
     /** The channels hide while the videos have the focus (Settings › Screens › Auto-hide: channelsHidden, as laid out) */
     private hides = false;
+    /** The videos' first row drawn has a name over it (FeedView.firstNamed: "Most relevant", the row of Shorts); else the
+     * grid's first line, which starts under the pills where a name would (place: subscriptionsTop) */
+    private firstHasName = true;
     /** The rows' left margin it was made with (main.ts feedOptions: the sidebar hidden), for the channels' lists too */
     private pad: number | undefined;
     private sideHidden: boolean | undefined;
@@ -225,6 +228,7 @@ export class SubscriptionsView extends FeedHost implements View {
         this.listLines = { pitch: m.subs.pitch, head: m.subs.head, top: m.subs.channelTop, rowTop: m.subs.channelTop };
         opts.lines = this.lines;
         opts.onRow = function () { self.rowMoved(); };
+        opts.onDrawn = function () { self.drawnRows(); };
         this.feed = new FeedView(function () {
             var gen = self.gen;
             var asked = Date.now();
@@ -585,7 +589,34 @@ export class SubscriptionsView extends FeedHost implements View {
         if (!this.side && this.at !== 'rows' && this.feed.rowIndex !== 0) {
             this.feed.toFirst();
         }
+        // (a row with a name gone with its last video, removed: the grid's first line first now)
+        this.drawnRows();
         this.place();
+    }
+
+    /** The videos' rows drawn (FeedOptions.onDrawn: the list, fresh rows, a filter, a pill), or one taken away: whether
+     * the first has a name, read once here, not at a key; where that changed, the rows are put at their new place at
+     * once, not slid there (their slide is for the focus moving: a pill's grid drawn where All's named row stood would
+     * slide up 68 px, the review of 32d41085). Each element's own style, not a class on the screen, which would have
+     * every tile's style looked at again; back after the frame, as views/channel.ts bannerAfter does */
+    private drawnRows(): void {
+        var named = this.feed.firstNamed();
+        if (named === this.firstHasName) {
+            return;
+        }
+        this.firstHasName = named;
+        // (the row at the top's layout alone takes it; the column's never does, and may not be built yet: arrange
+        // draws the rows, toAll, before it builds the column)
+        if (this.side) {
+            return;
+        }
+        var rows = this.rowsBox;
+        var head = this.head;
+        rows.style.webkitTransition = head.style.webkitTransition = 'none';
+        this.place();
+        afterFrame(function () {
+            rows.style.webkitTransition = head.style.webkitTransition = '';
+        });
     }
 
     /** Right or OK in the column: into the videos beside it. Those not in sight yet (the focus has not rested) come
@@ -1180,8 +1211,10 @@ export class SubscriptionsView extends FeedHost implements View {
             translate(this.rowsBox, beside ? m.subs.shift : 0, 0);
             return;
         }
-        // (from where the rows stand without the header: the theme's top, or the bare one with the search bar hidden)
-        var down = m.subscriptionsTop - this.lines.rowTop;
+        // (from where the rows stand without the header: the theme's top, or the bare one with the search bar hidden; the
+        // first row's name to the theme's place under the pills, or where it has none (a grid's first line) its tiles,
+        // as far under the pills as they are under the channels: no empty space of a name above them)
+        var down = m.subscriptionsTop - (this.firstHasName ? this.lines.rowTop : this.lines.top);
         // (the row at the top hidden: it slides away also over the first row, Up from it brings it down)
         var inHead = this.at !== 'rows' || this.feed.rowIndex === 0 && !this.hides;
         translate(this.rowsBox, 0, inHead ? down : 0);

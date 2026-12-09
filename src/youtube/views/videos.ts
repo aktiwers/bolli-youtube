@@ -333,7 +333,7 @@ export interface FeedOptions {
     /** A search bar above the first row, as on YouTube's Home: called on OK */
     onSearch?: (voice: boolean) => void;
     /** That search bar out of sight while the rows have the focus, down with the focus on it (Up from the first row),
-     * the rows starting higher meanwhile (ui/theme.ts bareTop: Settings › Screens › Top margin): Settings › Screens › Auto-hide's Search bar and clock */
+     * the rows starting higher meanwhile (ui/theme.ts bareTop: Settings › Screens › Auto-hide › Top margin): Settings › Screens › Auto-hide's Search bar and clock */
     barHides?: boolean;
     /** The search bar took the focus (true) or left it (Auto-hide: the clock shows with it, main.ts) */
     onBar?: (focused: boolean) => void;
@@ -1148,6 +1148,13 @@ export class FeedView implements View {
     /** The focus is on a row above a grid's lines (Shelf.feed) */
     private onLead(): boolean {
         return this.stack.index < this.leads;
+    }
+
+    /** Its first row drawn has a name over it: a row of its own above a grid's lines (Subscriptions' "Most relevant",
+     * its row of Shorts), or rows with no grid; false: the grid's first line, which has none (Subscriptions starts it
+     * higher under its pills) */
+    firstNamed(): boolean {
+        return this.leads > 0 || !this.grid;
     }
 
     /** The places its options give have changed (FeedOptions.lines: Subscriptions' other layout): the rows go there */

@@ -68,7 +68,7 @@
 // main.ts autoHide): 'sidebar' (the rail with its logo), 'top' (Home's and the topic screens' search bar, and the clock),
 // 'channels' (Subscriptions' channels, where the box of the layout in force is ticked too); empty: nothing hides.
 // autoHideLeft, autoHideTop: where the screens beside the rail start (px, one of MARGINS) while Auto-hide hides the
-// sidebar, resp. the search bar and the clock (Settings › Screens › Left margin, Top margin: ui/theme.ts setAutoHide).
+// sidebar, resp. the search bar and the clock (Settings › Screens › Auto-hide › Left margin, Top margin: ui/theme.ts setAutoHide).
 // listLayout, listPreview, listAutoplay, listNumbers, listDetails, listButtons, listCarryOn, listKeep: a playlist's page
 // (views/list-stage.ts); listNext, listDown, listSide: the playlist in the player (player/list-panel.ts).
 // shortcuts: the remote's spare buttons (api/shortcuts.ts, Settings › Shortcuts: views/shortcuts.ts).
@@ -476,7 +476,7 @@ export var CAPTION_SIZES = (function (): number[] {
     return sizes.concat([175, 200]);
 })();
 
-/** The margins Settings › Screens › Left margin and Top margin offer (px), 8 to 48 in steps of 8: 8 the least that keeps
+/** The margins Settings › Screens › Auto-hide › Left margin and Top margin offer (px), 8 to 48 in steps of 8: 8 the least that keeps
  * a focused first tile's ring (6 px beyond its picture), Library's cards' (7) and a focused big row's name on the screen
  * (tests/youtube-autohide.test.mjs) */
 export var MARGINS = [8, 16, 24, 32, 40, 48];

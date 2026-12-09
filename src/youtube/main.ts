@@ -347,7 +347,7 @@ function autoHide(): void {
     layOutAnew();
 }
 
-/** Settings › Screens › Left margin or Top margin (side 'left' or 'top'): the margin the focus is on (px) shown on the
+/** Settings › Screens › Auto-hide › Left margin or Top margin (side 'left' or 'top'): the margin the focus is on (px) shown on the
  * app, nothing stored, its part hidden where Auto-hide does not hide it; null: the one set again (the focus left the
  * choices, or Settings went). Taken after the key's own frame, once for the keys before it (showMargins); but as
  * Settings itself goes from the choices (gone), at once: the screen coming in its place is then shown laid out as set,

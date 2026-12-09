@@ -30,7 +30,8 @@ export interface Metrics {
     rail: { width: number; top: number; step: number; bottom: number; editTop: number; editStep: number; editWidth: number };
     /** Where Search's focused results row lands (under the field) */
     searchRowsTop: number;
-    /** Subscriptions: first row's top under the channels and pills; channel spacing */
+    /** Subscriptions with the channels at the top: where the first row begins under the channels and the pills, its
+     * name, or its tiles where it has none (a grid's first line); channel spacing */
     subscriptionsTop: number;
     subscriptionsStep: number;
     /** Subscriptions' videos, as YouTube's TV app lays them out: the grid's lines `pitch` apart, the row above them
@@ -362,7 +363,7 @@ export function setAutoHide(list: string[], left?: number, top?: number): boolea
     return showHides();
 }
 
-/** Settings › Screens › Left margin ('left') or Top margin ('top'): px shown on the app without being set, null the one
+/** Settings › Screens › Auto-hide › Left margin ('left') or Top margin ('top'): px shown on the app without being set, null the one
  * set again. Nothing shown here: showHides, in the frame main.ts lays the screen behind Settings out in */
 export function tryMargin(side: string, px: number | null): void {
     if (side === 'left') {
@@ -397,13 +398,13 @@ export function showHides(): boolean {
     return true;
 }
 
-/** The rows' left margin on a screen beside the rail while the sidebar hides (Settings › Screens › Left margin) */
+/** The rows' left margin on a screen beside the rail while the sidebar hides (Settings › Screens › Auto-hide › Left margin) */
 export function barePad(): number {
     return padNow;
 }
 
 /** Where the focused row's heading lands on a screen beside the rail while the search bar and the clock hide (Home's,
- * the topic screens', Subscriptions' rows under its row of channels: Settings › Screens › Top margin) */
+ * the topic screens', Subscriptions' rows under its row of channels: Settings › Screens › Auto-hide › Top margin) */
 export function bareTop(): number {
     return topNow;
 }
