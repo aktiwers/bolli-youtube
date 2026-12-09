@@ -38,7 +38,7 @@ Bolli YouTube is not made by or connected to YouTube or Google. You sign in with
 - Put things on the remote's spare buttons, like a playlist or subtitles on/off
 - Filters: hide live streams, watched videos, mixes, whole channels or videos with certain words, everywhere or screen by screen
 - ~~No Shorts~~ Shorts are hidden by default. Turn them on in Settings › Filters, everywhere or screen by screen, with a Shorts screen like YouTube's
-- The app in 51 languages
+- The app in 54 languages
 - And more
 
 ## Google TV and Android TV

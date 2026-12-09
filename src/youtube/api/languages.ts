@@ -88,7 +88,9 @@ export function languages(): Language[] {
 /** The subtitle languages Settings lists as its own: the app's language (one of these: in its place), Danish,
  * English, those added from More languages (each once) */
 export function offeredLanguages(): string[] {
-    return once((ALWAYS.indexOf(language()) < 0 ? [language()] : []).concat(ALWAYS, prefs().captionLanguages));
+    var code = language();
+    var app = code === 'zh-CN' ? 'zh-Hans' : code === 'zh-TW' || code === 'zh-HK' ? 'zh-Hant' : code;
+    return once((ALWAYS.indexOf(app) < 0 ? [app] : []).concat(ALWAYS, prefs().captionLanguages));
 }
 
 /** Settings' subtitle languages in order: the offered ones, the current one */

@@ -1205,6 +1205,9 @@ var WITHIN_A_DAY = /\d\s*(second|segund|sekund|minut|minuu|hour|hora|heure|stund
  * "əvvəl" besides CLDR's "öncə"), their common parts grouped where that keeps them exact. One language's alone is made
  * into a regular expression, once it is asked for */
 var AGES: { [code: string]: string } = {
+    'zh-CN': '\\d+\\s*(?:秒|分钟|小时)前',
+    'zh-TW': '\\d+\\s*(?:秒|秒鐘|分鐘|小時|鐘頭)前',
+    'zh-HK': '\\d+\\s*(?:秒|秒鐘|分鐘|小時|鐘頭)前',
     ro: 'acum\\s*\\d+\\s*(?:secundă|secunde|de\\s+secunde|minut|minute|de\\s+minute|oră|ore|de\\s+ore)',
     af: '\\d+\\s*(?:sekonde\\s+gelede|sekondes\\s+gelede|minuut\\s+gelede|minute\\s+gelede|uur\\s+gelede)',
     az: '\\d+\\s*(?:saniyə\\s+öncə|dəqiqə\\s+öncə|saat\\s+öncə|saniyə\\s+əvvəl|dəqiqə\\s+əvvəl|saat\\s+əvvəl)',
