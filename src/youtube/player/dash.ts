@@ -19,7 +19,7 @@
 import { fakedRequest } from '../core/fake-net.js';
 import { Format } from '../api/streams.js';
 import { framesFrom, parseCues, parseSidx, Segment, trackScale } from './containers.js';
-import { AHEAD_MB, aheadPace, anyUpdating, appendRefused, BEHIND_S, fullBy, OLD_FULL, OLD_FULL_WHY, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, hopStalled, jumpTarget, KEYFRAME_IN, LET_GO_S, medianSpeed, SWAP_S, SWITCH_MIN_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, seekTold, Skip, skipLanding, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, WINDOW_S, windowFrom } from './engine.js';
+import { AHEAD_MB, aheadPace, anyUpdating, appendRefused, endTogether, BEHIND_S, fullBy, OLD_FULL, OLD_FULL_WHY, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, hopStalled, jumpTarget, KEYFRAME_IN, LET_GO_S, medianSpeed, SWAP_S, SWITCH_MIN_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, seekTold, Skip, skipLanding, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, WINDOW_S, windowFrom } from './engine.js';
 import { bufferedOf, durationOf, pace, rateOf, timeOf, toContent } from './pace.js';
 import { onLost, onNetwork } from './networks.js';
 import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, spoilingFail } from './pipeline.js';
@@ -1603,7 +1603,9 @@ export class DashEngine implements Engine {
         // Between segments, on past media the player will skip (its jump lands in loaded media) and past segments the
         // buffer holds whole already (a jump back came up to the range it left ahead; not in a switch or a start's cut,
         // which append over what is there), in a seek's window up to its end (before a range it kept: the segment
-        // across the window's end is there as far as the window lets it in)
+        // across the window's end is there as far as the window lets it in), and up to the video's length (on webOS 1-2
+        // the sound's last segment cut where the picture ends: engine.ts endTogether, not fetched again after a jump
+        // back)
         var b = sb.buffered;
         var inSeek = this.window > 0 && this.landed >= 0;
         var held = !track.switching && track.cut < 0 && (track.windowCut < 0 || inSeek);
@@ -1612,7 +1614,7 @@ export class DashEngine implements Engine {
             var at = segments[track.next];
             if (past !== track.next) {
                 track.at(past);
-            } else if (held && bufferedEnd(b, at.start + 0.01, 0.001) >= (inSeek && this.window > at.start + 0.1 ? Math.min(at.end, this.window) : at.end) - 0.05) {
+            } else if (held && bufferedEnd(b, at.start + 0.01, 0.001) >= Math.min(inSeek && this.window > at.start + 0.1 ? Math.min(at.end, this.window) : at.end, this.length) - 0.05) {
                 track.at(track.next + 1);
             } else {
                 break;
@@ -2173,13 +2175,11 @@ export class DashEngine implements Engine {
         return this.tracks.length > 0;
     }
 
-    /** Ends the stream once all segments of all tracks are appended */
+    /** Ends the stream once all segments of all tracks are appended (on webOS 1-2 both ending together first, the
+     * length then theirs: engine.ts endTogether; the cut a lowered length makes comes back here at its updateend) */
     private endIfDone(): void {
-        if (!this.allIn() || anyUpdating(this.tracks)) {
-            return;
-        }
-        if (this.pipe && this.pipe.source.readyState === 'open') {
-            this.pipe.source.endOfStream();
+        if (this.allIn() && !anyUpdating(this.tracks) && this.pipe && this.pipe.source.readyState === 'open') {
+            this.length = endTogether(this.pipe, this.tracks, this.length);
         }
     }
 }

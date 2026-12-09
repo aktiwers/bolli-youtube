@@ -44,6 +44,7 @@ import { forgetSaves, run, Subscribe, watchInfo } from './api/watch.js';
 import { forgetRows, keepRows, keptFor, keptRows } from './api/kept-rows.js';
 import { account, guestChosen, Identity, isBrand, lastAccount, NO_TOKEN, onAccountChange, useGuest, useIdentity } from './api/youtube.js';
 import { forgetHistorySettings } from './api/account-settings.js';
+import { aiDue, aiWhy, keepCount, setAiChannel, watchList } from './api/aislist.js';
 import { channelOf, FilterScreen, hidesChannels, manyChannels, toggleFilters, toggleShorts } from './api/filters.js';
 import { ListQueue } from './player/list-queue.js';
 import { OwnPlayer } from './player/own-player.js';
@@ -977,6 +978,8 @@ function switchSection(id: string, rest?: boolean, quiet?: boolean): void {
     bring(screen(), rest);
     // Its focus as the rail's: none while the rail has it (a section shown by resting on its entry)
     updateMenu();
+    // (Settings › Add-ons › AiSList: a newer list looked for once the hour has passed, half a minute from here)
+    aiDue();
 }
 
 /** Opens Search from a search bar; voice: from its microphone, listening at once */
@@ -1467,6 +1470,12 @@ function accountChanged(): void {
 /** Patient waits for the screen to rest, parked while a video plays */
 var parked: (() => void)[] = [];
 
+/** Nothing the viewer did not ask for may be asked now (a version check, AiSList's list): a video plays, a cast, the
+ * app is hidden or its screen off */
+function mayNotAsk(): boolean {
+    return own.busy || tv.busy || document.hidden || screenIsOff();
+}
+
 /** Runs then once the current screen has its rows and visible pictures and no key was pressed for IDLE_START_MS;
  * after START_LATEST_MS at most (patient: no limit, and none of it while a video plays) */
 function whenScreenRests(then: () => void, patient?: boolean): void {
@@ -1592,10 +1601,17 @@ function ownSettings(account: string): boolean {
     return false;
 }
 
-/** Starts the app again (what it keeps across starts saved first) */
-function restartApp(): void {
+/** What the app keeps across starts and saves late, saved now (it starts again, exits or goes off screen): the
+ * channels' pictures, DeArrow's titles, AiSList's count and YouTube's labels */
+function saveKept(): void {
     saveAvatars();
     saveDearrow();
+    keepCount();
+}
+
+/** Starts the app again (what it keeps across starts saved first) */
+function restartApp(): void {
+    saveKept();
     // (the microphone let go: the page after the reload knows of no listening)
     stopListening();
     window.location.reload();
@@ -2334,6 +2350,29 @@ function hideChannel(name: string, on: Screen, screen: FilterScreen | ''): void 
     }
 }
 
+/** A tile menu's AiSList line (Settings › Add-ons › AiSList on, the tile's channel known): a channel counted as made
+ * with AI is always shown from then on (Settings' Always shown), another one is marked as an AI channel (Your AI
+ * channels: as AiSList's blocklist); the screen in front drawn again through it */
+function aiItem(video: Video, on: Screen): { name: string; listed: boolean; act: () => void } | undefined {
+    var p = prefs();
+    var name = channelOf(video);
+    if (!name || !p.aiList && !p.aiMaybe) {
+        return undefined;
+    }
+    var listed = !!aiWhy('', name, '');
+    if (!listed && !p.aiList) {
+        return undefined;
+    }
+    return { name: name, listed: listed, act: function () {
+        setAiChannel(name, !listed);
+        toast(listed ? tr('Videos from {1} are always shown (Settings › Add-ons › AiSList)', name) :
+            tr('{1} is marked as an AI channel (Settings › Add-ons › AiSList)', name), 'check');
+        if (on.refilter) {
+            on.refilter();
+        }
+    } };
+}
+
 function route(code: number): boolean {
     // (OK held on a question's button presses it: the pointer's long press too)
     if (question.onKey(code === KEY.HOLD ? KEY.OK : code)) {
@@ -2356,7 +2395,7 @@ function route(code: number): boolean {
             var where = opened.filteredAs ? opened.filteredAs() : '';
             var from = manyChannels(where) ? channelOf(video) : '';
             openTileMenu(tileMenu, video, { play: play, open: openPage, hideRow: row ? { name: row, hide: function () { hideRow(row); } } : undefined,
-                hideChannel: from ? { name: from, hide: function () { hideChannel(from, opened, where); } } : undefined, removed: function (v) {
+                hideChannel: from ? { name: from, hide: function () { hideChannel(from, opened, where); } } : undefined, aiChannel: aiItem(video, opened), removed: function (v) {
                 if (opened.removeVideo) {
                     opened.removeVideo(v.id);
                 }
@@ -2414,8 +2453,7 @@ function route(code: number): boolean {
                 }
                 switchSection(start);
             } else {
-                saveAvatars();
-                saveDearrow();
+                saveKept();
                 exitApp();
             }
             return true;
@@ -2808,8 +2846,7 @@ document.addEventListener('visibilitychange', function () {
     tickClock();
     if (document.hidden) {
         preview.stop();
-        saveAvatars();
-        saveDearrow();
+        saveKept();
         // Out of sight: swap in waiting fresh rows
         var view = screen();
         if (view.putFresh) {
@@ -3361,17 +3398,20 @@ whenScreenRests(function () {
     // Whether a newer version is out: asked once a day, half a minute from here, and told at most once a week by a
     // toast the viewer can see (not under a video, behind another app or on a screen that is off), which says where
     // to get it
-    checkVersion(function () {
-        return own.busy || tv.busy || document.hidden || screenIsOff();
-    }, function (version) {
+    checkVersion(mayNotAsk, function (version) {
         toast(android() ? tr('Bolli YouTube {1} is out. Download it from GitHub.', version) :
             tr('Bolli YouTube {1} is out. Update it in the Homebrew Channel.', version), 'info');
     });
+    // Settings › Add-ons › AiSList's list: a newer one looked for at most once an hour while one of its settings is on,
+    // never under a video (api/aislist.ts); one that came is drawn by each screen as it next shows (its rows' stamp:
+    // nothing goes from under the viewer's eyes)
+    watchList(mayNotAsk);
     // (and again each time the app comes back on screen: a TV that keeps the app for days starts it only once)
     document.addEventListener('visibilitychange', function () {
         if (!document.hidden) {
             checkAgain();
             tellAgain();
+            aiDue();
         }
     });
     // A stream the viewer asked to be reminded of (its waiting screen's Notify me), told as it begins while the app is

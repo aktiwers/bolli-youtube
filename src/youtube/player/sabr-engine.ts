@@ -45,7 +45,7 @@ import { base64Bytes, BufferedRange, FormatId, SabrAnswer, sabrFault, SabrKept, 
 import { streamRequest } from '../api/sabr-stream.js';
 import { Format, Sabr } from '../api/streams.js';
 import { youtubePage } from '../api/youtube.js';
-import { aheadPace, anyUpdating, appendRefused, BEHIND_S, fullBy, OLD_FULL, OLD_FULL_WHY, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, hopStalled, jumpTarget, KEYFRAME_IN, landingBetween, LET_GO_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, medianSpeed, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, seekTold, SPEED_BYTES, STILL_AHEAD, SWITCH_MIN_S, TICK_MS, TIMEOUT_MS, windowFrom } from './engine.js';
+import { aheadPace, anyUpdating, appendRefused, endTogether, BEHIND_S, fullBy, OLD_FULL, OLD_FULL_WHY, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, hopStalled, jumpTarget, KEYFRAME_IN, landingBetween, LET_GO_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, medianSpeed, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, seekTold, SPEED_BYTES, STILL_AHEAD, SWITCH_MIN_S, TICK_MS, TIMEOUT_MS, windowFrom } from './engine.js';
 import { bufferedOf, durationOf, pace, timeOf, toContent } from './pace.js';
 import { framesFrom, trackScale, wholeFrames } from './containers.js';
 import { lineAnswered, networkFailed, onNetwork, stallWatch } from './networks.js';
@@ -2644,10 +2644,11 @@ export class SabrEngine implements Engine {
         return this.tracks.length > 0 && this.tracks.every(function (track) { return track.doneFrom(t) && !track.queue.length && !track.streamed && !track.tail && !!track.sb; });
     }
 
-    /** Signals end of stream once both formats have all their segments in */
+    /** Signals end of stream once both formats have all their segments in (on webOS 1-2 both ending together first,
+     * the length then theirs: engine.ts endTogether; the cut a lowered length makes comes back here at its updateend) */
     private endIfDone(): void {
         if (this.allIn() && !anyUpdating(this.tracks) && this.pipe && this.pipe.source.readyState === 'open') {
-            this.pipe.source.endOfStream();
+            this.length = endTogether(this.pipe, this.tracks, this.length);
         }
     }
 }

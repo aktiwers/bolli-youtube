@@ -321,7 +321,8 @@
 .by-sb { position: absolute; top: 0; height: 100%; }
 .by-chapter-gap { position: absolute; top: 0; height: 100%; }
 .by-paid { position: relative; white-space: nowrap; }
-.by-paid--start { position: absolute; z-index: 3; }
+.by-paid.by-paid--none { display: none; }
+.by-paid-row { position: absolute; z-index: 3; white-space: nowrap; }
 .by-paid-icon { display: inline-block; vertical-align: middle; line-height: 0; }
 
 /* "Up next" at a video's end (player/up-next.ts) and stats for nerds (player/stats-box.ts) */
@@ -487,7 +488,7 @@
 .by-player.by-player--shorts .osd-head, .by-player.by-player--shorts .osd-now, .by-player.by-player--shorts .osd-meta,
 .by-player.by-player--shorts .osd-text, .by-player.by-player--shorts .osd-next, .by-player.by-player--shorts .osd-message { display: none; }
 .by-player.by-player--shorts .osd-bar { width: auto; }
-.by-player.by-player--shorts .by-video-clock, .by-player.by-player--shorts .by-paid--start,
+.by-player.by-player--shorts .by-video-clock, .by-player.by-player--shorts .by-paid-row,
 .by-player.by-player--shorts > .by-loader { display: none; }
 .by-player.by-player--shorts .vod-subtitles { left: 397px; right: 485px; bottom: 72px; }
 .by-shorts { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; }
@@ -518,11 +519,14 @@
 .by-player--osd.by-player--paused .by-shorts-state--pause { display: none; }
 /* (the hint's chevron on the middle of its line, as YouTube's) */
 .by-shorts-hint { position: absolute; right: 48px; top: 48px; white-space: nowrap; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
-.by-shorts-hint-icon { -webkit-flex: none; flex: none; }
+/* (no line of its own: the arrow inside its box, not on a line as tall as the hint's, 17 px lower) */
+.by-shorts-hint-icon { -webkit-flex: none; flex: none; line-height: 0; }
 .by-shorts-column { position: absolute; left: 836px; bottom: 37px; width: 408px; -webkit-transform: translate3d(0, 0, 0); }
 .by-shorts--opened .by-shorts-column, .by-shorts--opened .by-shorts-hint { visibility: hidden; }
 .by-shorts-item { position: relative; overflow: hidden; }
 .by-shorts-title-text, .by-shorts-age { overflow: hidden; }
+.by-shorts-badge { display: table; white-space: nowrap; }
+.by-shorts-badge-icon { display: inline-block; vertical-align: middle; line-height: 0; }
 .by-shorts-age { white-space: nowrap; text-overflow: ellipsis; }
 /* (a row of an icon or picture and its text: on one line, the text cut to what is left) */
 .by-shorts-link, .by-shorts-channel, .by-shorts-subscribe { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }

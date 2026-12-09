@@ -6,6 +6,7 @@
 // the main thread (api/off-thread.ts: the parsers touch nothing of the page); each Short's overlay is kept a while, so
 // Up to one seen and a Short asked ahead cost nothing again.
 
+import { noteLabel } from './aislist.js';
 import { get, pageOf, Page, picture, text, Video } from './feed.js';
 import { Keeper } from './kept-pages.js';
 import { offThread } from './off-thread.js';
@@ -20,6 +21,8 @@ export interface Reel {
     age: string;
     /** "@IsmoComedian", its page and picture (null, '': none) */
     handle: string;
+    /** Its channel's name as tiles show it ("ISMO": the description panel's; '' not given) */
+    channel: string;
     channelPage: Page | null;
     avatar: string;
     subscribe: Subscribe | null;
@@ -41,6 +44,9 @@ export interface Reel {
     description: string;
     /** It plays again at its end (else the next Short follows) */
     loop: boolean;
+    /** YouTube's AI label on it, as its TV app shows it over the title ("AI" in the language asked: the overlay's badge
+     * with the info icon, seen 2026-12-09 on a Short made with AI; '' none) */
+    ai: string;
     /** The token of the Shorts that follow it ('' none) */
     next: string;
 }
@@ -70,7 +76,15 @@ var reels = new Keeper<Reel>(10 * 60 * 1000, 6, false, true);
  * asks for the streams itself */
 export function reelItem(id: string): Promise<Reel> {
     var body = id ? { playerRequest: { videoId: id }, disablePlayerResponse: true } : SEEDLESS;
-    var ask = function (): Promise<Reel> { return offThread(innertubeText('reel/reel_item_watch', body), 'reel', reelOf, id); };
+    var ask = function (): Promise<Reel> {
+        return offThread(innertubeText('reel/reel_item_watch', body), 'reel', reelOf, id).then(function (reel) {
+            // (YouTube's AI label kept for its tile: Settings › Add-ons › AiSList hides or marks such videos)
+            if (reel.ai) {
+                noteLabel(reel.id);
+            }
+            return reel;
+        });
+    };
     // (the first Short of the sidebar's is YouTube's pick of the moment: never kept)
     return id ? reels.get(id, ask) : ask();
 }
@@ -89,11 +103,13 @@ export function reelOf(reply: any, id: string): Reel {
     var own = id || replacement.videoId || '';
     var panels: any[] = (reply && reply.engagementPanels || []).map(function (p: any) { return p.engagementPanelSectionListRenderer || {}; });
     var panel = function (tag: string): any { return panels.filter(function (p) { return get(p, 'identifier', 'tag') === tag; })[0]; };
-    var reel: Reel = { id: own, title: text(header.reelTitleText), age: text(header.timestampText), handle: text(header.channelTitleText),
+    var badge = get(o, 'badge', 'metadataBadgeRenderer');
+    var reel: Reel = { id: own, title: text(header.reelTitleText), age: text(header.timestampText), handle: text(header.channelTitleText), channel: '',
         channelPage: pageOf(header.channelNavigationEndpoint) || pageOf(get(header, 'channelTitleText', 'runs', 0, 'navigationEndpoint')),
         avatar: picture(header.channelThumbnail, 0, 48), subscribe: subscribeOf(get(o, 'subscribeButtonRenderer', 'subscribeButtonRenderer')),
         like: null, comments: '', commentCount: '', commentsVia: 'next', remix: null, notInterested: null, link: linkOf(o, own),
         facts: [], description: '', loop: reply && reply.loopBehavior !== 'REEL_LOOP_BEHAVIOR_SINGLE_PLAY',
+        ai: get(badge, 'icon', 'iconType') === 'INFO' ? text(get(badge, 'label')) : '',
         next: reply && reply.sequenceContinuation || '' };
     (get(o, 'buttonBar', 'reelActionBarViewModel', 'buttonViewModels') || []).forEach(function (b: any) {
         var model = get(b, 'reelActionBarButtonViewModel', 'buttonViewModel') || {};
@@ -120,6 +136,7 @@ export function reelOf(reply: any, id: string): Reel {
         var body = item.expandableVideoDescriptionBodyRenderer;
         if (head) {
             reel.title = reel.title || text(head.title);
+            reel.channel = text(head.channel);
             reel.facts = (head.factoid || []).map(function (f: any) {
                 return { value: text(get(f, 'factoidRenderer', 'value')), label: text(get(f, 'factoidRenderer', 'label')) };
             }).filter(function (f: { value: string }) { return f.value; });

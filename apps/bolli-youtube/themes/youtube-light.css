@@ -410,6 +410,7 @@ html, body { background: #fff }
 .by-shorts-state { color: #f1f1f1 }
 .by-shorts-item { color: #0f0f0f }
 .by-shorts-age { color: #606060 }
+.by-shorts-badge { background: rgba(0, 0, 0, 0.05); color: #606060 }
 .by-shorts-item--focused .by-shorts-age { color: #9f9f9f }
 .by-shorts-avatar { background: rgba(0, 0, 0, 0.104) }
 .by-shorts-button { color: #0f0f0f }
@@ -553,6 +554,7 @@ html, body { background: #fff }
 .by-sb--filler { background: #7300ff }
 .by-chapter-gap { background: rgba(15, 15, 15, .9) }
 .by-paid { border-left: 3px solid #3ea6ff; background: rgba(15, 15, 15, .85); color: #f1f1f1 }
+.by-paid-row .by-paid { background: #060606 }
 .by-upnext { background: rgba(15, 15, 15, .92); box-shadow: 0 8px 32px rgba(0, 0, 0, .6); color: #f1f1f1 }
 .by-upnext-label { color: #aaa }
 .by-upnext-img { background: #212121 }

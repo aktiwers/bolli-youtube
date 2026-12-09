@@ -35,6 +35,9 @@ export class Pipeline {
     length = 0;
     /** The pace its media's times are told at (pace.ts; 1: normal) */
     pace = 1;
+    /** Where the length was lowered to the picture's end, the sound past it (s; -1 none), until the stream's end is
+     * asked again (engine.ts evenEnds: a TV that kept the sound past it is not asked again) */
+    cutAt = -1;
 
     constructor(public video: HTMLVideoElement, public source: MediaSource, public kinds: string[], public url: string) {}
 }

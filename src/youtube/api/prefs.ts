@@ -325,6 +325,19 @@ export interface Prefs {
     dearrow: string;
     /** DeArrow's options: 'thumbnails', 'frames' (a random frame where none was chosen), 'tidy' (titles tidied) */
     dearrowOptions: string[];
+    /** AiSList (api/aislist.ts): what becomes of videos of channels on its blocklist and of the viewer's own AI channels
+     * (aiChannels), of channels on its warn list, and of videos YouTube labelled made with AI: '' nothing, 'mark' (an
+     * AI chip on their tiles, a badge on the Short), 'hide' (gone from the screens of many channels' tiles, a Short
+     * skipped; marked elsewhere) */
+    aiList: string;
+    aiMaybe: string;
+    aiLabel: string;
+    /** AiSList's settings hide in Subscriptions too (else they mark there) */
+    aiInSubs: boolean;
+    /** The viewer's own AI channels and the channels never hidden nor marked by AiSList's settings, by their names (a
+     * tile's menu) */
+    aiChannels: string[];
+    aiNever: string[];
     /** The Search keyboard's languages picked lately, the one in use first (ui/keyboard-languages.ts; none: the TV's) */
     keyboardRecent: string[];
     /** The colours set lately in Settings › Theme › Colours, the last first, five at most (#rrggbb; views/colour-page.ts) */
@@ -487,7 +500,7 @@ var BANNERS = ['video', 'cover', 'black'];
 var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, protectedBest: false, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], autoHide: [], autoHideLeft: 16, autoHideTop: 16, captions: '', captionsPerChannel: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, relatedHidden: false, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
     listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', videoClock: 'off', chaptersPause: false, keyboard: 'app', songScreen: 'drift', songBackground: 'blur', songStill: true, shortsRing: 'fades', shortsGlow: false, jumpOn: 'press', quickJumps: true, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
-    progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '',
+    progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '', aiList: '', aiMaybe: '', aiLabel: '', aiInSubs: false, aiChannels: [], aiNever: [],
     dearrowOptions: ['thumbnails', 'frames', 'tidy'], keyboardRecent: [], colourRecent: [], shortcuts: SHORTCUTS,
     screenOff: 'iris', castWakes: false, screenWake: 'any', versionCheck: 'notify',
     filterShorter: 0, filterLonger: 0, hideHome: [], hideSubs: [], hideSearch: [], hideChannel: [], hideLater: [], hideRelated: [], homeRows: [], hiddenRows: [],

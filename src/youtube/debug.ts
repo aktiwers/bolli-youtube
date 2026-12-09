@@ -24,6 +24,7 @@ import { soundNow, soundOffset, soundStats } from './player/sound.js';
 import { lowestBitrate, mayBeStill, measureStill, stillSheet } from './player/still-cover.js';
 import { TvApp } from './player/tv-app.js';
 import { toast } from './ui/toast.js';
+import { checkList, listFrom, noteLabel } from './api/aislist.js';
 
 /** What the hooks reach in the app (main.ts): playing a tile's video, a section shown as the rail does (focused), a
  * page opened as its tile does, the visible screen and its focused tile, and the players */
@@ -50,6 +51,14 @@ export function debugHooks(app: DebugApp): void {
     debug.play = function (id: string, t?: number): void {
         app.play({ id: id, title: id, channel: '', length: '', info: '', start: t });
     };
+    // aislistFrom(base): AiSList's list asked from base (a folder's address ending in /) from now on; aislistCheck():
+    // looks for a newer one at once, true in __bolli.reply where one was taken (api/aislist.ts)
+    debug.aislistFrom = listFrom;
+    debug.aislistCheck = function (): void {
+        toReply(checkList(Date.now()));
+    };
+    // aiLabelled(id): video id counted from now on as YouTube labels it made with AI (kept as an opened one's is)
+    debug.aiLabelled = noteLabel;
     // liveAsOver(on): live streams asked for from now on play as one that has ended does (api/streams.ts)
     debug.liveAsOver = takeLiveAsOver;
     // asTv(on): in LG's simulator, this browser's Media Source taken at its word as a TV's (AV1 where it says yes)

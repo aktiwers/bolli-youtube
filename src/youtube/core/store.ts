@@ -28,12 +28,34 @@ var copy: Copy | null = null;
 var token = '';
 
 export function load<T>(key: string): T | null {
+    var raw = loadRaw(key);
     try {
-        var raw = window.localStorage.getItem(PREFIX + key);
         return raw ? (JSON.parse(raw) as T) : null;
     } catch (e) {
         return null;
     }
+}
+
+/** A text kept under key as it is (save's JSON would grow a packed text a quarter and parse it again: api/aislist.ts);
+ * null where none is */
+export function loadRaw(key: string): string | null {
+    try {
+        return window.localStorage.getItem(PREFIX + key);
+    } catch (e) {
+        return null;
+    }
+}
+
+/** Keeps text under key as it is (loadRaw); false when the storage did not take it. Not for what is in the copy */
+export function saveRaw(key: string, text: string): boolean {
+    try {
+        window.localStorage.setItem(PREFIX + key, text);
+    } catch (e) {
+        // (the key's kind alone: what follows its second dot is an account's own mark)
+        refused = refused || key.split('.').slice(0, 2).join('.');
+        return false;
+    }
+    return true;
 }
 
 /** The first key the storage did not take in this run of the app ('': it took every one) */
@@ -44,13 +66,13 @@ export function storageRefused(): string {
 
 /** Keeps value under key; false when the storage did not take it (full or disabled) */
 export function save(key: string, value: unknown): boolean {
-    var raw = '';
+    var raw: string;
     try {
         raw = JSON.stringify(value);
-        window.localStorage.setItem(PREFIX + key, raw);
     } catch (e) {
-        // (the key's kind alone: what follows its second dot is an account's own mark)
-        refused = refused || key.split('.').slice(0, 2).join('.');
+        return false;
+    }
+    if (!saveRaw(key, raw)) {
         return false;
     }
     copied(PREFIX + key, raw);

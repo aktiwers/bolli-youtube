@@ -11,8 +11,13 @@
 // Filters on/off shortcut turns them all off for the run (not stored). Rows of
 // Shorts (api/feed.ts Shelf.shorts) show only where Settings › Filters › Shorts
 // says (by default nowhere: the rows as without them), whatever that shortcut
-// does: they have a setting and a shortcut of their own.
+// does: they have a setting and a shortcut of their own. Settings › Add-ons › AiSList hides videos made with AI in
+// the same pass (api/aislist.ts: by their channels' names on AiSList's lists and the viewer's own, by YouTube's label
+// kept for their ids), where channels hidden apply (Subscriptions by its own setting); its marks are drawn with the
+// tiles.
 
+import { aiAction, aiVersion, AiWhy, aiWhy, countHidden } from './aislist.js';
+import { tr } from '../core/i18n.js';
 import { Shelf, Video } from './feed.js';
 import { dearrowTitle } from './dearrow.js';
 import { Prefs, prefs, setPref } from './prefs.js';
@@ -86,6 +91,8 @@ export function toggleFilters(): boolean {
 export interface FilterStamp {
     off: boolean;
     kinds: unknown;
+    /** What counts as made with AI (api/aislist.ts aiVersion: a list came, a label) */
+    ai: number;
     /** The values of the screen's stamped settings (stampedOn) */
     values: unknown[];
 }
@@ -97,7 +104,8 @@ var STAMPED: { [screen: string]: (keyof Prefs)[] } = {};
 function stampedOn(screen: FilterScreen | ''): (keyof Prefs)[] {
     var names = STAMPED[screen];
     if (!names) {
-        names = STAMPED[screen] = ['shorts', 'shortsOn'];
+        // (AiSList's settings on every screen: those that hide nothing still mark, aiMark)
+        names = STAMPED[screen] = ['shorts', 'shortsOn', 'aiList', 'aiMaybe', 'aiLabel', 'aiChannels', 'aiNever'];
         if (!screen) {
             return names;
         }
@@ -109,7 +117,7 @@ function stampedOn(screen: FilterScreen | ''): (keyof Prefs)[] {
             names.push('hiddenChannels');
         }
         if (screen === 'subs') {
-            names.push('hiddenChannelsInSubs');
+            names.push('hiddenChannelsInSubs', 'aiInSubs');
         }
         if (screen !== 'later') {
             names.push('keywords', 'keywordsIn');
@@ -121,14 +129,14 @@ function stampedOn(screen: FilterScreen | ''): (keyof Prefs)[] {
 /** screen's filters as they are now (made at a draw) */
 export function filterStamp(screen: FilterScreen | ''): FilterStamp {
     var p = prefs();
-    return { off: off, kinds: p[KINDS_OF[screen]], values: stampedOn(screen).map(function (n) { return p[n]; }) };
+    return { off: off, kinds: p[KINDS_OF[screen]], ai: aiVersion(), values: stampedOn(screen).map(function (n) { return p[n]; }) };
 }
 
 /** Whether screen's filters are still those of stamp (asked as a screen shows, at every key in the sidebar: nothing
  * made. A setting changed is a new list: prefs.ts setPref) */
 export function stampHolds(screen: FilterScreen | '', stamp: FilterStamp | null): boolean {
     var p = prefs();
-    if (!stamp || stamp.off !== off || stamp.kinds !== p[KINDS_OF[screen]]) {
+    if (!stamp || stamp.off !== off || stamp.kinds !== p[KINDS_OF[screen]] || stamp.ai !== aiVersion()) {
         return false;
     }
     var names = stampedOn(screen);
@@ -177,6 +185,8 @@ interface Rule {
     /** The keywords matched in titles, in channel names ([] none) */
     titleWords: string[];
     channelWords: string[];
+    /** AiSList's settings hide here */
+    ai: boolean;
 }
 
 /** No keywords, no channels */
@@ -209,8 +219,9 @@ function ruleOf(screen: FilterScreen | '' | undefined): Rule | null {
     var channels = hidesChannels(screen) ? p.hiddenChannels : NO_WORDS;
     var titleWords = wordsOf(p, screen, 'titles');
     var channelWords = manyChannels(screen) ? wordsOf(p, screen, 'channels') : NO_WORDS;
-    return kinds.length || p.filterShorter || p.filterLonger || channels.length || titleWords.length || channelWords.length ? { kinds: kinds,
-        shorter: p.filterShorter, longer: p.filterLonger, channels: channels, titleWords: titleWords, channelWords: channelWords } : null;
+    var ai = (p.aiList === 'hide' || p.aiMaybe === 'hide' || p.aiLabel === 'hide') && manyChannels(screen) && (screen !== 'subs' || p.aiInSubs);
+    return kinds.length || p.filterShorter || p.filterLonger || channels.length || titleWords.length || channelWords.length || ai ? { kinds: kinds,
+        shorter: p.filterShorter, longer: p.filterLonger, channels: channels, titleWords: titleWords, channelWords: channelWords, ai: ai } : null;
 }
 
 /** Whether text (lower-cased) has one of words in it */
@@ -237,6 +248,26 @@ export function channelOf(v: Video): string {
     return cut > 0 ? v.channel.slice(0, cut) : v.channel;
 }
 
+/** Why video's tile is marked made with AI by Settings › Add-ons › AiSList ('' not): where a setting marks it, or hides
+ * it on a screen that does not (one channel's, Watch later, Subscriptions by its setting: those it hides there are not
+ * drawn) */
+export function aiMark(v: Video): AiWhy {
+    return aiActs(v.id, channelOf(v), '');
+}
+
+/** Why a video (its id, its channel's name and id: either may be '') counts as made with AI where a setting of
+ * Settings › Add-ons › AiSList hides or marks it, with the filters on ('' not: the Shorts screen's, and aiMark) */
+export function aiActs(video: string, channel: string, channelId: string): AiWhy {
+    var p = prefs();
+    // (aiWhy names only what a setting is on for)
+    return off || !p.aiList && !p.aiMaybe && !p.aiLabel ? '' : aiWhy(video, channel, channelId);
+}
+
+/** The word a tile's chip or a Short's badge says for why ('' none): "AI", "AI?" for AiSList's warn list */
+export function aiWord(why: AiWhy): string {
+    return !why ? '' : why === 'maybe' ? tr('AI?') : tr('AI');
+}
+
 /** Whether rule hides video. Lengths only where one is known (live and upcoming tiles have none, a page's is a count) */
 function hides(rule: Rule, v: Video): boolean {
     for (var i = 0; i < rule.kinds.length; i++) {
@@ -244,9 +275,13 @@ function hides(rule: Rule, v: Video): boolean {
             return true;
         }
     }
-    var channel = rule.channels.length || rule.channelWords.length ? channelOf(v) : '';
+    var channel = rule.channels.length || rule.channelWords.length || rule.ai ? channelOf(v) : '';
     if (channel && (rule.channels.length && rule.channels.indexOf(channel) >= 0 || rule.channelWords.length && hasWord(rule.channelWords,
         channel.toLowerCase()))) {
+        return true;
+    }
+    if (rule.ai && aiAction(aiWhy(v.id, channel, '')) === 'hide') {
+        countHidden(v.id);
         return true;
     }
     // (YouTube's title, and DeArrow's where the tile shows that one)

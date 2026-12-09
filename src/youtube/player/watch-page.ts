@@ -200,8 +200,9 @@ export class WatchPage {
     private gen = 0;
     private hideTimer = 0;
     private restTimer = 0;
-    /** YouTube's "Includes paid promotion" under the title (hidden: none) */
+    /** YouTube's "Includes paid promotion" and its AI label under the title (hidden: none) */
     private paid: HTMLElement;
+    private ai: HTMLElement;
 
     /** before: its place in parent (else last) */
     constructor(parent: HTMLElement, private video: HTMLVideoElement, private actions: WatchActions, before?: Node) {
@@ -216,7 +217,8 @@ export class WatchPage {
         this.meta = h('div', 'by-watch-meta');
         top.appendChild(this.title);
         top.appendChild(this.meta);
-        this.paid = top.appendChild(paidChip()) as HTMLElement;
+        this.paid = top.appendChild(noticeChip('paid')) as HTMLElement;
+        this.ai = top.appendChild(noticeChip('info')) as HTMLElement;
         this.body.appendChild(top);
         var controls = h('div', 'by-watch-controls');
         var times = h('div', 'by-watch-times');
@@ -435,12 +437,13 @@ export class WatchPage {
         this.stack.setRows([]);
         this.marks.draw([], [], 0);
         this.setPaid('');
+        setNotice(this.ai, '');
         setSrc(this.avatar, '');
     }
 
     /** YouTube's notice that the video includes paid promotion ('' none) */
     setPaid(text: string): void {
-        setPaid(this.paid, text);
+        setNotice(this.paid, text);
     }
 
     /** The video's title (DeArrow's where it has one) */
@@ -488,6 +491,7 @@ export class WatchPage {
             setText(this.title, dearrowTitle(this.id, info.title));
         }
         this.channel = info.channel || this.channel;
+        setNotice(this.ai, info.ai ? info.ai.text : '');
         this.drawMeta();
         this.describeAnew();
         this.askDislikes();
@@ -1179,17 +1183,19 @@ export class WatchPage {
     }
 }
 
-/** YouTube's "Includes paid promotion" chip (icon, text via setPaid), hidden until it has text */
-export function paidChip(): HTMLElement {
-    var el = h('div', 'by-paid');
-    el.appendChild(icon('paid', 'by-paid-icon'));
+/** A chip of YouTube's notices about a video, as its TV app draws them (its icon name, its words via setNotice): "Includes
+ * paid promotion" (paid), its AI label (info). Without words it takes no room, so a chip beside it stands where it would;
+ * one hidden for a while (setShown) keeps its room, so the other does not move then */
+export function noticeChip(name: string): HTMLElement {
+    var el = h('div', 'by-paid by-paid--none');
+    el.appendChild(icon(name, 'by-paid-icon'));
     el.appendChild(h('span', ''));
-    setShown(el, false);
     return el;
 }
 
-/** Sets a paid chip's text and shows it ('' hides it) */
-export function setPaid(chip: HTMLElement, text: string): void {
+/** Sets a notice chip's words and shows it ('' hides it) */
+export function setNotice(chip: HTMLElement, text: string): void {
     setText(chip.lastChild as HTMLElement, text);
-    setShown(chip, !!text);
+    toggleClass(chip, 'by-paid--none', !text);
+    setShown(chip, true);
 }

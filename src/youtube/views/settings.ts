@@ -29,6 +29,8 @@ import { keysState } from '../player/keys.js';
 import { noted } from '../core/problems.js';
 import { storageRefused } from '../core/store.js';
 import { dayMonth, localClock } from '../core/time.js';
+import { aiDue, hiddenTotal, listMeta } from '../api/aislist.js';
+import { shortCount } from '../api/dislikes.js';
 import { View } from '../core/view.js';
 import { AccountGroup, AccountSetting, historySettings } from '../api/account-settings.js';
 import { Ask } from '../api/feed.js';
@@ -523,7 +525,7 @@ function hideOn(label: string, summary: string, name: ListPref): Setting {
 }
 
 /** The prefs that are lists of names the viewer added (Settings › Filters) */
-type NamesPref = 'hiddenRows' | 'hiddenChannels' | 'keywords';
+type NamesPref = 'hiddenRows' | 'hiddenChannels' | 'keywords' | 'aiChannels' | 'aiNever';
 
 /** The line that adds a name (a keyword typed) */
 var ADD_NAME = -1;
@@ -609,6 +611,56 @@ function hiddenChannels(): Setting {
         summary: tr('Channels whose videos are hidden on Home, in search results and related videos. Hold OK on a video to hide its channel.'),
         picture: pic('clear_watch_history'), name: 'hiddenChannels', note: tr('OK shows videos from this channel again'), none: tr('No channels hidden'),
         noneNote: tr('hold OK on a video: Hide videos from its channel') });
+}
+
+/** What AiSList's settings do with a kind of video made with AI (prefs.ts aiList, aiMaybe, aiLabel) */
+function aiChoices(): Choice[] {
+    return [
+        { value: '', name: tr('Off'), note: tr('shown as YouTube shows them') },
+        { value: 'mark', name: tr('Marked'), note: tr('an AI chip on their tiles, a badge on the Short') },
+        { value: 'hide', name: tr('Hidden'), note: tr('gone from Home, search results and related videos, a Short skipped; marked where only one channel shows') }
+    ];
+}
+
+/** Settings › Add-ons › AiSList (api/aislist.ts): its two lists and YouTube's label, Subscriptions, the viewer's own
+ * AI channels and those always shown, and what the list is (its lines read-only: choices not to be chosen) */
+function aislist(): Setting[] {
+    var picture = 'aislist.png';
+    var line = function (name: string, note: string): Choice { return { value: name, name: name, note: note, off: true }; };
+    return [
+        pref(tr('AI channels'), tr('Videos from channels AiSList\'s reviewers found make AI videos, and from the channels you marked as AI channels'),
+            picture, 'aiList', aiChoices(), aiDue),
+        pref(tr('Maybe AI'), tr('Videos from channels on AiSList\'s warn list: when in doubt, its reviewers put a channel there'), picture, 'aiMaybe',
+            aiChoices(), aiDue),
+        pref(tr('YouTube\'s AI label'), tr('Videos YouTube labels as made with AI: known once one was opened in Bolli, a Short as it comes'), picture,
+            'aiLabel', aiChoices()),
+        pref(tr('In Subscriptions'), tr('Whether these settings hide videos in Subscriptions too'), picture, 'aiInSubs',
+            onOff(tr('hidden there too'), tr('only marked there'))),
+        namesList({ label: tr('Your AI channels'), summary: tr('Channels you marked as AI channels: as AiSList\'s, by AI channels. Hold OK on a video to mark its channel.'),
+            picture: picture, name: 'aiChannels', note: tr('OK takes it off your AI channels'), none: tr('No AI channels of your own'),
+            noneNote: tr('hold OK on a video: Mark its channel as an AI channel') }),
+        namesList({ label: tr('Always shown'), summary: tr('Channels never hidden nor marked by these settings, whatever AiSList says. Hold OK on a marked video to add its channel.'),
+            picture: picture, name: 'aiNever', note: tr('OK lets these settings hide or mark it again'), none: tr('No channels always shown'),
+            noneNote: tr('hold OK on a marked video: Always show videos from its channel') }),
+        { label: tr('About AiSList'), summary: tr('AiSList is a list of YouTube channels that make AI videos: anyone can propose one with a video as evidence, and its reviewers decide.'),
+            picture: picture, unset: tr('The list and where it comes from'), choices: {
+                list: function () {
+                    var m = listMeta();
+                    var p = prefs();
+                    var at = m ? m.built * 1000 : 0;
+                    return [
+                        m ? line(tr('{1} AI channels', shortCount(m.block)),
+                            tr('the list of {1}, looked for every hour while AI channels or Maybe AI is on', dayMonth(at) + ' ' + localClock(at))) :
+                            line(tr('No list yet'), p.aiList || p.aiMaybe ? tr('it is on its way') : tr('fetched once AI channels or Maybe AI is on')),
+                        m ? line(tr('{1} maybe AI', shortCount(m.warn)), tr('on AiSList\'s warn list')) : null,
+                        line(tr('Videos hidden: {1}', shortCount(hiddenTotal())), tr('on this TV')),
+                        line('AiSList', tr('by the AiSList contributors (github.com/Override92/AiSList), CC BY-NC 4.0; its lists made into hashes for Bolli'))
+                    ].filter(function (c) { return !!c; }) as Choice[];
+                },
+                isSet: function () { return false; },
+                choose: function () { return undefined; }
+            } }
+    ];
 }
 
 /** Keywords: the first line types one (on the text page: type), OK on one shows what it hid again */
@@ -1420,6 +1472,8 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                 pref(tr('Dislike counts'), tr('How many dislike a video, on its watch page beside the likes, as Return YouTube Dislike estimates them'),
                     'dislikes.png', 'dislikes', onOff(tr('asked of returnyoutubedislike.com for each video whose watch page you open'), tr('no count')))
             ]),
+            // (its picture drawn for the app: AiSList has no logo of its own)
+            group('AiSList', aislist()),
             group(tr('Screen off'), [
                 // Choosing one shows it; its picture drawn for the app, as Most replayed's
                 pref(tr('Screen off'), tr('How the screen goes black while the sound plays on: the Screen off shortcut (Settings › Remote) or the player\'s settings.'),
@@ -1473,6 +1527,7 @@ function about(): Setting {
             where ? tr('On {1}', where) : '',
             tr('Source code: {1}', 'github.com/aktiwers/bolli-youtube'),
             tr('With SponsorBlock, DeArrow, Return YouTube Dislike and the Roboto font (Apache License 2.0)'),
+            tr('AiSList\'s lists by the AiSList contributors (CC BY-NC 4.0)'),
             // (Android's own player, in its APK alone)
             android() ? tr('The video player with AndroidX Media3 and OkHttp (Apache License 2.0)') : '',
             tr('The fonts Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1)'),

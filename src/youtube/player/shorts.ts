@@ -31,6 +31,8 @@ import { tr } from '../core/i18n.js';
 import { KEY, ownPress } from '../core/keys.js';
 import { takesPointer } from '../core/pointer.js';
 import { Page, thumbnail, toastOf, Video } from '../api/feed.js';
+import { aiAction, AiWhy } from '../api/aislist.js';
+import { aiActs, aiWord } from '../api/filters.js';
 import { prefs } from '../api/prefs.js';
 import { Reel, reelItem, reelSequence, Sequence, shortOfReel } from '../api/shorts.js';
 import { run } from '../api/watch.js';
@@ -149,6 +151,9 @@ export class ShortsView {
     private pills = new Pills('by-shorts-item--focused');
     private title: HTMLElement;
     private age: HTMLElement;
+    /** YouTube's AI label over the title (Reel.ai), and its words */
+    private aiBadge: HTMLElement;
+    private aiText: HTMLElement;
     private linkText: HTMLElement;
     private avatar: HTMLImageElement;
     private handle: HTMLElement;
@@ -173,6 +178,10 @@ export class ShortsView {
     private skips = 0;
     /** A skip waits at the end for the next part (the Short showing cannot be played: retry closes where none comes) */
     private skipEnd = false;
+    /** The Short the screen was opened with (the viewer chose it: never skipped as made with AI), and one skipped as it
+     * showed for being so (taken from the list as it is left: not come back to) */
+    private chosen = '';
+    private gone = '';
     /** Their overlays as they came, by id */
     private reels: { [id: string]: Reel } = {};
     /** The first Short's overlay on its way (the sequence waits for it: its token, the sidebar's first Short) */
@@ -274,7 +283,12 @@ export class ShortsView {
                 return {};
             });
         });
-        // (the title's text and its age under it in the title's row: one box, one focus)
+        // (the title's text and its age under it in the title's row: one box, one focus; YouTube's AI label over it, outside
+        // the box, as its TV app has it)
+        this.aiBadge = column.insertBefore(h('div', 'by-shorts-badge'), this.rowEls.title) as HTMLElement;
+        this.aiBadge.appendChild(icon('info', 'by-shorts-badge-icon'));
+        this.aiText = this.aiBadge.appendChild(h('span', '')) as HTMLElement;
+        display(this.aiBadge, false);
         this.title = this.rowEls.title.appendChild(h('div', 'by-shorts-title-text')) as HTMLElement;
         this.age = this.rowEls.title.appendChild(h('div', 'by-shorts-age')) as HTMLElement;
         this.rowEls.link.appendChild(icon('play', 'by-shorts-item-icon'));
@@ -320,6 +334,8 @@ export class ShortsView {
         this.way = 1;
         this.skips = 0;
         this.skipEnd = false;
+        this.chosen = video ? video.id : '';
+        this.gone = '';
         this.reels = {};
         // (a tile's token for the Shorts after it; none: its overlay's, else YouTube's own sequence)
         this.token = video && video.sequence || '';
@@ -635,6 +651,14 @@ export class ShortsView {
             }
             return;
         }
+        // (a Short skipped as made with AI where it showed: taken from the list as it is left, not come back to)
+        if (this.gone) {
+            if (this.list[this.at].id === this.gone) {
+                this.list.splice(this.at, 1);
+                to -= by > 0 ? 1 : 0;
+            }
+            this.gone = '';
+        }
         // (moved: a skip that waited at the end is over)
         this.skipEnd = false;
         this.closeAll();
@@ -673,12 +697,17 @@ export class ShortsView {
         this.skips = 0;
         this.skipEnd = false;
         this.glowSoon(short);
+        this.loadAhead();
+        this.more();
+    }
+
+    /** The Short next in the way the viewer goes loaded ahead, its overlay asked */
+    private loadAhead(): void {
         var next = this.list[this.at + this.way];
         if (next) {
             this.host.ahead(next);
             this.ask(next);
         }
-        this.more();
     }
 
     /** The ring round the video shown again (a key came, the screen opened); after RING_REST_MS without a key it fades,
@@ -773,10 +802,14 @@ export class ShortsView {
      * travel instead, as a key would (going up from the first: the next one down; at the end, the next part waited
      * for); false where SKIPS_MAX in a row could not be played, none moving between them (the screen then closes, so
      * an account or a line that plays none asks for no more) */
-    skip(): boolean {
+    skip(drop?: string): boolean {
         if (++this.skips > SKIPS_MAX) {
             this.skips = 0;
             return false;
+        }
+        // (drop: one skipped for good, taken from the list by the step that leaves it)
+        if (drop) {
+            this.gone = drop;
         }
         var by = this.way < 0 && this.at > 0 ? -1 : 1;
         this.skipEnd = by > 0 && this.at + 1 >= this.list.length;
@@ -836,6 +869,11 @@ export class ShortsView {
     private got(reel: Reel): void {
         this.reels[reel.id] = reel;
         this.prune();
+        // (Settings › Add-ons › AiSList: a Short made with AI that it hides goes from the way ahead before it is reached,
+        // or is skipped as it shows)
+        if (reel.id !== this.chosen && aiAction(aiOf(reel)) === 'hide' && this.dropAi(reel.id)) {
+            return;
+        }
         var short = this.current;
         if (short && short.id === reel.id) {
             this.host.setLoop(reel.id, reel.loop);
@@ -843,6 +881,25 @@ export class ShortsView {
                 this.draw();
             }
         }
+    }
+
+    /** A Short Settings › Add-ons › AiSList hides: taken from the list where it is still ahead (the next one loaded ahead
+     * in its place where it was that one), skipped where it shows; true where it went */
+    private dropAi(id: string): boolean {
+        var short = this.current;
+        if (short && short.id === id) {
+            return this.skip(id);
+        }
+        for (var i = this.at + 1; i < this.list.length; i++) {
+            if (this.list[i].id === id) {
+                this.list.splice(i, 1);
+                if (i === this.at + this.way) {
+                    this.loadAhead();
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Lets go of overlays far from the one shown */
@@ -968,6 +1025,10 @@ export class ShortsView {
         var age = reel ? reel.age : '';
         setText(this.age, age);
         display(this.age, !!age);
+        // (YouTube's label, else Settings › Add-ons › AiSList's mark: "AI", "AI?" for its warn list)
+        var ai = reel ? reel.ai || aiWord(aiOf(reel)) : '';
+        setText(this.aiText, ai);
+        display(this.aiBadge, !!ai);
         setText(this.linkText, reel && reel.link ? reel.link.title : '');
         setSrc(this.avatar, reel ? reel.avatar : '');
         setText(this.handle, reel && reel.handle || short && short.channel || '');
@@ -1191,4 +1252,10 @@ function display(el: HTMLElement, on: boolean): void {
     if (el.style.display !== to) {
         el.style.display = to;
     }
+}
+
+/** Why reel counts as made with AI where a setting hides or marks it, the filters on (api/filters.ts: by its id, its
+ * channel's name and id) */
+function aiOf(reel: Reel): AiWhy {
+    return aiActs(reel.id, reel.channel, reel.channelPage ? reel.channelPage.browseId : '');
 }

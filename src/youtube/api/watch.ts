@@ -6,6 +6,7 @@
 // the save-to-playlist list says whether the video is in each. The buttons send
 // the commands YouTube's reply gives for them (run()), as its TV app does.
 
+import { noteLabel } from './aislist.js';
 import { knownAvatar, noteAvatar } from './avatars.js';
 import { all, commandsOf, first, get, nextOf, Page, pageOf, picture, rowsOf, text, Video } from './feed.js';
 import { forgetKept, Keeper } from './kept-pages.js';
@@ -49,6 +50,9 @@ export interface WatchInfo {
     description: string;
     /** YouTube's boxes under the description, in its order (empty: none) */
     notes: WatchNote[];
+    /** YouTube's AI label (aiOf): its word ("AI", in the language asked) and how long its player shows it at the start
+     * (ms); absent: none */
+    ai?: { text: string; ms: number };
 }
 
 /** A box under a video's description, named and worded by YouTube: its AI summary (under: its caution), how the video
@@ -196,6 +200,10 @@ export function watchInfo(id: string): Promise<WatchInfo> {
     // Kept as the worker's JSON: each caller parses its own copy once
     return infos.getJson(keyOf(id), function () { return offThreadJson(nextText(id), 'watch', watchInfoOf); }).then(function (info) {
         noteAvatar(info.channel, info.avatar);
+        // (YouTube's AI label kept for its tile: Settings › Add-ons › AiSList hides or marks such videos)
+        if (info.ai) {
+            noteLabel(id);
+        }
         return info;
     });
 }
@@ -399,10 +407,29 @@ export function watchInfoOf(reply: any): WatchInfo {
     if (queue) {
         info.queue = queue;
     }
+    var ai = aiOf(reply);
+    if (ai) {
+        info.ai = ai;
+    }
     if (shorts.length) {
         info.shorts = shorts;
     }
     return info;
+}
+
+/** The part of the description panel YouTube's AI label opens at ("How this was made") */
+var MADE_SECTION = 'how-this-was-made-section-item-section';
+
+/** YouTube's AI label, the notice its TV app shows over the picture at a video's start ("AI" with an info icon, for
+ * 10 s): the /next reply's player disclosure that opens the description at "How this was made" (that part's id says it
+ * in every language; the same notice kind names paid promotion); null: none. Seen 2026-12-09 on a Short and a film made
+ * with AI, absent on videos without the label */
+function aiOf(reply: any): WatchInfo['ai'] | null {
+    var notice = get(reply, 'playerOverlays', 'playerOverlayRenderer', 'playerDisclosure', 'paidContentOverlayRenderer');
+    var word = text(get(notice, 'text'));
+    var opens = get(notice, 'navigationEndpoint', 'showEngagementPanelEndpoint', 'engagementPanelExtras', 'sectionListEngagementPanelExtras',
+        'scrollToItemSectionIdentifier');
+    return word && opens === MADE_SECTION ? { text: word, ms: +notice.durationMs || 10000 } : null;
 }
 
 /** The boxes under a description: YouTube's AI summary (its paragraphs) and how the video was made, each only with a

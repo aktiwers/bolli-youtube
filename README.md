@@ -26,6 +26,7 @@ Bolli YouTube is not made by or connected to YouTube or Google. You sign in with
 - YouTube's "Most replayed" graph over the progress bar
 - Dislike counts are back, from [Return YouTube Dislike](https://returnyoutubedislike.com)
 - Titles and thumbnails without clickbait from [DeArrow](https://dearrow.ajay.app), if you turn it on in Settings
+- Videos made with AI hidden or marked, from [AiSList](https://github.com/Override92/AiSList) and YouTube's own AI label, if you turn it on in Settings
 - Ad block
 - Previews when you rest on a video
 - Search with YouTube's suggestions and its keyboard in 28 languages, and voice search on Android TV (the microphone, or the remote's search key)
@@ -111,6 +112,7 @@ That gives you the app in `apps/bolli-youtube`.
 - [SponsorBlock](https://sponsor.ajay.app): the segments its users mark.
 - [DeArrow](https://dearrow.ajay.app): the titles and thumbnails its users submit (CC BY-NC-SA 4.0). Its logo is based on [Twemoji](https://github.com/twitter/twemoji) (CC-BY 4.0).
 - [Return YouTube Dislike](https://returnyoutubedislike.com): the dislike counts.
+- [AiSList](https://github.com/Override92/AiSList): its lists of channels that make AI videos, by the AiSList contributors (CC BY-NC 4.0).
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [NewPipe](https://github.com/TeamNewPipe/NewPipeExtractor): the YouTube client the player asks for streams.
 - [AndroidX Media3](https://github.com/androidx/media) and [OkHttp](https://github.com/square/okhttp) (Apache 2.0): Android's own video player and its connections, which the Android app plays videos with.
 - Fonts: Roboto (Apache 2.0); Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1). QR codes: [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase (MIT).

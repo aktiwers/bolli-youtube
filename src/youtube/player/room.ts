@@ -7,7 +7,8 @@
 // good; the 2017 C7 had a room of 73 MB kept, by what is not known). A decoder failure with much held that does not come again under half of it
 // (own-player.ts roomAnew: tried for that video; once it plays on 30 s, roomPassed) holds for the rest of the run and
 // is never kept (the owner's word, 2026-12-06: a decoder failure is no measure of the buffer, and two of them must not
-// halve a big TV's loading for good). Nothing learned, nothing changes: the engines load as they always have. A TV
+// halve a big TV's loading for good). Nothing learned, nothing changes: the engines load as they always have, but on
+// webOS 1-2, whose buffers are small, from OLD_ROOM_MB on (issue #19). A TV
 // with room for SABR_AHEAD_MB, BEHIND_MB and the margin (70 MB; the 2017 C7 refuses at 88-91) loads as before even
 // with its room learned. What a buffer holds is counted erring high (bufferedMb), so a room is never learned too small.
 // Why: a viewer's 2017 HD LG (32LJ600B, webOS 3.9) paused and reloaded every video about 32 s in, and played on by
@@ -37,13 +38,19 @@ var learned: number | null = null;
 var thisRun = 0;
 var trial = 0;
 
+/** webOS TV 1.x-2.x's room from the start (megabytes; issue #19): the reporter's 2014 webOS 1.4 TV refused an append
+ * right after a jump (SyntaxError, its old WebKit's word for a full buffer: 0.1.396 makes room then and learns the
+ * room for the run, the net under this) and failed or froze with about 23-30 MB held, while the engines load up to 48
+ * MB ahead and 16 behind, sized on the 2017 C7's 88-91. So these TVs load what fits them from their first video on:
+ * 12 ahead (at least ALWAYS_AHEAD_S), 6 behind, 6 kept free. Old engines alone (core/platform.ts oldEngine): webOS 3
+ * and later and Android tell a full buffer as QuotaExceededError and load as before */
+export var OLD_ROOM_MB = 24;
+
 /** The video buffer's room in force (megabytes; 0: as much as the engines load) */
 export function roomMb(): number {
-    if (trial) {
-        return trial;
-    }
     var kept = learnedMb();
-    return kept && thisRun ? Math.min(kept, thisRun) : kept || thisRun;
+    var room = trial || (kept && thisRun ? Math.min(kept, thisRun) : kept || thisRun);
+    return oldEngine() ? Math.min(room || OLD_ROOM_MB, OLD_ROOM_MB) : room;
 }
 
 /** The least room that changes nothing in what the engines load: SABR's megabytes ahead, BEHIND_MB behind and the
@@ -130,7 +137,8 @@ export function learnRoom(mb: number, why: string): void {
     }
     var room = Math.max(LEAST_MB, Math.round(mb));
     var kept = learnedMb();
-    if (kept && kept <= room) {
+    // (on webOS 1-2 none of OLD_ROOM_MB or more: it changes nothing, and is not told as less loaded)
+    if (kept && kept <= room || oldEngine() && room >= OLD_ROOM_MB) {
         return;
     }
     learned = room;
@@ -150,7 +158,7 @@ export function learnRoomForRun(mb: number, why: string): void {
     }
     var room = Math.max(LEAST_MB, Math.round(mb));
     var kept = learnedMb();
-    if (kept && kept <= room || thisRun && thisRun <= room) {
+    if (kept && kept <= room || thisRun && thisRun <= room || oldEngine() && room >= OLD_ROOM_MB) {
         return;
     }
     thisRun = room;

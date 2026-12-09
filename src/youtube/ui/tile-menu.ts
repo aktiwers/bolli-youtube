@@ -28,12 +28,16 @@ export interface TileMenuActions {
     hideRow?: { name: string; hide: () => void };
     /** The tile's channel (its name) on a filtered screen but its own page: its menu ends with Hide videos from it */
     hideChannel?: { name: string; hide: () => void };
+    /** The tile's channel (its name) while Settings › Add-ons › AiSList is on: its menu ends with Mark as an AI channel,
+     * or, one counted as made with AI (listed), Always show it */
+    aiChannel?: { name: string; listed: boolean; act: () => void };
 }
 
 /** Opens the video's menu in the panel ("Loading" until YouTube replies) */
 export function openTileMenu(panel: SidePanel, video: Video, actions: TileMenuActions): void {
     var hide = actions.hideRow;
     var channel = actions.hideChannel;
+    var ai = actions.aiChannel;
     panel.openAsked(dearrowTitle(video.id, video.title) || tr('Video'), tileMenu(video), function (items) {
         var lines: PanelLine[] = items.map(function (item) {
             // (what YouTube asks about first, Don't recommend channel: its question, read once)
@@ -45,6 +49,9 @@ export function openTileMenu(panel: SidePanel, video: Video, actions: TileMenuAc
         }
         if (channel) {
             lines.push({ label: tr('Hide videos from {1}', channel.name), action: channel.hide });
+        }
+        if (ai) {
+            lines.push({ label: ai.listed ? tr('Always show videos from {1}', ai.name) : tr('Mark {1} as an AI channel', ai.name), action: ai.act });
         }
         return lines;
     }, tr('the menu'));

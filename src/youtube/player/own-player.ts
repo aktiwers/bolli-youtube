@@ -89,7 +89,7 @@ import { CountedVideo, frameCounts, noteFlat, StatsBox } from './stats-box.js';
 import { stillCover } from './still-cover.js';
 import { UpNext } from './up-next.js';
 import { fitIn, Rect } from './video.js';
-import { paidChip, setPaid, SoundNow, WatchPage } from './watch-page.js';
+import { noticeChip, setNotice, SoundNow, WatchPage } from './watch-page.js';
 
 /** How long a prepared start (startOf) waits for SponsorBlock's segments, and a start once its streams are in (they
  * are asked at once together, so they are usually in by then) */
@@ -362,6 +362,8 @@ interface Want {
     picked?: number;
     /** YouTube's paid promotion notice was shown (only on the first start) */
     paidShown?: boolean;
+    /** Its AI label was shown or its time had passed (once, as the paid notice) */
+    aiShown?: boolean;
     /** A Short, played on the Shorts screen, which says all about it: no loading sign, no bar at its start, no details
      * asked, no Sound panel's ask, no storyboard frame, no picture (nothing over it before its own first frame) */
     shorts?: boolean;
@@ -495,9 +497,12 @@ export class OwnPlayer {
     /** YouTube's most replayed graph over the info bar's progress bar, and the video's (null: none) */
     private osdReplays: ReplayGraph;
     private replays: Replays | null = null;
-    /** YouTube's "Includes paid promotion" chip, top left for the first seconds (Streams.paid) */
+    /** YouTube's "Includes paid promotion" chip, top left for the first seconds (Streams.paid), and its AI label beside it
+     * (WatchInfo.ai) */
     private paidChip: HTMLElement;
     private paidTimer = 0;
+    private aiChip: HTMLElement;
+    private aiTimer = 0;
     private stats: StatsBox;
     /** The loading sign filling up: the channel's picture (round), and the logo (Your logo: its own shape, as the app's
      * screens' sign; made the first time it shows); filling: the one this start shows */
@@ -826,8 +831,9 @@ export class OwnPlayer {
         this.osdSeek = new SeekPreview(bar);
         this.osdReplays = new ReplayGraph(bar);
         this.chapterRow = new ChapterRow(bar.parentNode as Node);
-        this.paidChip = this.el.appendChild(paidChip()) as HTMLElement;
-        toggleClass(this.paidChip, 'by-paid--start', true);
+        var notices = this.el.appendChild(h('div', 'by-paid-row')) as HTMLElement;
+        this.paidChip = notices.appendChild(noticeChip('paid')) as HTMLElement;
+        this.aiChip = notices.appendChild(noticeChip('info')) as HTMLElement;
         this.clock = new Clock(this.el.appendChild(h('div', 'by-video-clock')) as HTMLElement, 'by-video-clock');
         this.stats = new StatsBox(this.el, this.video, function () {
             var audio = self.audioFormat();
@@ -1312,6 +1318,11 @@ export class OwnPlayer {
             toggleClass(this.poster, 'by-player-poster--round', !look.square);
         }
         this.video.muted = !sound;
+        // (webOS 1-2: a silent preview at volume 0 too, should the TV's old player take its volume before its mute: a
+        // moment of sound was heard as each preview began on a 2014 LG, issue #20; unpeek gives it back)
+        if (!sound && oldEngine()) {
+            this.video.volume = 0;
+        }
         toggleClass(this.el, 'by-player--peek', true);
         toggleClass(this.el, 'by-player--under', !!look.under);
         toggleClass(this.ring, 'by-peek-ring--on', !look.square);
@@ -1762,7 +1773,7 @@ export class OwnPlayer {
     seekTo(t: number): void {
         var w = this.window();
         t = Math.max(0, t) + w.from;
-        this.showPaid(false);
+        this.hideNotices();
         if (this.engine && this.moving) {
             this.aim(w.to > w.from ? Math.max(w.from, Math.min(w.to - 1, t)) : t, 0);
         } else if (this.want) {
@@ -1836,6 +1847,10 @@ export class OwnPlayer {
     /** Fades the preview's sound out over ms, reaching silence as it ends (down a curve: steeper at the end, as the
      * ear hears it) */
     peekFade(ms: number): void {
+        // (a silent preview has nothing to fade, and its fade would raise the volume 0 it has on webOS 1-2: peekShow)
+        if (this.video.muted) {
+            return;
+        }
         var self = this;
         var from = Date.now();
         clearInterval(this.fadeTimer);
@@ -2483,7 +2498,7 @@ export class OwnPlayer {
         clearTimeout(this.landTimer);
         var self = this;
         this.landTimer = setTimeout(function () { self.land(); }, LAND_MAX_MS) as unknown as number;
-        this.showPaid(false);
+        this.hideNotices();
         if (this.engine) {
             this.jumping = true;
             this.engine.jump(to, timeOf(this.video), past);
@@ -2590,7 +2605,7 @@ export class OwnPlayer {
         this.listPanel.close();
         this.osd.hide();
         // The watch page shows its own under the title
-        this.showPaid(false);
+        this.hideNotices();
         this.askInfo();
         this.watch.show();
         if (this.layLater()) {
@@ -4798,7 +4813,7 @@ export class OwnPlayer {
      * so before: leaveFor, leaveSoon), clear data and timers. Returns the video it played (with position and details),
      * or null. */
     private reset(keep?: boolean): Want | null {
-        this.showPaid(false);
+        this.hideNotices();
         this.upcoming = null;
         this.liveWait.hide();
         clearTimeout(this.endTimer);
@@ -5087,6 +5102,7 @@ export class OwnPlayer {
         this.watch.setInfo(info);
         this.drawParts();
         this.showChat();
+        this.startAi();
         return true;
     }
 
@@ -5939,15 +5955,38 @@ export class OwnPlayer {
     }
 
     /** Show YouTube's paid promotion notice at the start for as long as YouTube's player does (hidden by the watch
-     * page, a jump or another video) */
-    private showPaid(show: boolean): void {
-        var paid = show && this.streams ? this.streams.paid : undefined;
-        clearTimeout(this.paidTimer);
-        setPaid(this.paidChip, paid ? paid.text : '');
+     * page, a jump or another video: hideNotices) */
+    private showPaid(): void {
+        var paid = this.streams && this.streams.paid;
         if (paid) {
-            var chip = this.paidChip;
-            this.paidTimer = setTimeout(function () { setShown(chip, false); }, paid.ms) as unknown as number;
+            clearTimeout(this.paidTimer);
+            this.paidTimer = showNotice(this.paidChip, paid.text, paid.ms);
         }
+    }
+
+    /** Show YouTube's AI label as its TV app does (WatchInfo.ai): once a video, when the picture first moves with the
+     * details known or when they come while it moves, for what is left of its time counted from that first moving (none
+     * once that has passed), never over the watch page (it has its own) */
+    private startAi(): void {
+        var want = this.want;
+        var info = this.detailsNow();
+        if (!want || want.aiShown || !this.moving || !info) {
+            return;
+        }
+        want.aiShown = true;
+        var left = info.ai ? info.ai.ms - (Date.now() - this.movedAt) : 0;
+        if (info.ai && left > 0 && !this.watch.shown) {
+            clearTimeout(this.aiTimer);
+            this.aiTimer = showNotice(this.aiChip, info.ai.text, left);
+        }
+    }
+
+    /** Hides YouTube's notices over the picture */
+    private hideNotices(): void {
+        clearTimeout(this.paidTimer);
+        clearTimeout(this.aiTimer);
+        setNotice(this.paidChip, '');
+        setNotice(this.aiChip, '');
     }
 
     /** Set the subtitles (null: none); fetched once the picture moves, then drawn during playback */
@@ -6146,8 +6185,11 @@ export class OwnPlayer {
             }, FRAMES_AHEAD_MS);
             if (!want.paidShown) {
                 want.paidShown = true;
-                this.showPaid(!this.watch.shown);
+                if (!this.watch.shown) {
+                    this.showPaid();
+                }
             }
+            this.startAi();
             // What came during the start laid out in a task of its own (not one long block with this tick's work; the
             // phone told then, if that brought details); the details asked again if that failed
             var laying = this.gen;
@@ -6718,6 +6760,13 @@ function aheadStrikes(): number {
 /** Tests: hiddenAheadOk asks anew */
 export function forgetHiddenAhead(): void {
     hiddenAhead = null;
+}
+
+/** Shows a notice chip with its words for ms, then hides it keeping its room (a chip beside it stays where it is);
+ * returns the timer */
+function showNotice(chip: HTMLElement, text: string, ms: number): number {
+    setNotice(chip, text);
+    return setTimeout(function () { setShown(chip, false); }, ms) as unknown as number;
 }
 
 /** Frames the video decoded so far (-1: not told here) */

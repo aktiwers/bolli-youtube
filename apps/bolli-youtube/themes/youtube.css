@@ -920,6 +920,13 @@ html, body { background: #0f0f0f; }
 .by-shorts-item { margin-top: 8px; padding: 12px 16px; border-radius: 12px; font-size: 20px; line-height: 36px; color: #f1f1f1; }
 .by-shorts-title-text { font-size: 22px; font-weight: 700; line-height: 32px; max-height: 96px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .by-shorts-age { margin-top: 2px; font-size: 16px; line-height: 22px; color: #aaa; }
+/* YouTube's AI label over a Short's title, as its TV app has it (measured on the TV 2026-12-09, in its 1920 layout: a box
+   33 high with 6 px corners, 24 px words of weight 500 in its grey with the info icon, the title's text 33 below; two
+   thirds of that here), on the column's own fill so it shows on every look (YouTube's near-black box stands on the
+   Short's own colour there, this screen on the look's background) */
+.by-shorts-badge { margin: 0 0 2px 16px; padding: 0 4px; height: 22px; line-height: 22px; border-radius: 4px; background: rgba(255, 255, 255, .1);
+    font-size: 16px; font-weight: 500; color: #aaa; }
+.by-shorts-badge-icon { width: 16px; height: 16px; margin: -2px 4px 0 0; }
 .by-shorts-item--focused .by-shorts-age { color: #606060; }
 .by-shorts-item-icon { width: 24px; height: 24px; margin: 0 24px 0 6px; }
 .by-shorts-avatar { width: 36px; height: 36px; margin-right: 12px; border-radius: 50%; background: #3f3f3f; }
@@ -1243,12 +1250,16 @@ html, body { background: #0f0f0f; }
 .by-player .osd-bar .by-bar-marks { border-radius: 3px; overflow: hidden; }
 /* The bar cut into its chapters (YouTube's: a small gap where each begins) */
 .by-chapter-gap { width: 4px; margin-left: -2px; background: rgba(15, 15, 15, .9); }
-/* YouTube's "Includes paid promotion": its icon and words on a dark box with a blue edge, under the title, and over the
-   picture's top left for its first seconds */
-.by-paid { display: inline-block; margin-top: 12px; padding: 0 14px 0 10px; height: 34px; line-height: 34px; border-left: 3px solid #3ea6ff;
+/* YouTube's "Includes paid promotion" and its AI label: each its icon and words on a dark box with a blue edge, side by
+   side under the title, and over the picture's top left for their first seconds, as its TV app's notice there (measured
+   on the TV 2026-12-09, in its 1920 layout: at 96, 96, 72 high, a 6 px edge, rgb(6, 6, 6), 24 px words, a 36 px icon
+   and 18 px gap; two thirds of that here) */
+.by-paid { display: inline-block; margin: 12px 12px 0 0; padding: 0 14px 0 10px; height: 34px; line-height: 34px; border-left: 3px solid #3ea6ff;
            background: rgba(15, 15, 15, .85); font-size: 15px; color: #f1f1f1; }
 .by-paid-icon { width: 20px; height: 20px; margin: -3px 10px 0 0; }
-.by-paid--start { left: 64px; top: 56px; margin: 0; }
+.by-paid-row { left: 64px; top: 64px; }
+.by-paid-row .by-paid { margin-top: 0; padding: 0 16px 0 12px; height: 48px; line-height: 48px; border-left-width: 4px; background: #060606; font-size: 16px; }
+.by-paid-row .by-paid-icon { width: 24px; height: 24px; margin-right: 12px; }
 
 /* "Up next": a dark card at the bottom right with the next video's picture, its title, the countdown and two pills */
 .by-upnext { right: 64px; bottom: 64px; width: 400px; padding: 20px; border-radius: 16px; background: rgba(15, 15, 15, .92);

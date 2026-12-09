@@ -10,7 +10,7 @@ import { clock } from '../core/time.js';
 import { RowStack } from '../ui/row-stack.js';
 import { rowHeight, TileItem, TileLayout, TileRow, TileShape } from '../ui/tile-row.js';
 import { dearrowFetch, dearrowListen, dearrowOn, dearrowPicture, dearrowSettings, dearrowTitle, dearrowWait } from '../api/dearrow.js';
-import { filterShelves, FilterScreen, filterVideos } from '../api/filters.js';
+import { aiMark, aiWord, filterShelves, FilterScreen, filterVideos } from '../api/filters.js';
 import { allVideos, listNext, more, pagePicture, Rows, Shelf, thumbnail, thumbnailFallback, Video } from '../api/feed.js';
 import { botOn, NoStreams, streams } from '../api/streams.js';
 import { metrics, RowSpacing, ScreenTiles, themed, word } from '../ui/theme.js';
@@ -591,6 +591,8 @@ export class VideoTiles {
                 var page = v.page ? pagePicture(v, px) : null;
                 var image = page ? page.image : ownImage(v, px);
                 var branded = v.page || v.poster ? image : dearrowPicture(v.id, image);
+                // (Settings › Add-ons › AiSList's mark first among its chips: "AI", "AI?" for its warn list)
+                var aiChip = aiWord(aiMark(v));
                 // A page without an image: its name on the tile, like a "See all" tile
                 items.push(v.page && !v.image ? { id: v.id, title: v.title, image: '', more: '' } : {
                     // (its title tidied by DeArrow's settings as its tile is first built: brandedTitle)
@@ -601,7 +603,7 @@ export class VideoTiles {
                     // (a Short: its views under its title, as YouTube's Shorts tiles)
                     lines: self.oneChannel || v.short ? [themed(v.info)] : [v.channel, themed(v.info)], progress: watched[v.id] ? watched[v.id].progress : v.progress, round: v.round,
                     // In the theme's wording (e.g. "CC" as YouTube's TV app writes it)
-                    chips: v.badges && v.badges.map(word), offerChip: v.offer && word(v.offer)
+                    chips: aiChip ? [aiChip].concat(v.badges ? v.badges.map(word) : []) : v.badges && v.badges.map(word), offerChip: v.offer && word(v.offer)
                 });
                 // (a Short has no length on its tile, as YouTube's: none is looked up)
                 if (!v.page && !v.poster && !v.live && !v.length && !v.bare && !v.short) {

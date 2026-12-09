@@ -7,7 +7,7 @@
 import { nativeLayer, oldEngine } from '../core/platform.js';
 import { Drm, Format, Sabr, Streams } from '../api/streams.js';
 import { APPEND_REFUSED, note, noteOnce, ranges } from './play-log.js';
-import { OFF_START_S, Pipeline, setLengthSoon } from './pipeline.js';
+import { OFF_START_S, Pipeline, setLength, setLengthSoon } from './pipeline.js';
 import { bufferedOf, durationOf, pace, seekVideo, timeOf, toContent } from './pace.js';
 
 /** What the player needs from an engine */
@@ -343,6 +343,95 @@ export function holeAfter(b: TimeRanges, t: number): number {
 /** A video's length when it is known (else 0; content seconds: pace.ts) */
 export function lengthOf(v: HTMLVideoElement): number {
     return v.duration > 0 && isFinite(v.duration) ? durationOf(v) : 0;
+}
+
+/** On webOS 1-2 the sound may run on past the picture's last frame by this much (s) and stay (evenEnds: an audio
+ * frame lasts 0.02) */
+var EVEN_S = 0.1;
+/** And at most this much is cut: a picture that ends further before the sound, or before the video's length, lacks
+ * its tail in the buffer (a TV making room by itself takes from the far end) rather than ending there, and is left as
+ * it was (own-player.ts END_EARLY_S: the reporter's stops came 1.3-1.8 s before the end) */
+var EVEN_MOST_S = 2.5;
+
+/** On webOS 1-2 only (core/platform.ts oldEngine), at normal speed (paced, the pipeline has no sound of its own: pace.ts),
+ * where an engine ends the stream (endTogether). Issue #19: the reporter's webOS 1.4 TV froze or failed 1.3-1.8 s
+ * before the end of two 5:00 videos, all of them loaded (2026-12-06 and -08: "at 298.46 of 171.7-300.3"; the other
+ * frozen at 298.96, nudged, the other way tried). The likely cause, not yet seen there: its pipeline stops where the
+ * picture ends while the sound runs on past it, its clock standing with media "ahead". The 2017 C7 (Chrome 38) does
+ * not need it (measured 2026-12-09, a picture of 10 s in a Media Source, tools/tv-bench/lab/even-ends): its clock
+ * stands at the picture's end only while the sound plays out (a sound to 11.82: at 9.96 for 1.9 s, then 'ended' at
+ * 11.82 by itself, under stalls.ts FROZEN_MS; one to 10.02: ended at once), so a newer TV keeps the whole sound. On
+ * webOS 1-2 both tracks are made to end together: the TV told the video ends where the picture does, which cuts the
+ * sound past it there (an old engine's first standard; seen in LG's webOS 1 and 2 emulators, 2026-12-09, whose
+ * remove() takes nothing and whose appendWindowEnd is ignored), once a pass (a TV that keeps the sound past it is
+ * left as it is). Also a length past where both end is lowered to there (endOfStream alone may leave an old engine's
+ * as it was). The length read back: one the TV refused, kept or made its own leaves the engine's as it was. Each told
+ * in the play log with where the tracks end (none told at a failure there: they ended together on the length). Times
+ * in content seconds, as the engines' buffers have them; length: the engine's. The shared end where the length was
+ * lowered to it (the engine's from then on; its cut may leave the buffers updating: endTogether waits for it), else 0 */
+export function evenEnds(pipe: Pipeline, picture: SourceBuffer | null, sound: SourceBuffer | null, length: number): number {
+    if (!oldEngine() || pace() !== 1 || !picture || !sound) {
+        return 0;
+    }
+    var p = picture.buffered;
+    var s = sound.buffered;
+    if (!p.length || !s.length) {
+        return 0;
+    }
+    var pe = p.end(p.length - 1);
+    var se = s.end(s.length - 1);
+    var cutAt = pipe.cutAt;
+    pipe.cutAt = -1;
+    var to: number;
+    if (se - pe > EVEN_S) {
+        var told = 'the picture ends at ' + pe.toFixed(2) + ', the sound at ' + se.toFixed(2);
+        if (Math.abs(cutAt - pe) < 0.01) {
+            note('end', told + ' with the length lowered to the picture\'s end: left as it is');
+            return 0;
+        }
+        if (se - pe > EVEN_MOST_S || pe < length - EVEN_MOST_S) {
+            note('end', told + ', the length ' + length.toFixed(2) + ': left as it is');
+            return 0;
+        }
+        note('end', told + ': the length lowered to the picture\'s end, the sound past it cut');
+        pipe.cutAt = pe;
+        to = pe;
+    } else {
+        to = Math.max(pe, se);
+        var was = toContent(pipe.source.duration);
+        if (!(was - to > EVEN_S)) {
+            return 0;
+        }
+        note('end', 'both end at ' + to.toFixed(2) + ': the length ' + was.toFixed(2) + ' lowered to there');
+    }
+    var kept = pipe.length;
+    try {
+        setLength(pipe, to);
+    } catch (e) {
+        // (refused: the stream ended as before, endOfStream setting the length where the TV takes it)
+        pipe.length = kept;
+        note('end', 'the length refused (' + e + '): as it was');
+        return 0;
+    }
+    var now = toContent(pipe.source.duration);
+    if (Math.abs(now - to) > 0.01) {
+        pipe.length = kept;
+        note('end', 'the length ' + to.toFixed(2) + ' not taken (' + now.toFixed(2) + '): as it was');
+        return 0;
+    }
+    return to;
+}
+
+/** Ends the stream of an engine whose every segment is in (its buffers idle, its source open: the caller's checks),
+ * on webOS 1-2 with both tracks ending together first (evenEnds). The engine's length (s) from then on: length, or
+ * less where the TV was told the video ends sooner. Not ended while the cut a lowered length made is under way (the
+ * buffers updating: their updateend comes back to the caller, and evenEnds then finds both ending together) */
+export function endTogether(pipe: Pipeline, tracks: { sb: SourceBuffer | null }[], length: number): number {
+    var even = tracks.length > 1 ? evenEnds(pipe, tracks[0].sb, tracks[1].sb, length) : 0;
+    if (!anyUpdating(tracks)) {
+        pipe.source.endOfStream();
+    }
+    return even > 0 ? Math.min(length, even) : length;
 }
 
 /** Resets a buffer's parser (it may be mid-segment: SABR's segment that came by its parts let go half in, Track.torn)
