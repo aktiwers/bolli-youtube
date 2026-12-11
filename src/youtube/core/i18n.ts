@@ -58,6 +58,9 @@ export var LANGUAGES: { code: string; name: string }[] = [
     { code: 'sr', name: 'Српски' },
     { code: 'uk', name: 'Українська' },
     { code: 'el', name: 'Ελληνικά' },
+    { code: 'zh-CN', name: '中文 (简体)' },
+    { code: 'zh-TW', name: '中文 (繁體)' },
+    { code: 'zh-HK', name: '中文 (香港)' },
     { code: 'ja', name: '日本語' },
     { code: 'ko', name: '한국어' }
 ];
