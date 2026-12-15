@@ -28,6 +28,7 @@
 // clock12: the times of day in 12 hours with AM and PM ("1:05 PM": the clocks and every time of day the app writes,
 // core/time.ts twelveHour), not in 24 (issue #26); off by default.
 // videoClock: the time of day over a video in the app's player: 'off', 'left' or 'right' (the top corner).
+// videoClockBar: that clock only while the player's controls show, not always (a viewer's wish, issue #26); off by default.
 // chaptersPause: the video pauses while its chapters are picked from (Up in the app's player); off by default (it plays on).
 // quickJumps: a jump in a video lands in a window of its own, as a start does (player/dash.ts narrow).
 // keyboard: the keyboard Search and Settings' text boxes open with: 'app' (Bolli's) or 'tv' (the TV's own, or Android's:
@@ -64,7 +65,7 @@
 // homeIcon, homeName, homeColor: the app's logo, name and tile colour on the TV's home screen (ui/home-screen.ts; webOS).
 // chatMode, chatPosition, chatHeight, chatBottom, chatSide, chatPicture, chatBox, chatSize, chatBackground, chatTimes, chatAvatars, chatFade: where a
 // live stream's chat shows and how it looks (player/chat-settings.ts).
-// barTime: the time beside the player's bar for a video (Settings › Player › Time in the bar, player/osd.ts timeText):
+// barTime: the time beside the player's bar for a video (Settings › Screens › Time in the bar, player/osd.ts timeText):
 // 'length' (where it is and its length), 'remaining' (and its time still to play, with a minus), 'left' (and how long
 // it plays on at its speed) or 'ends' (and the time of day it ends at that speed).
 // homeContinue, homeNext, homeLater, homeNew: Bolli's cards on the TV's home screen on Android (Settings › Screens ›
@@ -91,7 +92,8 @@
 // defaults: nothing hidden).
 // shorts, shortsOn, shortsLast: where Shorts show (Settings › Filters › Shorts, the Shorts on/off shortcut;
 // api/filters.ts; default: nowhere).
-// versionCheck: whether the app asks once a day if a newer version is out, and tells it (api/version-check.ts).
+// versionCheck: whether the app asks once a day if a newer version is out, and tells it (api/version-check.ts), or
+// installs it by itself (api/update.ts).
 
 import { KEY as BUTTON } from '../core/keys.js';
 import { oldEngine } from '../core/platform.js';
@@ -253,6 +255,8 @@ export interface Prefs {
     clock12: boolean;
     /** The clock over a video in the app's player: 'off', 'left' or 'right' (player/own-player.ts) */
     videoClock: string;
+    /** The clock over a video only while the player's controls show (player/own-player.ts clockWith) */
+    videoClockBar: boolean;
     /** The video pauses while its chapter row is open (player/own-player.ts openChapters) */
     chaptersPause: boolean;
     /** The keyboard Search and Settings' text boxes open with: 'app' (Bolli's) or 'tv' (the device's own, where it brings
@@ -383,8 +387,9 @@ export interface Prefs {
     /** What wakes the screen while it is off: 'any' button, or only the Screen off shortcut's 'button' (none set: any;
      * ui/screen-off.ts) */
     screenWake: string;
-    /** The version check (api/version-check.ts): 'notify' (once a day the app asks whether a newer version is out,
-     * and tells of one), 'quiet' (it asks, and tells nothing) or 'off' (it asks nothing) */
+    /** The version check (api/version-check.ts): 'auto' (once a day the app asks whether a newer version is out, and
+     * installs one by itself as the viewer leaves the app: api/update.ts), 'notify' (it asks, and tells of one, offering
+     * to install it), 'quiet' (it asks, and tells nothing) or 'off' (it asks nothing) */
     versionCheck: string;
     /** Videos shorter than this many seconds are hidden everywhere (0: none; api/filters.ts) */
     filterShorter: number;
@@ -547,7 +552,7 @@ var BAR_TIMES = ['length', 'remaining', 'left', 'ends'];
 
 var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, protectedBest: false, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], autoHide: [], autoHideLeft: 16, autoHideTop: 16, captions: '', captionsPerChannel: false, speed: 1, speedPerChannel: false, speedPerVideo: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, relatedHidden: false, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
-    listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', clock12: false, videoClock: 'off', barTime: 'length', homeContinue: true, homeNext: true, homeLater: true, homeNew: true,
+    listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', clock12: false, videoClock: 'off', videoClockBar: false, barTime: 'length', homeContinue: true, homeNext: true, homeLater: true, homeNew: true,
     homeRowSubs: true, homeRowHome: false, homeRowLater: false, tvRows: [], chaptersPause: false, keyboard: 'app', songScreen: 'drift', songBackground: 'blur', songStill: true, shortsRing: 'fades', shortsGlow: false, jumpOn: 'press', quickJumps: true, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
     progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '', aiList: '', aiMaybe: '', aiLabel: '', aiInSubs: false, aiChannels: [], aiNever: [],
     dearrowOptions: ['thumbnails', 'frames', 'tidy'], keyboardRecent: [], colourRecent: [], shortcuts: SHORTCUTS,
@@ -618,8 +623,8 @@ export function prefs(): Prefs {
         stored.background = '#000000';
     }
     delete stored.pureBlack;
-    // The version check's setting is one of three: anything else stored (a plain on or off) gives way to the default
-    if (stored.versionCheck !== 'notify' && stored.versionCheck !== 'quiet' && stored.versionCheck !== 'off') {
+    // The version check's setting is one of four: anything else stored (a plain on or off) gives way to the default
+    if (stored.versionCheck !== 'auto' && stored.versionCheck !== 'notify' && stored.versionCheck !== 'quiet' && stored.versionCheck !== 'off') {
         delete stored.versionCheck;
     }
     // The loading sign is one of several now: on was the channel's picture filling up, off none; anything else that is

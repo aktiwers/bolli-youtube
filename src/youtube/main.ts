@@ -40,6 +40,7 @@ import { forgetKept, pruneKept } from './api/kept-pages.js';
 import { prepareNames } from './api/languages.js';
 import { ownerIs, ownKey, prefs, setPref, Shortcut, ShortcutTarget } from './api/prefs.js';
 import { forgetRecentSearches } from './api/suggest.js';
+import { canInstall, installAway, installUpdate, offered, onUpdate, updateOut, updateState, updating } from './api/update.js';
 import { checkAgain, checkVersion } from './api/version-check.js';
 import { bindable, passShortcutKeys, PLAYER, releaseKeys, runsOver, SCREENS, shortcutAt } from './api/shortcuts.js';
 import { forgetSaves, run, Subscribe, watchInfo } from './api/watch.js';
@@ -502,6 +503,86 @@ function openChannels(list: SubChannel[]): void {
     // (OK on a tile here opens the channel's page, not the tile's own: none is built ahead for it)
     grid.opensOwn = true;
     pushPage(grid);
+}
+
+/** A newer version offered to install (Install now, Later) in the panel over the screen, where the app can install it
+ * here (api/update.ts) and the panel is free (else a toast says where to get it). Called once the screen rests: a key
+ * pressed as it opens would be taken for Install now. version: as the day's check named it ('' the one the update
+ * knows) */
+function offerUpdate(version: string): void {
+    var out = version || updateOut();
+    if (!out) {
+        return;
+    }
+    if (!canInstall()) {
+        toastWhere(out);
+        return;
+    }
+    if (tileMenu.shown) {
+        toast(tr('Bolli YouTube {1} is out. Settings › About › Update installs it.', out), 'info');
+        return;
+    }
+    tileMenu.open(tr('Bolli YouTube {1} is out', out), [
+        { label: tr('Install now'), under: tr('The app closes as it is installed: open it again'), action: function () {
+            // (a look or an install on its way already: installUpdate would start none, and nothing would be said)
+            if (updating()) {
+                toast(tr('Bolli YouTube {1} is out. Settings › About › Update installs it.', out), 'info');
+                return;
+            }
+            noticeInstall = true;
+            installUpdate(false);
+        } },
+        { label: tr('Later'), under: tr('Settings › About › Update installs it'), action: function () { return undefined; } }
+    ], 0);
+}
+
+/** Where to get the version out (out), where the app cannot install it here */
+function toastWhere(out: string): void {
+    toast(android() ? tr('Bolli YouTube {1} is out. Download it from GitHub.', out) :
+        tr('Bolli YouTube {1} is out. Update it in the Homebrew Channel.', out), 'info');
+}
+
+/** The notice's Install now is on its way: what comes of it is said where it does not go through (noticeTold) */
+var noticeInstall = false;
+
+/** The notice's install ended: one that did not go through is said, as the notice is gone by then and Settings' Update
+ * row may not show (a TV whose Homebrew Channel turned it down: where to update it; nothing where the viewer said no
+ * to Android's installer) */
+function noticeTold(): void {
+    var at = updateState();
+    // (its ends: failed, installed, the list naming nothing newer after all, or Android leaving it for later; not the
+    // list's look on its way to it)
+    if (!noticeInstall || at.step !== 'failed' && at.step !== 'done' && at.step !== 'current' && at.step !== 'waiting') {
+        return;
+    }
+    noticeInstall = false;
+    if (at.step === 'failed' && at.why !== 'cancelled') {
+        var out = updateOut();
+        if (canInstall() || !out) {
+            toast(tr('The update did not go through. Settings › About › Update tries again.'), 'info');
+        } else {
+            toastWhere(out);
+        }
+    }
+}
+
+/** A look on its way for offerWaiting (one at a time: the app back twice under a video is offered once) */
+var offerLooks = false;
+
+/** Install by itself's install that did not go through (Android wanted the viewer, the viewer was back, or it failed):
+ * offered once, as the screen rests while the app is in front and no video plays */
+function offerWaiting(): void {
+    if (offerLooks || document.hidden || updateState().step !== 'waiting') {
+        return;
+    }
+    offerLooks = true;
+    whenScreenRests(function () {
+        offerLooks = false;
+        if (!document.hidden && updateState().step === 'waiting') {
+            offered();
+            offerUpdate('');
+        }
+    }, true);
 }
 
 /** Section id, built on first use */
@@ -3594,12 +3675,26 @@ whenScreenRests(function () {
                 menu.setLabel('shorts', names.shorts);
             }
         }, function () { return undefined; });
-        // Whether a newer version is out: asked once a day, half a minute from here, and told at most once a week by
-        // a toast the viewer can see (not under a video, behind another app or on a screen that is off), which says
-        // where to get it
+        // Whether a newer version is out: asked once a day, half a minute from here, and told at most once a week where
+        // the viewer can see it (not under a video, behind another app or on a screen that is off): offered to install
+        // where the app can install it here (offerUpdate), else a toast says where to get it. Install by itself tells
+        // nothing where it can install unseen: it installs as the viewer leaves the app (api/update.ts installAway)
         checkVersion(mayNotAsk, function (version) {
-            toast(android() ? tr('Bolli YouTube {1} is out. Download it from GitHub.', version) :
-                tr('Bolli YouTube {1} is out. Update it in the Homebrew Channel.', version), 'info');
+            if (prefs().versionCheck === 'auto' && canInstall()) {
+                return;
+            }
+            whenScreenRests(function () {
+                offerUpdate(version);
+            }, true);
+        });
+        // (an update's steps: Settings' Update row drawn anew where it shows; Install by itself's that waits offered)
+        onUpdate(function () {
+            var settings = sections.settings as SettingsView | undefined;
+            if (settings) {
+                settings.updateMoved();
+            }
+            offerWaiting();
+            noticeTold();
         });
         // Settings › Add-ons › AiSList's list: a newer one looked for at most once an hour while one of its settings is
         // on, never under a video (api/aislist.ts); one that came is drawn by each screen as it next shows (its rows'
@@ -3607,10 +3702,13 @@ whenScreenRests(function () {
         watchList(mayNotAsk);
         // (and again each time the app comes back on screen: a TV that keeps the app for days starts it only once)
         document.addEventListener('visibilitychange', function () {
-            if (!document.hidden) {
+            if (document.hidden) {
+                installAway();
+            } else {
                 checkAgain();
                 tellAgain();
                 aiDue();
+                offerWaiting();
             }
         });
         // A stream the viewer asked to be reminded of (its waiting screen's Notify me), told as it begins while the app

@@ -220,6 +220,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         inFront = false;
+        Updater.front(false);
         // (the microphone is let go with the app off the screen; the page is told it stopped)
         if (hearing) {
             letGo();
@@ -233,6 +234,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         inFront = true;
+        // (an update's screen of Android's left without an answer: the page told it waits)
+        Updater.front(true);
         // (back from whatever was over the app, speech recognition too)
         listening = false;
         leaving = false;
@@ -1072,6 +1075,18 @@ public class MainActivity extends Activity {
     private class Shell extends PageShell {
         Shell() {
             super(MainActivity.this, copyKey);
+        }
+
+        /** A newer version of the app fetched, checked by its SHA-256 and installed (Updater; the page's
+         * src/youtube/api/update.ts), its steps told to the page (window.bolliUpdate). False: not taken (an address
+         * that is not https, a SHA-256 that is not one, an install already on its way) */
+        @JavascriptInterface
+        public boolean installUpdate(String url, String sha256, boolean quiet) {
+            if (url == null || !url.startsWith("https://") || sha256 == null || !sha256.matches("[0-9a-f]{64}")) {
+                return false;
+            }
+            return Updater.start(MainActivity.this, url, sha256, quiet, (step, detail) -> runOnUiThread(() ->
+                web.evaluateJavascript("window.bolliUpdate&&bolliUpdate(" + JSONObject.quote(step) + "," + JSONObject.quote(detail) + ")", null)));
         }
 
         @JavascriptInterface

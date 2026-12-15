@@ -28,6 +28,13 @@
          scheduler): the job is kept across a restart of the device only with this, which Android grants at install.
          The app itself is started by nothing at the restart -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- A newer version installed from inside the app (Settings › About › Update, Install by itself: Updater,
+         src/youtube/api/update.ts): Android's installer takes an app's APK only from an app with this; Android 8+ still
+         asks the viewer once to let Bolli install apps. The second lets Android 12+ install an update of the app
+         without asking, once the app installed the one before (seen on Android 16's emulator, 2026-12-12: asked again
+         without it) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <queries>
         <intent>
@@ -293,6 +300,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+
+        <!-- The update's APK let go of once Android has put the new version in place (Updater.Replaced): the app's
+             process is ended by the install, so nothing of it is left to do it then. Only Android sends it -->
+        <receiver android:name=".Updater$Replaced" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- The home screen's rows asked for anew every six hours while the app is not in front (HomeRefresh): run by
              Android's scheduler, which alone may bind it -->

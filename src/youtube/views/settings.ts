@@ -14,9 +14,9 @@
 // focused row centred once they scroll. The categories: the app's own
 // settings (api/prefs.ts, saved at once), Account & phone (History, phone
 // linking, and the account's History & data settings that have an effect
-// here, fetched when Settings shows), then About (the version, a newer one
-// that is out, the device; under it Check for new versions, in a build that
-// checks). Clearing a history asks first, with YouTube's question.
+// here, fetched when Settings shows), then About (the version, the device;
+// under it Update, which looks for a newer version and installs it, and Check
+// for new versions, in a build that checks). Clearing a history asks first, with YouTube's question.
 
 import { Centring, fitImg, h, keepCentredIn, measureCentring, setShown, setSrc, setText, toggleClass, translate } from '../core/dom.js';
 import { language, LANGUAGES, setLanguage, tr } from '../core/i18n.js';
@@ -43,8 +43,9 @@ import { forgetSpeeds, keptCount, KeptSpeed, keptSpeeds, setKeptSpeed, speedChan
 import { CAPTION_SIZES, Choice, CLOCK_STYLES, Choices, ChoiceSetting, HIGHEST, HomeRow, MARGINS, prefDefault, prefs, Prefs, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
 import { keyName, shortcutOf, shortcuts } from '../api/shortcuts.js';
 import { PARTS } from '../api/sponsorblock.js';
-import { codecPlays, hdrBlocked, hdrState, routeState, soundName, soundPlays, SOUNDS } from '../api/streams.js';
-import { appVersion, checkAgain, hasVersionCheck, newerVersion } from '../api/version-check.js';
+import { codecPlays, codecUntried, hdrBlocked, hdrState, routeState, soundName, soundPlays, SOUNDS } from '../api/streams.js';
+import { canInstall, checkUpdate, installable, installUpdate, updateOut, updateState, updating } from '../api/update.js';
+import { appVersion, checkAgain, hasVersionCheck } from '../api/version-check.js';
 import { account } from '../api/youtube.js';
 import { apply, askToClear } from '../ui/account.js';
 import { choiceButton, choiceTile } from '../ui/choice-button.js';
@@ -314,8 +315,8 @@ function clockSetting(draw: (style: string | null) => void): Setting {
 }
 
 /** Settings › Screens › Auto-hide: the sidebar, the search bar with the clock, Subscriptions' channels, each out of sight
- * until the viewer goes to it, and under its part each margin (the owner, 2026-12-09: "when you choose the sidebar, the
- * margin setting shows up inside the same area ... They could even be there grayed out"): Left margin under the sidebar,
+ * until the viewer goes to it, and under its part each margin (wanted 2026-12-09: with the sidebar chosen, its margin's
+ * setting in the same area, greyed out where it does not apply): Left margin under the sidebar,
  * Top margin under the search bar and clock, each with how it is set, greyed while its part is not ticked; OK on one
  * shows its choices in its place (Setting.opens: tried on the app as the focus moves), Left or Back come back here.
  * Live: each part is taken by the running app (apply: main.ts autoHide, after the key's own frame), the sidebar sliding
@@ -335,8 +336,8 @@ function autoHideSetting(apply: () => void, tryIt: (side: string, px: number | n
         pic('location'), 'autoHide', function () {
             var on = prefs().autoHide;
             var side = subsLayout() === 'side';
-            // (Subscriptions' channels right under the part they hide with, once that is ticked: the owner, 2026-12-09, of
-            // them coming at the list's end, "It's confusing")
+            // (Subscriptions' channels right under the part they hide with, once that is ticked: at the list's end, as
+            // they came until 2026-12-09, they confused)
             var channels: Choice | null = on.indexOf(side ? 'sidebar' : 'top') < 0 ? null : { value: 'channels', name: tr('Subscriptions\' channels'),
                 note: side ? tr('they slide in as you press Left') : tr('they slide down as you go up') };
             var list: Choice[] = [{ value: 'sidebar', name: tr('Sidebar'), note: tr('it slides in as you press Left') }];
@@ -962,10 +963,11 @@ function screenWaking(): Setting {
     });
 }
 
-/** Check for new versions (api/version-check.ts), under About: asked and told, asked only, or neither; its notes say
- * all a check sends. The app's own logo, as About's */
+/** Check for new versions (api/version-check.ts), under About: asked and installed by itself (api/update.ts), asked and
+ * told, asked only, or neither; its notes say all a check sends. The app's own logo, as About's */
 function versionCheck(): Setting {
     return pref(tr('Check for new versions'), tr('Once a day the app asks whether a newer version is out'), logoFile(LOGOS[0]), 'versionCheck', [
+        { value: 'auto', name: tr('Install by itself'), note: tr('a newer version is installed as you leave the app, and is there the next time you open it (Android may ask you to confirm it). The app sends what Notify me sends') },
         { value: 'notify', name: tr('Notify me'), note: tr('a notice at most once a week while a newer version is out. The app sends its version, the webOS or Android version, and how many days ago it last asked: nothing about you or your TV') },
         { value: 'quiet', name: tr('No notice'), note: tr('the app still asks once a day, and says that the notice is off. A newer version shows only in Settings › About') },
         { value: 'off', name: tr('Off'), note: tr('the app asks nothing') }
@@ -1051,7 +1053,8 @@ function listPage(): Setting[] {
 }
 
 /** Video codec's choices: Auto, then every codec YouTube has; one this device does not play (api/streams.ts
- * codecPlays) says so in its note (chosen, its videos play as with Auto: none of its formats is offered here) */
+ * codecPlays) says so in its note (chosen, its videos play as with Auto: none of its formats is offered here), and
+ * one still to show here that it plays (codecUntried: AV1 on webOS 5) that the next video tries it */
 export function codecChoices(): Choice[] {
     var without = tr('a video without it plays as with Auto');
     return ([{ value: 'auto', name: tr('Auto'), note: tr('VP9 where the video has it at the chosen quality, else another codec') }] as Choice[]).concat([
@@ -1059,7 +1062,8 @@ export function codecChoices(): Choice[] {
         { value: 'av1', name: 'AV1', note: without },
         { value: 'h264', name: 'H.264', note: tr('up to 1080p only, also when the video has more; a video without it plays as with Auto') }
     ].map(function (c) {
-        return codecPlays(c.value) ? c : { value: c.value, name: c.name, note: tr('this TV cannot play it'), off: true };
+        return codecPlays(c.value) ? c : codecUntried(c.value) ? { value: c.value, name: c.name, note: tr('not confirmed on this TV yet: the next video tries it') } :
+            { value: c.value, name: c.name, note: tr('this TV cannot play it'), off: true };
     }));
 }
 
@@ -1564,13 +1568,20 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             tr('Player'),
             pref(tr('Clock in videos'), tr('The time of day in a corner of the picture while a video plays in Bolli\'s player'), 'clock.png',
                 'videoClock', function () {
+                    var shows = prefs().videoClockBar ? tr('only while the player\'s controls show') : tr('always there, also when the controls are hidden');
                     return [
                         // (said only where the screens' own is on)
                         { value: 'off', name: tr('Off'), note: prefs().clock !== 'off' ? tr('the clock shows only on the app\'s screens') : '' },
-                        { value: 'left', name: tr('Top left'), note: tr('always there, also when the controls are hidden') },
-                        { value: 'right', name: tr('Top right'), note: tr('always there, also when the controls are hidden') }
+                        { value: 'left', name: tr('Top left'), note: shows },
+                        { value: 'right', name: tr('Top right'), note: shows }
                     ];
                 }),
+            // (a viewer's wish, issue #26: the clock away with the controls; the player takes it as it shows next)
+            pref(tr('When the clock shows'), tr('Whether the clock over a video stays there all the time, or shows only with the player\'s controls'), 'clock.png',
+                'videoClockBar', [
+                    { value: false, name: tr('Always'), note: tr('always there, also when the controls are hidden') },
+                    { value: true, name: tr('With the controls'), note: tr('only while the player\'s controls show') }
+                ]),
             // (a viewer's wish, 2026-12-09: the time still to play; the bar takes it at its next time)
             pref(tr('Time in the bar'), tr('What the time beside the progress bar in Bolli\'s player shows, after where the video is'), 'clock.png',
                 'barTime', [
@@ -1682,17 +1693,14 @@ var LINK: Setting[] = [
         tr('Tap the cast icon.'), tr('Tap \'Link with TV code\' and enter the code below.')] }
 ];
 
-/** About: the app's version, a newer one that is out with where to get it (api/version-check.ts: known some time
- * after the start, so asked each time About is drawn), the device it runs on, where its code is, what it uses */
+/** About: the app's version, the device it runs on, where its code is, what it uses (a newer version that is out: the
+ * Update row under it) */
 function about(): Setting {
     var where = device();
     // (the app's own logo, the first: not the one chosen)
     return { label: tr('About'), summary: tr('Bolli YouTube, a light YouTube app for TVs'), picture: logoFile(LOGOS[0]), info: function () {
-        var newer = newerVersion();
         return [
             tr('Version {1}', appVersion()),
-            newer ? tr('Version {1} is out', newer) : '',
-            !newer ? '' : android() ? tr('Download it from GitHub') : tr('Update it in the Homebrew Channel'),
             where ? tr('On {1}', where) : '',
             tr('Source code: {1}', 'github.com/aktiwers/bolli-youtube'),
             tr('With SponsorBlock, DeArrow, Return YouTube Dislike and the Roboto font (Apache License 2.0)'),
@@ -1705,6 +1713,65 @@ function about(): Setting {
             noted().length ? problemsTitle() + ': ' + noted().length : ''
         ].filter(function (line) { return line; });
     } };
+}
+
+/** Update, under About (api/update.ts): OK asks at once what is out, or installs the version out; its line says where
+ * that stands (drawn anew as it moves: updateMoved). Where the app cannot install it here (an Android shell built
+ * before it, a TV without the Homebrew Channel) the line says where to get it. The app's own logo, as About's */
+function updateSetting(): Setting {
+    return { label: tr('Update'), summary: tr('A newer version of the app, looked for and installed from here'), picture: logoFile(LOGOS[0]),
+        named: updateLine, redraw: true, choices: {
+            list: function () { return [{ value: 0, name: updateAction(), note: updateLine() }]; },
+            isSet: function () { return false; },
+            choose: function () {
+                if (updating()) {
+                    return;
+                }
+                if (installable()) {
+                    installUpdate(false);
+                } else {
+                    checkUpdate();
+                }
+            }
+        } };
+}
+
+/** What OK on Update does: install the version out where the app can, else look for one */
+function updateAction(): string {
+    var out = installable();
+    return out ? tr('Install version {1}', out) : tr('Look for a newer version');
+}
+
+/** Where an update stands, as a line ('' nothing known yet) */
+function updateLine(): string {
+    var at = updateState();
+    var out = updateOut();
+    switch (at.step) {
+        case 'checking':
+            return tr('Looking for a newer version…');
+        case 'fetching':
+            return at.progress >= 0 ? tr('Downloading version {1}: {2}%', out, at.progress) : tr('Downloading version {1}…', out);
+        case 'installing':
+            return tr('Installing version {1}…', out);
+        case 'asking':
+            return tr('Confirm the update where Android asks');
+        case 'done':
+            return tr('Installed: open the app again');
+        case 'failed':
+            if (!out) {
+                return tr('Could not look for a newer version. OK tries again');
+            }
+            // (the Channel turned the call down: no OK tries it again here, where to update it is said, as below)
+            if (canInstall()) {
+                return tr('The update did not go through. OK tries again');
+            }
+            break;
+    }
+    if (!out) {
+        return at.step === 'current' ? tr('This is the latest version') : '';
+    }
+    return canInstall() ? tr('Version {1} is out', out) :
+        tr('Version {1} is out', out) + ' · ' + (android() ? tr('Download it from GitHub') : tr('Update it in the Homebrew Channel'));
 }
 
 /** Latest problems: what went wrong lately, on its own page for a report of a problem (open: views/problems-page.ts);
@@ -1983,6 +2050,9 @@ export class SettingsView implements View {
     private changes = 0;
     /** The setting shown on the right, its choices, their buttons, the focused button */
     private drawn: Setting | null = null;
+    /** About's Update (null: a build without the version check), and About as shown (its rows: updateMoved) */
+    private updateRow: Setting | null = null;
+    private about: Shown | null = null;
     private choices: Choice[] = [];
     private buttons: { el: HTMLElement; check: HTMLElement }[] = [];
     private button = 0;
@@ -2095,9 +2165,11 @@ export class SettingsView implements View {
         // (History first: the account's own come and go after it)
         this.accountOwn = ([historySetting(), tr('Link TV & phone')] as (Setting | string)[]).concat(foundOnNetwork() ? LINK : LINK.filter(function (way) { return !way.wifi; }));
         this.account = this.addCategory({ title: tr('Account & phone'), settings: this.accountOwn });
-        // About; under it Check for new versions, in a build that has the service's address, and Latest problems
+        // About; under it Update and Check for new versions, in a build that has the service's address, and Latest
+        // problems
         var problemsRow = problemsSetting(function () { self.openProblems(); });
-        this.addCategory({ title: tr('About'), settings: hasVersionCheck() ? [about(), versionCheck(), problemsRow] : [about(), problemsRow] });
+        this.updateRow = hasVersionCheck() ? updateSetting() : null;
+        this.about = this.addCategory({ title: tr('About'), settings: this.updateRow ? [about(), this.updateRow, versionCheck(), problemsRow] : [about(), problemsRow] });
         this.drawFocus();
         // A logo that changes while a grid of logos shows (one chosen or removed, the account's picture come in,
         // another account): its tiles and ticks anew, the focus where it was
@@ -2529,6 +2601,24 @@ export class SettingsView implements View {
             toast(refused(e, url || ''), undefined, PROBLEM);
         }
         this.redrawn(!toSet);
+    }
+
+    /** An update's state moved (api/update.ts onUpdate, main.ts): Update's line drawn anew where Settings shows, its
+     * right side too where it is the one shown; no other line (a download moves it some 20 times: the next category's
+     * lines are not drawn anew in the key that shows them). Settings drawn later draws all of its lines (show) */
+    updateMoved(): void {
+        if (!this.shown) {
+            return;
+        }
+        if (this.drawn === this.updateRow && !this.openPage()) {
+            this.drawPanel(true);
+        }
+        var rows = this.about ? this.about.rows : [];
+        for (var i = 0; i < rows.length; i++) {
+            if (rows[i].setting === this.updateRow) {
+                drawValue(rows[i]);
+            }
+        }
     }
 
     /** Something chosen on a page over Settings (or that took a moment) is in: the right side drawn anew where it

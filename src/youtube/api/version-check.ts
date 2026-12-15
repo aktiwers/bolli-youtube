@@ -6,8 +6,10 @@
 // tells one device from another. The date of the last answered check stays here, in the app's storage, with the
 // version that asked: an app updated later that day asks once more and names that version, so that the service
 // counts the device on its new version, and once. A newer version shows in Settings › About (newerVersion) and is
-// told at most once a week, for as long as it is out. The setting (Check for new versions) has three choices:
-// 'notify' is all of that, 'quiet' asks and shows but tells nothing, 'off' asks nothing and knows of nothing newer.
+// told at most once a week, for as long as it is out. The setting (Check for new versions) has four choices:
+// 'notify' is all of that; 'auto' installs the version as the viewer leaves the app (api/update.ts installAway), with
+// no notice where the app can install it here (the notice where it cannot); 'quiet' asks and shows but tells nothing;
+// 'off' asks nothing and knows of nothing newer.
 // While CHECK_URL is empty all of this does nothing. A check that fails says nothing and is made again after the
 // next start, or when the app comes back on screen (checkAgain): an app left running for days is so counted on each
 // of its days, and told of a newer version. webOS TV 1.x-2.x asks over plain http (checkAddress): its engine does
@@ -178,6 +180,27 @@ export function isNewer(latest: string, current: string): boolean {
     return false;
 }
 
+/** Whether a newer version is told of ('notify'), or installed by itself ('auto': told where it cannot be) */
+function tells(): boolean {
+    var how = prefs().versionCheck;
+    return how === 'notify' || how === 'auto';
+}
+
+/** A version learned to be out from elsewhere than the service (Settings › About's check: api/update.ts reads the
+ * Homebrew list, where every release is named; the service is not asked twice a day, it would count the device
+ * twice): known from now as the service's answer would be, the day's check left as it is. Never an older one than is
+ * known (the list is written as a release goes out: the service may name it first) */
+export function knowLatest(version: string): void {
+    var known = named !== null ? named : kept().latest;
+    if (!VERSION.test(version) || (known && !isNewer(version, known))) {
+        return;
+    }
+    named = version;
+    var was = kept();
+    was.latest = version;
+    save(KEY, was);
+}
+
 /** The version that is out and newer than the running one ('' none known, or checking is off) */
 export function newerVersion(): string {
     if (!address || prefs().versionCheck === 'off') {
@@ -207,7 +230,7 @@ export function checkNow(version: string, now: Date): Promise<boolean> {
     }
     asking = true;
     var check = '/v1/check?app=youtube&v=' + version + '&os=' + (android() ? 'android' : 'webos');
-    var rest = '&g=' + gapOf(last.day, today) + '&n=' + (prefs().versionCheck === 'notify' ? 1 : 0) + (from ? '&from=' + from : '');
+    var rest = '&g=' + gapOf(last.day, today) + '&n=' + (tells() ? 1 : 0) + (from ? '&from=' + from : '');
     // (https got nowhere for this version of the app before, and http was answered: http at once)
     var plain = last.plain === version;
     return osVersion().then(function (os) {
@@ -263,10 +286,11 @@ export function checkNow(version: string, now: Date): Promise<boolean> {
 
 /** Starts the day's check a while from now (main.ts, once the app has started). busy: a video plays or starts, or
  * nobody sees the screen: the check waits and looks again later. tell: says that a newer version is out, only where
- * the setting is 'notify', only while not busy (else when a later look finds the screen free, or after the next
- * start) and at most once in NOTICE_DAYS days: a version that stays out is told again a week on, and a still newer
- * one waits for that week to pass too. Every look weighs the notice, also on a day whose check was answered before.
- * One look waits at a time: a later call for one takes the place of the one waiting. */
+ * the setting is 'notify' or 'auto' (main.ts: 'auto' installs it as the viewer leaves the app, and tells only where
+ * that cannot be done), only while not busy (else when a later look finds the screen free, or after the next start)
+ * and at most once in NOTICE_DAYS days: a version that stays out is told again a week on, and a still newer one waits
+ * for that week to pass too. Every look weighs the notice, also on a day whose check was answered before. One look
+ * waits at a time: a later call for one takes the place of the one waiting. */
 export function checkVersion(busy: () => boolean, tell: (version: string) => void): void {
     if (!address) {
         return;
@@ -290,7 +314,7 @@ export function checkVersion(busy: () => boolean, tell: (version: string) => voi
             var today = dayOf(new Date());
             // (0: nothing was told yet)
             var since = gapOf(was.toldDay, today);
-            if (!version || prefs().versionCheck !== 'notify' || since > 0 && since < NOTICE_DAYS) {
+            if (!version || !tells() || since > 0 && since < NOTICE_DAYS) {
                 return;
             }
             if (busy()) {
