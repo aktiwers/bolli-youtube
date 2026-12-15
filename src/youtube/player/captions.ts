@@ -3,7 +3,9 @@
 // current one, with a time before each word (<00:00:03.151>). Shown whole at
 // the cue start, a line would appear up to 3 s before it is spoken, so words
 // appear at their times. Uploaded subtitles have no word times and are shown
-// as they are. Settings › Subtitle style: word by word, or two lines at a time.
+// as they are. Settings › Subtitle style: word by word, two lines at a time, or
+// sentence by sentence (sentences.ts: each sentence whole as its first word is
+// said, of automatic and uploaded subtitles alike; not on live streams).
 //
 // Parsing runs on the main thread after playback starts. An hour of words
 // (~8,000 cues, 370 KB) takes ~335 ms on the TV even in one pass, so it is
@@ -14,6 +16,7 @@ import { tr } from '../core/i18n.js';
 import { cleanText, Cue, parseVtt, pieceAt, SubtitleTrack } from './subtitles.js';
 import { prefs } from '../api/prefs.js';
 import { note } from './play-log.js';
+import { SentenceTrack } from './sentences.js';
 
 /** A word time in a cue's text (captured, so split keeps it) */
 var WORD_TIME = /<((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})>/;
@@ -35,14 +38,36 @@ var PAIR_GAP_S = 1;
 /** Subtitle style options (Settings and player): value, name and description */
 export var CAPTION_STYLES = [
     { value: 'words', name: tr('Word by word'), note: tr('Each word comes as it is said, as on YouTube') },
-    { value: 'lines', name: tr('Two lines at a time'), note: tr('Two lines show, then the next two take their place, as normal subtitles') }
+    { value: 'lines', name: tr('Two lines at a time'), note: tr('Two lines show, then the next two take their place, as normal subtitles') },
+    { value: 'sentences', name: tr('Sentence by sentence'), note: tr('Each whole sentence shows as its first word is said, until the next one starts') }
 ];
 
-/** The text shown at a time (null: none); styled: auto-generated, in a Subtitle style; stop: stop parsing */
+/** The text shown at a time (null: none); styled: in a Subtitle style; stop: stop parsing; nextAt: when the text
+ * changes after a time (-1: not known), for a style shown on time (sentences); source: the WebVTT it was made of
+ * (loadCaptions keeps it, for restyledFrom) */
 export interface Captions {
     textAt(t: number): string | null;
     styled?: boolean;
     stop?(): void;
+    nextAt?(t: number): number;
+    source?: string;
+}
+
+/** Whether subtitles shown as track are shown otherwise once the style is to instead of from: those in a style, and
+ * any (uploaded ones too) to or from sentence by sentence */
+export function restyles(track: Captions, from: string, to: string): boolean {
+    return from !== to && (!!track.styled || from === 'sentences' || to === 'sentences');
+}
+
+/** track in style to, made again from the file it was made of, without asking YouTube for it again: for a change to or
+ * from sentence by sentence (null otherwise, or if its file was not kept: then it is loaded again, as before) */
+export function restyledFrom(track: Captions, from: string, to: string, live?: boolean): Captions | null {
+    if (!track.source || from === to || from !== 'sentences' && to !== 'sentences') {
+        return null;
+    }
+    var again = captionsOf(track.source, to, live);
+    again.source = track.source;
+    return again;
 }
 
 /** Turns cues with word times into display cues: called per cue (times and raw text), then at the end */
@@ -57,8 +82,9 @@ export function translationsRefused(): boolean {
 }
 
 /** Load the subtitles at url in the set style, if still() says they are still wanted (else null). Retries once on
- * failure; a translation (translated) is not asked for while YouTube refuses them, and a refusal rejects at once. */
-export function loadCaptions(url: string, still: () => boolean, translated: boolean): Promise<Captions | null> {
+ * failure; a translation (translated) is not asked for while YouTube refuses them, and a refusal rejects at once. A
+ * live stream's (live) are not shown sentence by sentence (captionsOf) */
+export function loadCaptions(url: string, still: () => boolean, translated: boolean, live?: boolean): Promise<Captions | null> {
     if (translated && translationsRefused()) {
         return Promise.reject({ status: 429 });
     }
@@ -80,7 +106,14 @@ export function loadCaptions(url: string, still: () => boolean, translated: bool
                 }
             }, AGAIN_MS);
         });
-    }).then(function (vtt) { return still() ? captionsOf(vtt, prefs().captionStyle) : null; });
+    }).then(function (vtt) {
+        if (!still()) {
+            return null;
+        }
+        var track = captionsOf(vtt, prefs().captionStyle, live);
+        track.source = vtt;
+        return track;
+    });
 }
 
 /** Whether e is YouTube refusing a translation (429); if so, none is asked for REFUSED_MS (also after a retry) */
@@ -92,9 +125,14 @@ function refusal(e: any, translated: boolean): boolean {
     return refused;
 }
 
-/** YouTube's WebVTT as a track: with word times, word by word ('words') or two lines at a time ('lines'); without
- * word times, as it is */
-export function captionsOf(vtt: string, style: string): Captions {
+/** YouTube's WebVTT as a track: sentence by sentence ('sentences', with word times or without; as follows while they
+ * are made, or if there are none); else with word times, word by word ('words') or two lines at a time ('lines');
+ * without word times, as it is. A live stream's (live) are never sentence by sentence: its file may hold only what
+ * has been said so far, and Electric Eel shows a live stream's as they come too */
+export function captionsOf(vtt: string, style: string, live?: boolean): Captions {
+    if (style === 'sentences' && !live) {
+        return new SentenceTrack(vtt, function () { return captionsOf(vtt, 'words'); });
+    }
     if (!WORD_TIME.test(vtt)) {
         return new SubtitleTrack(parseVtt(vtt));
     }
