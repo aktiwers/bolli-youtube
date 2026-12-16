@@ -115,6 +115,7 @@ That gives you the app in `apps/bolli-youtube`.
 - [DeArrow](https://dearrow.ajay.app): the titles and thumbnails its users submit (CC BY-NC-SA 4.0). Its logo is based on [Twemoji](https://github.com/twitter/twemoji) (CC-BY 4.0).
 - [Return YouTube Dislike](https://returnyoutubedislike.com): the dislike counts.
 - [AiSList](https://github.com/Override92/AiSList): its lists of channels that make AI videos, by the AiSList contributors (CC BY-NC 4.0).
+- [Electric Eel](https://github.com/cygnusx-1-org/electriceel) (MIT, Copyright (c) 2020-present yuliskov) and the ExoPlayer it builds on (Apache 2.0): the subtitle style "Sentence by sentence" is a port of its way of showing subtitles a sentence at a time, see [apps/bolli-youtube/ported/README.md](apps/bolli-youtube/ported/README.md).
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [NewPipe](https://github.com/TeamNewPipe/NewPipeExtractor): the YouTube client the player asks for streams.
 - [AndroidX Media3](https://github.com/androidx/media) and [OkHttp](https://github.com/square/okhttp) (Apache 2.0): Android's own video player and its connections, which the Android app plays videos with.
 - Fonts: Roboto (Apache 2.0); Inter, Google Sans Flex, Geist, Bricolage Grotesque, Nunito, Atkinson Hyperlegible, Space Grotesk, IBM Plex Mono, Exo 2, Oswald, Barlow Condensed, Pixelify Sans and VT323 (SIL Open Font License 1.1). QR codes: [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase (MIT).
