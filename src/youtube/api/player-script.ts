@@ -72,6 +72,8 @@ var KEPT_COUNT = 3;
 /** The scripts' stream URL builders (urlBuilders: a scan of the whole script on the main thread, as the first video
  * starts), kept by script file as the solver's code is: worked out once a version */
 var BUILDERS_KEY = 'youtube.builders';
+/** Cached findNTransform descriptors per script file, avoiding repeated 2.6 MB regex scans across cold starts */
+var N_KEY = 'youtube.ntransform';
 /** The script path the last /tv page named: a cold start fetches it beside the page (the path seldom changes), and
  * takes it if the page names it too */
 var PATH_KEY = 'youtube.playerPath';
@@ -97,6 +99,8 @@ var TAIL = '\n;self.onmessage=function(e){var r;try{r={id:e.data.id,v:typeof e.d
     'catch(x){r={id:e.data.id,error:String(x)}}postMessage(r)};postMessage({ready:typeof self.__bolliN});';
 
 var script: Promise<PlayerScript> | null = null;
+/** Cached sts of the currently loaded script (0: not loaded yet) */
+var loadedSts = 0;
 /** The script fetched early from the path last named (taken once; a module variable, so no closure keeps its text) */
 var early: { path: string; got: Promise<{ status: number; text: string }> } | null = null;
 var worker: Worker | null = null;
@@ -107,6 +111,7 @@ var held = false;
 var roomy: (() => boolean) | null = null;
 var kept: { file: string; code: string }[] = load<{ file: string; code: string }[]>(KEPT_KEY) || [];
 var built: { file: string; names: string[] }[] = load<{ file: string; names: string[] }[]>(BUILDERS_KEY) || [];
+var foundTransforms: { file: string; t: NTransform | null }[] = load<{ file: string; t: NTransform | null }[]>(N_KEY) || [];
 
 /** Whether the script is at hand or on its way (asked for and not dropped since): a signed-in request then costs
  * its own round trip, not the script's 2.5 MB and its worker's start (~0.2 s of the page's thread) as well */
@@ -144,6 +149,7 @@ export function playerScript(): Promise<PlayerScript> {
                 if (!sts || js.lastIndexOf(END) < 0) {
                     throw lasting('The TV player script has an unexpected shape');
                 }
+                loadedSts = sts;
                 var ran = runSoon(js, file, 'its text after ' + (textAt - began) + ' ms (' + Math.round(js.length / 1024) + ' KB), ' + (Date.now() - textAt));
                 ran.then(null, function (e: Error) {
                     if (script === made) {
@@ -257,6 +263,29 @@ function classicScript(): Promise<{ w: Window; build: string; path: string }> {
 /** The signature timestamp being read for playerSts (one read at a time), and when one last found none */
 var stsAsked: Promise<number> | null = null;
 var stsFailedAt = 0;
+
+/** Fast signature timestamp for cold-start signed /player requests: returns immediately from the loaded script or
+ * localStorage-cached sts for the /tv page's build so /player runs in parallel with the 2.6 MB script download,
+ * falling back to `asked` only when YouTube rolled out an unseen build (avoiding any duplicate download). */
+export function fastPlayerSts(asked?: Promise<PlayerScript>): Promise<number> {
+    if (loadedSts && script) {
+        return Promise.resolve(loadedSts);
+    }
+    return classicScript().then(function (c) {
+        var kept = keptSts(c.build);
+        return kept || (asked || playerScript()).then(function (s) { return s.sts; });
+    }, function () {
+        return (asked || playerScript()).then(function (s) { return s.sts; });
+    });
+}
+
+/** Releases the idle player-script worker (~45 MB) under OS memory pressure when no video is playing */
+export function dropPlayerScript(): void {
+    if (!held && script) {
+        clearTimeout(idleTimer);
+        drop();
+    }
+}
 
 /** The signature timestamp of the classic script the /tv page names, without running it: the script's if it is loaded
  * (playerScript), else the one kept for that build, else read from the script (its 2.5 MB fetched and searched once
@@ -389,7 +418,7 @@ function keptFor(file: string): { file: string; code: string } | undefined {
  * (urlBuilders), else by the solver job's code for the script (file: <id>/<name>.js; kept from an earlier run: no
  * download) */
 function search(js: string, file: string): Promise<Transform> {
-    var found = findNTransform(js);
+    var found = nTransformFor(js, file);
     // (the signature through the stream URL builders, beside whichever way gives n: copy-protected formats signed)
     var builders = buildersFor(js, file);
     var sig = builders.length ? sigExport(builders) : '';
@@ -401,6 +430,18 @@ function search(js: string, file: string): Promise<Transform> {
             throw new Error(e.message + ' (solved: ' + other.message + ')');
         });
     });
+}
+
+/** Cached findNTransform result by script file (N_KEY), avoiding full-script regex scan on every cold start */
+function nTransformFor(js: string, file: string): NTransform | null {
+    var known = foundTransforms.filter(function (k) { return k.file === file; })[0];
+    if (known) {
+        return known.t;
+    }
+    var found = findNTransform(js);
+    foundTransforms = [{ file: file, t: found }].concat(foundTransforms.filter(function (k) { return k.file !== file; })).slice(0, KEPT_COUNT);
+    save(N_KEY, foundTransforms);
+    return found;
 }
 
 /** The script's stream URL builders, kept by file (BUILDERS_KEY), else found now and kept */
@@ -561,6 +602,7 @@ export function forgetScript(): void {
 function drop(): void {
     removeWorker();
     script = null;
+    loadedSts = 0;
 }
 
 function removeWorker(): void {

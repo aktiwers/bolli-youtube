@@ -52,7 +52,7 @@ html, body { background: #fff; color: #0f0f0f }
 .by-player-music-shade { background: rgba(0, 0, 0, .45) }
 .by-player-music-title { color: #fff }
 .by-player-music-artist { color: #c8c8c8 }
-.by-song-preview { box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 16px 48px rgba(0, 0, 0, .6) }
+.by-song-preview { box-shadow: 0 0 0 1px rgba(255, 255, 255, .16) }
 .by-song-preview-note { color: #fff; background: rgba(0, 0, 0, .72) }
 .by-player-music--vinyl .by-player-music-disc { background-color: #111; background-image: -webkit-repeating-radial-gradient(center, circle, #111 0, #111 3px, #242424 4px, #111 5px); background-image: repeating-radial-gradient(circle, #111 0, #111 3px, #242424 4px, #111 5px) }
 .by-player--peek { background: transparent }
@@ -284,7 +284,7 @@ html, body { background: #fff }
 .by-settings-tile-sign--none { border: 3px solid currentColor; background: linear-gradient(to top right, transparent 45%, currentColor 45%, currentColor 55%, transparent 55%) }
 .by-settings-button--focused .by-settings-tile-sign { color: #fff }
 .by-settings-tile .by-check { background: #fff; color: #0f0f0f }
-.by-settings--preview > .by-settings-panel { box-shadow: -24px 0 48px rgba(0, 0, 0, .5) }
+.by-settings--preview > .by-settings-panel { border-left: 1px solid rgba(0, 0, 0, .14) }
 .by-settings-backdrop { background: #fff }
 .by-colours { background: #212121; color: #f1f1f1 }
 .by-colours-tab { background: #333; color: #ddd }
@@ -470,7 +470,7 @@ html, body { background: #fff }
 .by-chatset-note { color: rgba(255, 255, 255, .75) }
 .by-chatset-hint-text { background: rgba(255, 255, 255, 0.9); color: #0f0f0f }
 .by-player .by-chatset-hint-text { background: rgba(15, 15, 15, .9); color: #fff }
-.by-volume { background: rgba(44, 44, 46, .92); box-shadow: 0 8px 28px rgba(0, 0, 0, .45) }
+.by-volume { background: rgba(44, 44, 46, .92); border: 1px solid rgba(255, 255, 255, .14) }
 .by-volume-icon { color: #fff }
 .by-volume-track { background: rgba(255, 255, 255, .28) }
 .by-volume-fill { background: #fff }
@@ -516,7 +516,7 @@ html, body { background: #fff }
 .by-watch-group { background: #373737 }
 .by-watch-group .by-watch-button { background: transparent }
 .by-watch-button--focused, .by-watch-group .by-watch-button--focused { background: #f1f1f1; color: #0f0f0f }
-.by-watch-sound { background: #282828; box-shadow: 0 8px 28px rgba(0, 0, 0, .5) }
+.by-watch-sound { background: #282828; border: 1px solid rgba(255, 255, 255, .14) }
 .by-watch-sound-line { color: #f1f1f1 }
 .by-watch-sound-value { color: #aaa }
 .by-watch-sound-line--focused { background: #f1f1f1; color: #0f0f0f }
@@ -528,7 +528,7 @@ html, body { background: #fff }
 .by-watch-sound-line--focused .by-watch-sound-fill, .by-watch-sound-line--focused .by-watch-sound-knob { background: #0f0f0f }
 .by-watch-button--on:after { background: #f00 }
 .by-watch-status { color: #aaa }
-.by-panel { background: #212121; box-shadow: -24px 0 48px rgba(0, 0, 0, .5) }
+.by-panel { background: #212121; border-left: 1px solid rgba(255, 255, 255, .14) }
 .by-panel-title { color: #f1f1f1 }
 .by-line { color: #0f0f0f }
 .by-panel .by-line { color: #f1f1f1 }
@@ -556,7 +556,7 @@ html, body { background: #fff }
 .by-chapter-gap { background: rgba(15, 15, 15, .9) }
 .by-paid { border-left: 3px solid #3ea6ff; background: rgba(15, 15, 15, .85); color: #f1f1f1 }
 .by-paid-row .by-paid { background: #060606 }
-.by-upnext { background: rgba(15, 15, 15, .92); box-shadow: 0 8px 32px rgba(0, 0, 0, .6); color: #f1f1f1 }
+.by-upnext { background: rgba(15, 15, 15, .92); border: 1px solid rgba(255, 255, 255, .14); color: #f1f1f1 }
 .by-upnext-label { color: #aaa }
 .by-upnext-img { background: #212121 }
 .by-upnext-channel { color: #aaa }
@@ -643,7 +643,7 @@ html, body { background: #fff }
 .by-library-card--4 { background-image: -webkit-linear-gradient(left, #7a5a06, #b08a14) }
 .by-library-card--5 { background-image: -webkit-linear-gradient(left, #8a1538, #c4295a) }
 .by-seek-preview-frame { box-shadow: 0 0 0 2px #f1f1f1 }
-.by-seek-preview-glow { box-shadow: 0 0 28px 10px rgba(0, 0, 0, .55) }
+.by-seek-preview-glow { box-shadow: 0 0 0 3px rgba(0, 0, 0, .65) }
 .by-seek-preview-time { color: #f1f1f1; text-shadow: 0 1px 3px rgba(0, 0, 0, .9) }
 .bd-pointer .bd-tile:not(.bd-tile--focused):hover .bd-tile-frame { box-shadow: 0 0 0 6px #6f6f6f }
 .bd-pointer .by-comment-button:not(.by-comment-button--focused):hover, .bd-pointer .by-watch-left .by-watch-button:not(.by-watch-button--focused):hover, .bd-pointer .by-watch-center .by-watch-button:not(.by-watch-button--focused):hover, .bd-pointer .by-watch-right > .by-watch-button:not(.by-watch-button--focused):hover { background: #606060; color: #f1f1f1 }

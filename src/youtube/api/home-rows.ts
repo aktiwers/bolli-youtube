@@ -122,8 +122,17 @@ export function rowFrom(key: string, videos: Video[], at?: number): void {
         return;
     }
     var f = filled();
-    f[key] = { at: at || Date.now(), videos: videos.filter(function (v) { return !v.page && !v.round; }).slice(0, MOST).map(homeVideo) };
-    save(ownKey(KEY), f);
+    var next = videos.filter(function (v) { return !v.page && !v.round; }).slice(0, MOST).map(homeVideo);
+    var now = at || Date.now();
+    var prev = f[key];
+    var same = !!prev && prev.videos.length === next.length;
+    for (var i = 0; same && i < next.length; i++) {
+        same = prev.videos[i].id === next[i].id && prev.videos[i].title === next[i].title;
+    }
+    if (!same || now - prev.at >= 1800000) {
+        f[key] = { at: now, videos: next };
+        save(ownKey(KEY), f);
+    }
     rowsShown('', f);
 }
 

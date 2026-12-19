@@ -195,19 +195,24 @@ export class SidePanel {
         return this.rows[i] = el;
     }
 
-    /** The rows from BEFORE above line index to AFTER below it made (with those made, one run): above at the top, AFTER
-     * more there at once (above), then below at the end */
-    private fill(index: number): void {
+    /** Ensures rows around index are materialized: batches both upward and downward growth in AFTER-sized chunks */
+    private fillAbove(index: number): void {
         var from = Math.max(0, index - BEFORE);
-        var to = Math.min(this.lines.length, index + AFTER + 1);
         if (this.first === this.end) {
             this.first = this.end = from;
         }
         if (from < this.first) {
             this.above(Math.max(0, from - AFTER));
         }
-        while (this.end < to) {
-            this.list.appendChild(this.made(this.end++));
+    }
+
+    private fillBelow(index: number): void {
+        var need = Math.min(this.lines.length, index + AFTER + 1);
+        if (need > this.end) {
+            var batchEnd = Math.min(this.lines.length, need + AFTER);
+            while (this.end < batchEnd) {
+                this.list.appendChild(this.made(this.end++));
+            }
         }
     }
 
@@ -315,18 +320,27 @@ export class SidePanel {
             to = this.step(to, 1);
         }
         var line = this.lines[to];
-        // (its rows made first, before anything here changes: above reads the layout as it is drawn)
+        // Materialize rows above first (above() reads current layout cleanly)
         if (line) {
-            this.fill(to);
+            this.fillAbove(to);
+        }
+        // If target row already exists, read its offsetTop BEFORE appending rows below or mutating focus classes (0 forced layouts)
+        var el = line ? this.rows[to] || null : null;
+        var scrollY = el ? -Math.max(0, el.offsetTop - ROOM) : 0;
+        if (line) {
+            this.fillBelow(to);
+            if (!el) {
+                el = this.rows[to] || null;
+                scrollY = el ? -Math.max(0, el.offsetTop - ROOM) : 0;
+            }
         }
         if (this.rows[this.focused]) {
             toggleClass(this.rows[this.focused], 'by-line--focused', false);
         }
         this.focused = to;
-        if (line) {
-            var el = this.rows[to];
+        if (line && el) {
             toggleClass(el, 'by-line--focused', true);
-            translate(this.list, 0, -Math.max(0, el.offsetTop - ROOM));
+            translate(this.list, 0, scrollY);
             if (line.focus) {
                 line.focus();
             }

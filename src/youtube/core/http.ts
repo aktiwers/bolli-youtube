@@ -9,6 +9,8 @@ export interface HttpError {
     message: string;
     /** The response text of an error reply (OAuth errors come as JSON) */
     body: string;
+    /** Retry-After delay in seconds when returned on HTTP 429/503 */
+    retryAfter?: number;
 }
 
 /** The services whose 404 says "nothing here", which is no failure: SponsorBlock without segments for a video (at
@@ -177,7 +179,14 @@ function send(method: string, url: string, body: string | null, headers?: { [nam
             if (xhr.status >= 200 && xhr.status < 300) {
                 resolve(xhr.responseText);
             } else {
-                reject(failedAt({ status: xhr.status, url: url, message: 'HTTP ' + xhr.status, body: xhr.responseText }));
+                var err: HttpError = { status: xhr.status, url: url, message: 'HTTP ' + xhr.status, body: xhr.responseText };
+                if (xhr.status === 429 || xhr.status === 503) {
+                    var ra = retryAfterSeconds(xhr);
+                    if (ra > 0) {
+                        err.retryAfter = ra;
+                    }
+                }
+                reject(failedAt(err));
             }
         };
         xhr.onerror = function () {
@@ -212,4 +221,23 @@ export function query(text: string): { [name: string]: string } {
         }
     });
     return out;
+}
+
+/** Parse Retry-After header (delta-seconds or HTTP-date) into whole seconds, 0 if absent or unreadable */
+function retryAfterSeconds(xhr: XMLHttpRequest): number {
+    var raw: string | null = null;
+    try {
+        raw = xhr.getResponseHeader('Retry-After');
+    } catch (e) {
+        return 0;
+    }
+    if (!raw) {
+        return 0;
+    }
+    var trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+        return parseInt(trimmed, 10);
+    }
+    var when = Date.parse(trimmed);
+    return when === when ? Math.max(0, Math.ceil((when - Date.now()) / 1000)) : 0;
 }

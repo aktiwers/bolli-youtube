@@ -39,7 +39,7 @@ import { fakedRequest } from '../core/fake-net.js';
 import { android } from '../core/platform.js';
 import { problem, quiet } from '../core/problems.js';
 import { pieceTimes } from './containers.js';
-import { appendRefused, AHEAD_MB, BEHIND_S, bufferedEnd, Engine, hopHole, jumpTarget, KEYFRAME_IN, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS,
+import { appendRefused, AHEAD_MB, BEHIND_S, bufferedEnd, Engine, fullBy, hopHole, jumpTarget, KEYFRAME_IN, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS,
     RETRIES, roomAhead, seekNudged, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, windowFrom } from './engine.js';
 import { closeAhead, freshKeys, initDataOf, keySession, keysOn, mediaKeys, playedWithKeys, prefixedKeysOn, releaseSessions } from './keys.js';
 import { durationOf } from './pace.js';
@@ -603,7 +603,7 @@ export class DrmEngine implements Engine {
         });
         pipe.onUpdate = function (i) {
             var t = self.tracks[i];
-            if (t) {
+            if (t && !self.closed()) {
                 self.land();
                 self.trim(t);
                 self.feed(t);
@@ -627,6 +627,9 @@ export class DrmEngine implements Engine {
         this.on('playing', function () { self.played(); });
         this.on('timeupdate', function () { self.moved(); });
         this.timer = setInterval(function () {
+            if (self.closed()) {
+                return;
+            }
             self.moved();
             self.land();
             self.tracks.forEach(function (t) {
@@ -731,11 +734,16 @@ export class DrmEngine implements Engine {
         return p.n > 0 && (!this.tracks[0].starts.length || this.window > 0 && Math.max(t.starts[p.n - 1], p.from) >= this.window - 0.05);
     }
 
+    /** Whether the engine stopped or the MediaSource closed under us (e.g. decoder error) */
+    private closed(): boolean {
+        return this.stopped || !this.pipe || this.pipe.source.readyState === 'closed';
+    }
+
     /** Each idle track fetches its next piece while less than AHEAD_S is buffered ahead (its init first; a start
      * elsewhere: its media only once both tracks' pieces are known and it has its landing). Within a window the one
      * piece past its end is fetched too, and held for the lift (feed) */
     private pump(): void {
-        if (this.stopped || this.lineWait) {
+        if (this.closed() || this.lineWait) {
             return;
         }
         for (var i = 0; i < this.tracks.length; i++) {
@@ -886,7 +894,7 @@ export class DrmEngine implements Engine {
     /** Appends the track's next fetched piece once its buffer is free: first what its landing has it remove (never
      * during a seek: a removal then hangs on this TV; the seek's end comes here again). A piece may wait on (waits) */
     private feed(t: Track): void {
-        if (!t.sb || this.stopped) {
+        if (!t.sb || this.closed()) {
             return;
         }
         this.plan(t);
@@ -947,7 +955,7 @@ export class DrmEngine implements Engine {
                 t.cut = p;
             }
         } catch (e) {
-            if ((e as Error).name !== 'QuotaExceededError') {
+            if (!fullBy(e as Error, false)) {
                 appendRefused(video, e as Error, p.data.byteLength);
                 this.onFail('media');
                 return;
@@ -1075,7 +1083,7 @@ export class DrmEngine implements Engine {
         var self = this;
         var l = this.landing;
         var pipe = this.pipe;
-        if (!l || !pipe || this.stopped) {
+        if (!l || !pipe || this.closed()) {
             return;
         }
         var planned = true;
@@ -1187,6 +1195,9 @@ export class DrmEngine implements Engine {
      * far past the playhead (left from before a jump back). Each up to a piece's start: the buffers hold whole pieces
      * (one partly there could only go in again over itself). Not while a landing is on its way */
     private trim(t: Track): void {
+        if (this.closed()) {
+            return;
+        }
         var b = t.sb && t.sb.buffered;
         if (!b || !b.length || t.sb!.updating || this.landing || this.video.seeking || !t.starts.length) {
             return;

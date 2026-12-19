@@ -57,6 +57,7 @@ import { isSpinner, Spinner } from '../ui/spinner.js';
 import { lookPart } from '../ui/theme.js';
 import { copied, startPicture } from '../views/tiles.js';
 import { CAPTION_STYLES, Captions, loadCaptions, restyledFrom, restyles, translationsRefused } from './captions.js';
+import { captionCacheKey } from './caption-cache.js';
 import { DashEngine, dropAhead, prefetchHeads, SKIP_CHAIN_S } from './dash.js';
 import { DrmEngine, leaveEarly, prefetchDrm } from './drm-engine.js';
 import { BEHIND_MB, bufferedEnd, Engine, Handover, handoverFormat, lengthOf, LivePlays, nativeHook, sameFormat, SWITCH_MIN_S } from './engine.js';
@@ -97,7 +98,7 @@ import { noticeChip, setNotice, SoundNow, WatchPage } from './watch-page.js';
 /** How long a prepared start (startOf) waits for SponsorBlock's segments, and a start once its streams are in (they
  * are asked at once together, so they are usually in by then) */
 var SEGMENTS_WAIT_MS = 1000;
-var START_SEGMENTS_MS = 300;
+var START_SEGMENTS_MS = 150;
 var JUMP_S = 10;
 /** aim's wait for a jump that waits for OK (Jump on OK: okWait) */
 var ON_OK = -2;
@@ -560,6 +561,7 @@ export class OwnPlayer {
     /** YouTube's most replayed graph over the info bar's progress bar, and the video's (null: none) */
     private osdReplays: ReplayGraph;
     private replays: Replays | null = null;
+    private replaysAsked = false;
     /** YouTube's "Includes paid promotion" chip, top left for the first seconds (Streams.paid), and its AI label beside it
      * (WatchInfo.ai) */
     private paidChip: HTMLElement;
@@ -1099,7 +1101,11 @@ export class OwnPlayer {
                 if (type === 'seeking') {
                     self.evenLast = -1;
                 }
-                self.armSubtitle(false);
+                if ((type === 'seeking' || type === 'seeked') && self.ownTime()) {
+                    self.drawSubtitle(false);
+                } else {
+                    self.armSubtitle(false);
+                }
             });
         });
         // The bar's time at the new rate: a paused video has no time update to tell it (webOS: a new pace starts its
@@ -1504,6 +1510,10 @@ export class OwnPlayer {
             // Not for Android's own player: its layer is no pipeline of the page's, and it fetches its own heads
             var mimes = [f.video.mime, f.audio.mime];
             var hdr = !!hdrOf(f.video.mime);
+            if ((hdr || !!s.drm) && nativePlays(s)) {
+                gone();
+                return;
+            }
             if (!nativePlays(s) && (hdr || replacesPipeline(mimes))) {
                 if (s.drm) {
                     prefetchDrm(f.video, f.audio, s, still, start.t, start.t !== t);
@@ -2832,6 +2842,7 @@ export class OwnPlayer {
         // The watch page shows its own under the title
         this.hideNotices();
         this.askInfo();
+        this.askReplays();
         this.watch.show();
         if (this.layLater()) {
             this.onChange();
@@ -3753,19 +3764,9 @@ export class OwnPlayer {
         this.showMusic(s, want.id);
         // The speed it plays at (a live stream's normal: the speed chosen comes back for a video after it)
         this.video.defaultPlaybackRate = this.video.playbackRate = this.elementRate();
-        // The most replayed graph (a live stream has none)
-        var self = this;
-        if (prefs().replays && !s.live && !this.replays) {
-            replays(want.id).then(function (r) {
-                if (self.want !== want) {
-                    return;
-                }
-                if (r && !self.laidOut()) {
-                    self.replaysLater = r;
-                } else {
-                    self.setReplays(r);
-                }
-            }, function () { return undefined; });
+        // The most replayed graph (fetched lazily when OSD or watch page is shown; Shorts & live have none)
+        if (this.osd.shown || this.watch.shown) {
+            this.askReplays();
         }
         this.osdSeek.set(s.storyboard);
         this.watch.seek.set(s.storyboard);
@@ -3828,6 +3829,7 @@ export class OwnPlayer {
                 return;
             }
             self.streams = s;
+            startedAhead(s);
             // (a start by the account's streams plays the sound Settings name: one asked for is made with it)
             if (byAccount(s)) {
                 self.soundAsked = null;
@@ -3835,11 +3837,10 @@ export class OwnPlayer {
             self.audioTrack = first.track || startTrack(s.audios);
             self.soundChanged();
             self.showDetails(s, want);
-            // SponsorBlock's segments (asked with the streams, at OK) waited for a moment if not in yet, so a start in a
-            // skip begins past it instead of seeking there once they come. The format is set meanwhile (a quality or audio
-            // picked in that moment starts it: then that start stands)
+            // SponsorBlock's segments (asked with the streams, at OK) waited briefly only when skips are enabled;
+            // when no skip categories are active, start playback immediately with zero wait.
             self.format = video;
-            within(self.segmentsAsked, START_SEGMENTS_MS, []).then(function () {
+            var startNow = function (): void {
                 if (gen !== self.gen || self.engine) {
                     return;
                 }
@@ -3854,7 +3855,12 @@ export class OwnPlayer {
                 // one where it stands)
                 self.playFormat(video as Format, from, anew && !self.held, anew);
                 self.captionsCame(s, want);
-            });
+            };
+            if (prefs().skip.length) {
+                within(self.segmentsAsked, START_SEGMENTS_MS, []).then(startNow);
+            } else {
+                startNow();
+            }
         }, function (e: NoStreams) {
             if (gen !== self.gen) {
                 return;
@@ -5541,6 +5547,7 @@ export class OwnPlayer {
         this.format = null;
         this.audioTrack = null;
         this.infoAsked = false;
+        this.replaysAsked = false;
         this.infoLater = this.replaysLater = null;
         this.textsDue = false;
         this.soonFrom = null;
@@ -5784,6 +5791,7 @@ export class OwnPlayer {
             this.markPaused();
         }
         this.lightOsd();
+        this.askReplays();
         this.keepLoaded();
         // A jump's frames and the chapter row's pictures ready before they show (the pictures not while a jump starts:
         // its video comes first)
@@ -5837,6 +5845,27 @@ export class OwnPlayer {
         this.showChat();
         this.startAi();
         return true;
+    }
+
+    /** Fetch YouTube's most-replayed graph on demand when the seekbar/watch page shows (skipped for Shorts & live) */
+    private askReplays(): void {
+        var want = this.want;
+        var s = this.streams;
+        if (this.replaysAsked || this.replays || !want || want.shorts || !s || s.live || !prefs().replays) {
+            return;
+        }
+        this.replaysAsked = true;
+        var self = this;
+        replays(want.id).then(function (r) {
+            if (self.want !== want) {
+                return;
+            }
+            if (r && !self.laidOut()) {
+                self.replaysLater = r;
+            } else {
+                self.setReplays(r);
+            }
+        }, function () { return undefined; });
     }
 
     /** Request the watch page details once */
@@ -6679,10 +6708,12 @@ export class OwnPlayer {
         var down = list[at + 1] || null;
         var up = at > 0 ? list[at - 1] : null;
         var v = this.video;
+        var rate = rateOf(v);
         var ahead = bufferedEnd(bufferedOf(v), timeOf(v)) - timeOf(v);
+        var most = engine.readahead ? engine.readahead / rate : undefined;
         var now = Date.now();
-        // (a live stream at its head tells no speed: its segments come as they are made)
-        var step = this.auto.step(now, ahead, f.bitrate, up ? up.bitrate : 0, engine.readahead, !!engine.lagging && !engine.lagging());
+        // (a live stream at its head tells no speed: its segments come as they are made; scale bitrate & buffer to wall-clock speed)
+        var step = this.auto.step(now, ahead / rate, f.bitrate * rate, up ? up.bitrate * rate : 0, most, !!engine.lagging && !engine.lagging());
         var to = step < 0 ? down : step > 0 ? up : null;
         if (!to) {
             return;
@@ -6899,9 +6930,19 @@ export class OwnPlayer {
     /** The subtitle at the video's time now (none: nothing), and the timer for its next change (byTimer: run by it) */
     private drawSubtitle(byTimer: boolean): void {
         var track = this.track;
+        if (!track) {
+            this.subtitleView.show(null);
+            this.evenRun();
+            if (this.subtitleTimer) {
+                clearTimeout(this.subtitleTimer);
+                this.subtitleTimer = 0;
+                this.subtitleDue = 0;
+            }
+            return;
+        }
         this.evenRun();
         var t = this.subtitleTime();
-        this.subtitleView.show(track ? track.textAt(t) : null);
+        this.subtitleView.show(track.textAt(t));
         this.armSubtitle(byTimer, t);
     }
 
@@ -6922,7 +6963,7 @@ export class OwnPlayer {
      * own is not this clock's) */
     private evenWanted(): boolean {
         var track = this.track;
-        return !!(track && track.timed && track.timed()) && this.runsOn() && pace() === 1 && rateOf(this.video) === 1;
+        return !!(track && track.timed && track.timed()) && this.runsOn() && pace() === 1 && rateOf(this.video) > 0;
     }
 
     /** The even clock reads on while it is wanted (made the first time it is), and not otherwise */
@@ -6930,7 +6971,8 @@ export class OwnPlayer {
         var self = this;
         var wanted = this.evenWanted();
         if (wanted && !this.even) {
-            this.even = new EvenTime(function () { return self.video.currentTime; }, function () { return self.evenWanted(); });
+            this.even = new EvenTime(function () { return self.video.currentTime; }, function () { return self.evenWanted(); },
+                function () { return rateOf(self.video); });
         }
         if (this.even) {
             this.even.run(wanted);
@@ -6946,20 +6988,21 @@ export class OwnPlayer {
         var self = this;
         var load = ++this.captionLoad;
         var still = function (): boolean { return self.caption === c && self.captionLoad === load; };
+        var cacheKey = captionCacheKey(this.want ? this.want.id : '', c.kind, c.language, c.source ? c.source.language : '', c.name, c.source ? c.source.kind : '');
         loadCaptions(c.url, still, c.kind === 'translated', !!(this.streams && this.streams.live), function () {
             return self.subtitleTime();
-        }).then(function (track) {
+        }, cacheKey, c.kind === 'own').then(function (track) {
             if (track && still()) {
                 self.showsTrack(track);
             } else if (track && track.stop) {
                 // (not wanted any more: what it started, sentences in the making, ends)
                 track.stop();
             }
-        }, function () {
+        }, function (err) {
             if (!still()) {
                 return;
             }
-            if (c!.kind === 'translated' && translationsRefused()) {
+            if (c!.kind === 'translated' && (translationsRefused() || err && err.softBlock)) {
                 self.untranslated(c!);
                 return;
             }
@@ -7102,7 +7145,7 @@ export class OwnPlayer {
             this.tagQuality(v.videoHeight);
         }
         // (by the format playing: on a reused pipeline the element may still tell the video before's size a moment)
-        if (this.moving && this.format) {
+        if (this.moving && this.format && (!this.fitShape || this.format.width !== this.fitW || this.format.height !== this.fitH || this.fitted && !this.video.style.width)) {
             this.fit(this.format.width, this.format.height);
         }
         // Playing with data and not seeking (not a start's seek before the picture arrives, nor one its engine has
@@ -7146,9 +7189,12 @@ export class OwnPlayer {
                 this.shorts.moved(want.id);
             }
             var gen = this.gen;
+            var isShort = !!want.shorts;
             setTimeout(function () {
                 if (gen === self.gen && self.moving) {
-                    self.osdSeek.prefetch(timeOf(self.video), true);
+                    if (!isShort) {
+                        self.osdSeek.prefetch(timeOf(self.video), true);
+                    }
                     self.flatCheck();
                 }
             }, FRAMES_AHEAD_MS);
@@ -7402,9 +7448,6 @@ export class OwnPlayer {
                 return;
             }
             var t = timeOf(v);
-            if (self.tries.roomAt >= 0) {
-                self.roomPassed();
-            }
             var buffered = bufferedOf(v);
             var end = bufferedEnd(buffered, t);
             var stood = (v.seeking || v.readyState < 3 || t === last) && end <= loaded;
@@ -7420,6 +7463,9 @@ export class OwnPlayer {
                 ahead = bufferedEnd(buffered, t, 0) - t;
             }
             var frozen = !v.seeking && t === last && ahead >= FROZEN_AHEAD_S && !self.jumpComing() && !self.landing;
+            if (self.tries.roomAt >= 0 && !stood && !frozen && !v.seeking && v.readyState >= 3 && t > last) {
+                self.roomPassed();
+            }
             last = t;
             loaded = end;
             var freeze = self.freezes.note(frozen, Date.now());
@@ -7464,6 +7510,13 @@ export class OwnPlayer {
         var now = Date.now();
         this.stalls.note(false, now);
         this.freezes.note(false, now);
+    }
+
+    /** Releases hidden watch-page related tiles and images under OS memory pressure */
+    trimMemory(): void {
+        if (this.watchPage) {
+            this.watchPage.trimMemory();
+        }
     }
 
     /** To the background: stop the video; back: resume where it was. One that stood paused comes back paused: its
@@ -7700,16 +7753,38 @@ function firstOf(s: Streams, itag: number | undefined, audioId: string | undefin
     };
 }
 
-/** What asked brings, or otherwise once ms have passed */
+/** What asked brings, or otherwise once ms have passed (cancels timer when asked settles) */
 function within<T>(asked: Promise<T>, ms: number, otherwise: T): Promise<T> {
-    return Promise.race([asked, new Promise<T>(function (ok) { setTimeout(function () { ok(otherwise); }, ms); })]);
+    return new Promise<T>(function (ok, fail) {
+        var done = false;
+        var timer = setTimeout(function () {
+            if (!done) {
+                done = true;
+                ok(otherwise);
+            }
+        }, ms);
+        asked.then(function (v) {
+            if (!done) {
+                done = true;
+                clearTimeout(timer);
+                ok(v);
+            }
+        }, function (e) {
+            if (!done) {
+                done = true;
+                clearTimeout(timer);
+                fail(e);
+            }
+        });
+    });
 }
 
 /** A start of video id at t as the player makes it, so preload, previews and Up next prepare what it takes: the streams
  * asked, its formats (null: none playable) and where it starts (past a skip segment containing t; SponsorBlock waited
  * for SEGMENTS_WAIT_MS at most: a start then goes on without its segments too) */
 export function startOf(asked: Promise<Streams>, id: string, t: number): Promise<{ streams: Streams; formats: StartFormats | null; t: number }> {
-    var parts = within(segments(id, prefs().skip), SEGMENTS_WAIT_MS, [] as Segment[]);
+    var skip = prefs().skip;
+    var parts = skip.length ? within(segments(id, skip), SEGMENTS_WAIT_MS, [] as Segment[]) : Promise.resolve([] as Segment[]);
     return Promise.all<any>([asked, parts]).then(function (got) {
         var parts = got[1] as Segment[];
         var none = {};

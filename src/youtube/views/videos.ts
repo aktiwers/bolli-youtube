@@ -51,7 +51,7 @@ var BUTTON_ICONS: { [iconType: string]: string } = {
 };
 
 /** Rows this old are refreshed behind the ones shown (Subscriptions sooner: main.ts) */
-var REFRESH_MS = 30 * 60 * 1000;
+var REFRESH_MS = 15 * 60 * 1000;
 /** Rows fetched at most this long ago were fetched just now (drawFresh); a kept page's are older */
 var ANEW_MS = 5000;
 
@@ -109,6 +109,18 @@ function sameStart(fresh: Shelf[], shown: Shelf[]): boolean {
             if (a[j].id !== b[j].id) {
                 return false;
             }
+        }
+    }
+    return true;
+}
+
+function sameTabs(a: Tab[], b: Tab[]): boolean {
+    if (a.length !== b.length) {
+        return false;
+    }
+    for (var i = 0; i < a.length; i++) {
+        if (a[i].title !== b[i].title || a[i].token !== b[i].token || !!a[i].chosen !== !!b[i].chosen) {
+            return false;
         }
     }
     return true;
@@ -301,6 +313,10 @@ export class FeedHost {
     askOnce(): void {
         this.feed.askOnce();
     }
+
+    destroy(): void {
+        this.feed.destroy();
+    }
 }
 
 /** A screen's cached rows, and a check (run once they show) whether they belong to the current account */
@@ -437,6 +453,7 @@ export class FeedView implements View {
     /** The video played from here: its tile stays when fresh rows replace the ones under it */
     private played = '';
     private restTimer = 0;
+    private freshenTimer = 0;
     /** Not shown but kept drawn (keep) */
     private kept = false;
     private stack: RowStack;
@@ -673,17 +690,31 @@ export class FeedView implements View {
         }
     }
 
-    /** The app has come back to the front: old rows are refetched, and the fresh ones are drawn as soon as they come
-     * unless a key came first (then once out of view, as ever). So nothing needs to be asked for while the app is
-     * out of sight for the rows to be new when it is opened */
+    /** The app has come back to the front (or a video just closed): old rows are refetched, and the fresh ones are
+     * drawn as soon as they come unless a key came first (then once out of view, as ever). Waiting fresh rows that are
+     * still current swap in immediately; stale ones are dropped and refetched. */
     renewInFront(): void {
+        this.played = '';
         this.atOnce = true;
+        if (this.fresh && !this.loading) {
+            if (Date.now() - this.fresh.at < (this.opts.refreshMs || REFRESH_MS)) {
+                this.freshen(true);
+                return;
+            }
+            this.fresh = null;
+            this.stale = false;
+        }
         this.renewIfOld();
     }
 
     /** Refetches old rows behind the ones shown (swapped in once out of view); now: whatever their age */
     renewIfOld(rest?: boolean, now?: boolean): void {
-        if (!this.loading && (now || this.fetchedAt && !this.stale && Date.now() - this.fetchedAt >= (this.opts.refreshMs || REFRESH_MS))) {
+        var maxAge = this.opts.refreshMs || REFRESH_MS;
+        if (!this.loading && this.fresh && Date.now() - this.fresh.at >= maxAge) {
+            this.fresh = null;
+            this.stale = false;
+        }
+        if (!this.loading && (now || this.fetchedAt && !this.stale && Date.now() - this.fetchedAt >= maxAge)) {
             this.fetch(true, rest);
         }
     }
@@ -731,10 +762,13 @@ export class FeedView implements View {
      * swap draws the rows anew, ~0.1 s the keys would wait: not within the key that put the screen aside) */
     private freshenAtRest(): void {
         var self = this;
+        clearTimeout(this.freshenTimer);
+        this.freshenTimer = 0;
         if (!this.fresh) {
             return;
         }
         (function look(): void {
+            self.freshenTimer = 0;
             if (!self.kept || !self.fresh || self.dead) {
                 return;
             }
@@ -742,7 +776,7 @@ export class FeedView implements View {
             if (rested >= FRESH_REST_MS) {
                 self.freshen();
             } else {
-                setTimeout(look, FRESH_REST_MS - rested);
+                self.freshenTimer = setTimeout(look, FRESH_REST_MS - rested) as unknown as number;
             }
         })();
     }
@@ -769,9 +803,14 @@ export class FeedView implements View {
     destroy(): void {
         this.gen++;
         this.dead = true;
+        clearTimeout(this.restTimer);
+        this.restTimer = 0;
+        clearTimeout(this.freshenTimer);
+        this.freshenTimer = 0;
         this.added = null;
         this.paging.stop();
         this.tiles.stop();
+        this.stack.destroy();
     }
 
     /** Out of view for now (the app goes to the background): swap in waiting fresh rows */
@@ -916,6 +955,9 @@ export class FeedView implements View {
 
     onKey(code: number): boolean {
         this.atOnce = false;
+        if (code === KEY.LEFT || code === KEY.RIGHT || code === KEY.UP || code === KEY.DOWN) {
+            this.played = '';
+        }
         if (this.at === 'tabs') {
             return this.tabKey(code);
         }
@@ -1470,6 +1512,7 @@ export class FeedView implements View {
             this.fetch();
             return true;
         }
+        this.played = '';
         this.atOnce = true;
         this.renewIfOld(false, true);
         return true;
@@ -1560,6 +1603,7 @@ export class FeedView implements View {
             return false;
         }
         this.stale = true;
+        this.atOnce = true;
         this.unchecked = kept;
         mark('keptRows');
         // (a custom logo shown by its address loads only now)
@@ -1641,11 +1685,32 @@ export class FeedView implements View {
                 return;
             }
             self.loading = false;
-            // Refreshed while hidden and unchanged (as drawn through the filters, as the shown ones are): nothing to draw
-            var drawn = rows && self.stale && document.hidden && !self.grid ? filterShelves(self.opts.filter, rows.shelves) : null;
-            if (drawn && drawn.length === self.paging.shelves.length && sameStart(drawn, self.paging.shelves)) {
+            // Refreshed and unchanged (as drawn through the filters, as the shown ones are): refresh metadata & tokens without DOM churn
+            var drawn = rows && self.stale && !self.grid ? filterShelves(self.opts.filter, rows.shelves) : null;
+            if (drawn && drawn.length === self.paging.shelves.length && sameStart(drawn, self.paging.shelves) && sameTabs(rows!.tabs || [], self.tabs)) {
+                for (var si = 0; si < drawn.length; si++) {
+                    var shownShelf = self.paging.shelves[si];
+                    var freshShelf = drawn[si];
+                    // Only update shelf continuation token if the user has not already paged further right
+                    if (shownShelf.videos.length === freshShelf.videos.length) {
+                        shownShelf.next = freshShelf.next;
+                        shownShelf.videos = freshShelf.videos;
+                    } else {
+                        for (var vi = 0; vi < freshShelf.videos.length; vi++) {
+                            shownShelf.videos[vi] = freshShelf.videos[vi];
+                        }
+                    }
+                }
+                self.tiles.refresh(drawn);
+                self.unchecked = null;
                 self.stale = false;
+                self.source = rows;
+                self.paging.setNext(rows!.next || '');
                 self.fetchedAt = Date.now();
+                self.aheadInSight();
+                if (self.opts.onDrawn) {
+                    self.opts.onDrawn();
+                }
                 return;
             }
             // Videos shown ahead of their list (opts.early): the list now. The same as far as it goes: nothing is drawn
@@ -1912,6 +1977,7 @@ export class FeedView implements View {
         }
         if (!grid !== !self.grid || list !== self.list || shorts !== self.shortGrid || !self.paging.shelves.length) {
             // Switching between rows, grid and list (and a grid of Shorts): each has its own row height
+            self.stack.destroy();
             self.el.removeChild(self.stack.el);
             self.list = list;
             self.shortGrid = shorts;

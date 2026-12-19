@@ -89,6 +89,10 @@ export interface AndroidShell {
      * shellSays). False: not taken (an address that is not https, a sha256 that is not one, an install already on its
      * way). Missing in shells built before it */
     installUpdate?(url: string, sha256: string, quiet: boolean): boolean;
+    /** Whether Android reports a low-RAM device (ActivityManager.isLowRamDevice). Missing in shells built before it */
+    lowRam?(): boolean;
+    /** Total device RAM in megabytes (ActivityManager.MemoryInfo.totalMem). Missing in shells built before it */
+    ramMb?(): number;
 }
 
 /** webOS TV 1.x-2.x's old engine: promise.js stood in for its Promise and marked it (never where the engine names its
@@ -100,6 +104,37 @@ export function oldEngine(): boolean {
 /** The Android app around the page, or null (webOS, a browser) */
 export function android(): AndroidShell | null {
     return (window as unknown as { BolliAndroid?: AndroidShell }).BolliAndroid || null;
+}
+
+var lowRamChecked = false;
+var lowRamShell: AndroidShell | null = null;
+var lowRamCached = false;
+
+/** Whether the device is low-RAM (<= 1.5 GB total RAM or Android ActivityManager.isLowRamDevice). Cached per shell. */
+export function lowRamDevice(): boolean {
+    var shell = typeof window !== 'undefined' ? android() : null;
+    if (lowRamChecked && shell === lowRamShell) {
+        return lowRamCached;
+    }
+    var low = false;
+    if (shell) {
+        if (shell.lowRam && shell.lowRam()) {
+            low = true;
+        } else if (shell.ramMb) {
+            var mb = shell.ramMb();
+            if (mb > 0 && mb <= 1536) {
+                low = true;
+            }
+        }
+    }
+    if (!low) {
+        var nav = typeof navigator !== 'undefined' ? (navigator as unknown as { deviceMemory?: number }) : null;
+        low = !!(nav && typeof nav.deviceMemory === 'number' && nav.deviceMemory > 0 && nav.deviceMemory <= 1);
+    }
+    lowRamChecked = true;
+    lowRamShell = shell;
+    lowRamCached = low;
+    return low;
 }
 
 /** The Android app's own video layer as its script named it on the page (BolliNative), or undefined: webOS, an APK

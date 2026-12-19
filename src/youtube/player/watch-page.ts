@@ -189,6 +189,9 @@ export class WatchPage {
     private listAt = -1;
     /** Settings › Playlist in the player as the rows were built (changed in the player's settings: built again) */
     private rowsFor = '';
+    /** Related rows and channel avatar are built lazily when the watch page is shown, avoiding background image/DeArrow/length bursts during playback */
+    private rowsBuilt = false;
+    private avatarShown = '';
     /** The video it is for ('' none yet; set a turn after a start: setVideo) */
     id = '';
     private info: WatchInfo | null = null;
@@ -449,6 +452,9 @@ export class WatchPage {
     clear(): void {
         this.hide();
         this.gen++;
+        this.unlisten();
+        this.unlisten = function (): void { return undefined; };
+        this.tiles.stop();
         this.commentsAhead = null;
         this.info = null;
         this.saved = false;
@@ -456,6 +462,8 @@ export class WatchPage {
         this.dislikesAsked = false;
         this.description = '';
         this.stack.setRows([]);
+        this.rowsBuilt = false;
+        this.avatarShown = '';
         this.marks.draw([], [], 0);
         this.setPaid('');
         setNotice(this.ai, '');
@@ -500,10 +508,11 @@ export class WatchPage {
         return this.info;
     }
 
-    /** The video's details arrived (null: failed): builds the related tiles and fetches their pictures, even while
-     * the page is hidden */
+    /** The video's details arrived (null: failed): keeps metadata ready for chapters/chat/Up Next, and builds related
+     * tiles/images only when the watch page is actually shown */
     setInfo(info: WatchInfo | null): void {
         this.info = info;
+        this.rowsBuilt = false;
         if (!info) {
             this.setStatus(tr('Could not load the related videos.'));
             return;
@@ -516,15 +525,21 @@ export class WatchPage {
         this.drawMeta();
         this.describeAnew();
         this.askDislikes();
-        setSrc(this.avatar, info.avatar);
-        this.drawRows();
         this.buttons.draw();
-        this.drawAccount();
+        if (this.shown) {
+            if (this.avatarShown !== info.avatar) {
+                this.avatarShown = info.avatar;
+                setSrc(this.avatar, info.avatar);
+            }
+            this.drawRows();
+            this.drawAccount();
+        }
     }
 
-    /** The related videos, three a line (they arrive during a start, the page hidden: tiles built once drawn), after the
-     * playlist's row; their Shorts in a row after them where Shorts show there */
+    /** The related videos, three a line (built on demand when the page shows), after the playlist's row; their Shorts
+     * in a row after them where Shorts show there */
     private drawRows(): void {
+        this.tiles.stop();
         this.tiles = new VideoTiles();
         var self = this;
         this.tiles.shown = function () { return self.stack.rows; };
@@ -534,9 +549,10 @@ export class WatchPage {
         // (less what Settings › Filters hides there)
         var lines = gridLines(this.tiles.items(filterVideos('related', (this.info as WatchInfo).related), t.size.px), t.perLine, t.tile, t.layout,
             undefined, t.grow || undefined, t.grow ? t.bigUnder : undefined, t.size.px);
-        var row = this.listRow();
-        var shorts = this.shortsRow();
+        var row = this.listRow(t);
+        var shorts = this.shortsRow(t);
         this.rowsFor = prefs().listDown;
+        this.rowsBuilt = true;
         // (the page is kept from video to video: its pitch as the text and tile sizes have it now; a focused line that
         // grows: the lines below it lower by as much)
         this.stack.setPitch(rowHeight(t.tile, true, t.layout));
@@ -591,16 +607,16 @@ export class WatchPage {
 
     /** The playlist's row (Settings › Playlist in the player: the watch page's first row): its name and where the video
      * is in it, the video marked as playing (null: none) */
-    private listRow(): TileRow | null {
+    private listRow(t?: { size: ScreenTiles; tile: TileShape; grow: TileShape | null; layout: TileLayout; bigUnder: number; perLine: number; focusTop: number; short: TileShape }): TileRow | null {
         var list = this.playlist;
         var id = this.id;
         this.listAt = -1;
         if (!list || prefs().listDown !== 'row' || !list.videos.length) {
             return null;
         }
-        var t = this.related();
+        var shape = t || this.related();
         var at = -1;
-        var items = this.tiles.items(list.videos, t.size.px).map(function (item, i) {
+        var items = this.tiles.items(list.videos, shape.size.px).map(function (item, i) {
             if (item.id !== id) {
                 return item;
             }
@@ -611,18 +627,18 @@ export class WatchPage {
             return null;
         }
         this.listAt = at;
-        return new TileRow({ title: list.title + KEYS_GAP + placeIn(list, id), shape: t.tile, layout: copied(t.layout, { head: LIST_HEAD }), extraHeight: LIST_HEAD,
-            items: items, noWrap: true, lazy: true, px: t.size.px });
+        return new TileRow({ title: list.title + KEYS_GAP + placeIn(list, id), shape: shape.tile, layout: copied(shape.layout, { head: LIST_HEAD }), extraHeight: LIST_HEAD,
+            items: items, noWrap: true, lazy: true, px: shape.size.px });
     }
 
     /** The related Shorts' row, upright tiles under their heading (null: none, or Shorts do not show there) */
-    private shortsRow(): TileRow | null {
+    private shortsRow(t?: { size: ScreenTiles; tile: TileShape; grow: TileShape | null; layout: TileLayout; bigUnder: number; perLine: number; focusTop: number; short: TileShape }): TileRow | null {
         var shorts = filterVideos('related', (this.info as WatchInfo).shorts || []);
         if (!shorts.length || !shortsShown('related')) {
             return null;
         }
-        var t = this.related();
-        return new TileRow({ title: tr('Shorts'), shape: t.short, layout: copied(t.layout, { head: LIST_HEAD }), extraHeight: LIST_HEAD + t.short.h - t.tile.h,
+        var shape = t || this.related();
+        return new TileRow({ title: tr('Shorts'), shape: shape.short, layout: copied(shape.layout, { head: LIST_HEAD }), extraHeight: LIST_HEAD + shape.short.h - shape.tile.h,
             items: this.tiles.items(shorts), noWrap: true, lazy: true, kind: 'short' });
     }
 
@@ -706,10 +722,16 @@ export class WatchPage {
     show(related?: boolean): void {
         this.zone = 'buttons';
         this.openSound(false);
-        // (the playlist's row, as Settings › Playlist in the player says now)
-        if (this.info && this.rowsFor !== prefs().listDown) {
-            this.drawRows();
-            this.buttons.draw();
+        // (build related rows & channel avatar lazily on show, or rebuild when Settings › Playlist in the player changed)
+        if (this.info) {
+            if (this.avatarShown !== this.info.avatar) {
+                this.avatarShown = this.info.avatar;
+                setSrc(this.avatar, this.info.avatar);
+            }
+            if (!this.rowsBuilt || this.rowsFor !== prefs().listDown) {
+                this.drawRows();
+                this.buttons.draw();
+            }
         }
         this.buttons.focus(this.playAt);
         this.shown = true;
@@ -1214,6 +1236,17 @@ export class WatchPage {
             this.knob.style.left = knob;
         }
         setIcon(this.playButton, v.paused ? 'play' : 'pause');
+    }
+
+    /** Frees hidden related tiles and avatar images under OS memory pressure; rebuilt automatically on next show() */
+    trimMemory(): void {
+        if (!this.shown && this.rowsBuilt) {
+            this.tiles.stop();
+            this.stack.setRows([]);
+            this.rowsBuilt = false;
+            this.avatarShown = '';
+            setSrc(this.avatar, '');
+        }
     }
 
     /** The pointer moved: shown a while longer (as YouTube's controls stay while it moves) */

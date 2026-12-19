@@ -60,6 +60,8 @@ export interface VideoShell {
      * YouTube's service did not answer or failed with its own trouble, asked once more already (keys.ts licence: the
      * shell fails as 'network', not as the key system's). An APK's shell from before it has none, and plays nothing copy-protected (Hook.drm) */
     licensed(n: number, licence: string, key: string): void;
+    /** Best-effort DNS warm-up for a googlevideo.com media host (zero HTTP requests) */
+    warm?(url: string, key: string): void;
     /** The video let go (its decoders kept for the next one) */
     stop(): void;
     /** The video and the decoders let go: the web view's own player is to play */
@@ -155,8 +157,8 @@ var SWITCH_S = 3;
  * them together): a start plays START_BEHIND segments behind the head; within LIVE_NEAR_S of it the viewer follows
  * it live, and one following it who fell CATCH_UP_S further behind than a start (a stall) is moved back there */
 var START_BEHIND = 3;
-/** The account's streams are loaded at most this far ahead (s): YouTube's server answers a request for more than it
- * means to send ahead with nothing (player/sabr-engine.ts, whose value this is; NativeVideo's Sabr.READAHEAD_US) */
+/** The account's streams SABR floor for AutoQuality (s): kept at 10 s (like sabr-engine.ts READAHEAD_MIN_S) so
+ * AutoQuality can step UP and never falsely steps down when YouTube caps server readahead at 13-15 s. */
 var READAHEAD_S = 10;
 var LIVE_NEAR_S = 25;
 var CATCH_UP_S = 15;
@@ -261,6 +263,8 @@ function cut(box: number[] | null, player: HTMLElement): void {
         var at = document.elementsFromPoint(box[0] + box[2] / 2, box[1] + box[3] / 2) as HTMLElement[];
         var over = parseInt(getComputedStyle(player).zIndex, 10) || 0;
         var under = false;
+        // Batch all layoutBox / getComputedStyle reads before writing visibility to avoid read/write thrashing
+        var toHide: HTMLElement[] = [];
         for (var k = 0; k < at.length; k++) {
             var el = at[k];
             if (el === player || player.contains(el)) {
@@ -271,10 +275,13 @@ function cut(box: number[] | null, player: HTMLElement): void {
                 var draws = el.tagName === 'IMG' || el.tagName === 'CANVAS' || look.backgroundImage !== 'none' ||
                     !/^(transparent|rgba\(\d+, \d+, \d+, 0\))$/.test(look.backgroundColor);
                 if (draws && !(parseInt(look.zIndex, 10) > over) && r.left >= box[0] - 1 && r.top >= box[1] - 1 && r.right <= right + 1 && r.bottom <= bottom + 1) {
-                    el.style.visibility = 'hidden';
-                    hidden.push(el);
+                    toHide.push(el);
                 }
             }
+        }
+        for (var h = 0; h < toHide.length; h++) {
+            toHide[h].style.visibility = 'hidden';
+            hidden.push(toHide[h]);
         }
     }
     if (canvas) {
@@ -468,7 +475,10 @@ export class NativeEngine implements LivePlays {
         leaving = 0;
         this.shadow();
         var as = drm ? sentProtected : sabr ? sentBySabr : sent;
+        var playerEl = el.parentNode as HTMLElement;
+        var isHidden = !!(playerEl && playerEl.style.visibility === 'hidden');
         this.shell.load(JSON.stringify({ key: key, g: ++loads, at: startAt, length: this.length, rate: this.rate, volume: this.muted ? 0 : this.sound,
+            hidden: isHidden || undefined,
             video: this.videos.map(as), audio: this.audios.map(as), v: this.v, a: this.a,
             sabr: sabr ? { url: sabr.url, config: sabr.config, client: sabr.client } : undefined,
             drm: drm ? { cpn: drm.cpn, cver: drm.cver, ago: Math.max(0, Date.now() - drm.at) } : undefined,
@@ -1031,6 +1041,11 @@ export function install(): void {
                 clearTimeout(leaving);
                 leaving = 0;
                 shell.free();
+            }
+        },
+        warm: function (url) {
+            if (key && url && typeof shell.warm === 'function') {
+                shell.warm(url, key);
             }
         },
         // (a video's own formats, a guest's or the account's, and a live stream's, whatever they are played for; not

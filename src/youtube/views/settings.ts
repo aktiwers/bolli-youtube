@@ -18,7 +18,7 @@
 // under it Update, which looks for a newer version and installs it, and Check
 // for new versions, in a build that checks). Clearing a history asks first, with YouTube's question.
 
-import { Centring, fitImg, h, keepCentredIn, measureCentring, setShown, setSrc, setText, toggleClass, translate } from '../core/dom.js';
+import { Centring, fitImg, h, keepCentredIn, measureCentring, setClass, setShown, setSrc, setText, toggleClass, translate } from '../core/dom.js';
 import { language, LANGUAGES, setLanguage, tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
@@ -234,13 +234,17 @@ function pick(label: string, summary: string, picture: string | (() => string), 
 
 /** An app pref with choices (then: called after a choice) */
 function pref<K extends keyof Prefs>(label: string, summary: string, picture: string, name: K, list: Choice[] | (() => Choice[]),
-    then?: (value: Value) => void): Setting {
-    return pick(label, summary, picture, list, function () { return prefs()[name] as unknown as Value; }, function (value) {
+    then?: (value: Value) => void, named?: () => string): Setting {
+    var s = pick(label, summary, picture, list, function () { return prefs()[name] as unknown as Value; }, function (value) {
         setPref(name, value as unknown as Prefs[K]);
         if (then) {
             then(value);
         }
     });
+    if (named) {
+        s.named = named;
+    }
+    return s;
 }
 
 /** A Theme setting's onFocus over the app (Theme, Font): the choice the focus is on shown on the app
@@ -1467,8 +1471,9 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             pref(tr('Volume'), tr('How loud videos play in Bolli\'s player'), pic('clear_search_history'), 'volume', VOLUMES.map(function (level) {
                 return { value: level, name: level + ' %', note: level === 100 ? tr('as loud as the video is') : '' };
             })),
-            // (issue #26: the speed videos start at, and kept per channel and per video)
-            pref(tr('Playback speed'), tr('The speed videos start at'), pic('clear_search_history'), 'speed', speedChoices),
+            // (issue #26: the speed videos start at, and kept per channel and per video; named avoids allocating 76 choices for drawValues)
+            pref(tr('Playback speed'), tr('The speed videos start at'), pic('clear_search_history'), 'speed', speedChoices, undefined,
+                function () { return speedName(prefs().speed); }),
             speedsPer('channels'),
             speedsPer('videos'),
             // Its picture drawn for the app, as Most replayed's
@@ -2056,6 +2061,36 @@ export class SettingsView implements View {
     private choices: Choice[] = [];
     private buttons: { el: HTMLElement; check: HTMLElement }[] = [];
     private button = 0;
+    /** Cached right-panel layout metrics for the drawn choices panel (invalidated on drawPanel / preview / look change) */
+    private panelGeom: {
+        look: number;
+        pinned: boolean;
+        preview: boolean;
+        top: number;
+        scrollerTop: number;
+        view: number;
+        height: number;
+        noteText: string;
+        noteBottom: number;
+        noteCache: { [text: string]: { height: number; bottom: number } };
+        itemTops: number[];
+        itemHeights: number[];
+    } | null = null;
+    /** Cached right-panel layout metrics for a group list window (0 forced layouts while window [from..to) stays unchanged) */
+    private groupGeom: {
+        g: Rows;
+        look: number;
+        pinned: boolean;
+        preview: boolean;
+        drawnAt: number;
+        from: number;
+        to: number;
+        gTop: number;
+        gView: number;
+        gHeight: number;
+        itemTops: { [i: number]: number };
+        itemHeights: { [i: number]: number };
+    } | null = null;
     /** The setting whose choices are shown over the app (Setting.preview; null: none) */
     private previewing: Setting | null = null;
     /** The screen behind is shown (true) or let be (false) while a setting's choices are shown on the app */
@@ -2396,8 +2431,13 @@ export class SettingsView implements View {
     private previewOn(s: Setting): void {
         if (s.preview) {
             this.previewing = s;
+            this.panelGeom = null;
+            this.groupGeom = null;
             toggleClass(this.el, 'by-settings--preview', true);
             this.onPreview(true);
+            if (this.place === 'choices') {
+                this.scrollPanel();
+            }
         }
     }
 
@@ -2531,6 +2571,8 @@ export class SettingsView implements View {
             return;
         }
         this.previewing = null;
+        this.panelGeom = null;
+        this.groupGeom = null;
         toggleClass(this.el, 'by-settings--preview', false);
         this.onPreview(false);
     }
@@ -2874,7 +2916,7 @@ export class SettingsView implements View {
         });
         if (this.setting() === this.drawn) {
             this.drawButtons();
-        } else if (this.place === 'categories') {
+        } else if (this.place === 'categories' || this.place === 'settings') {
             this.panelSoon();
         } else {
             this.drawPanel();
@@ -2893,13 +2935,15 @@ export class SettingsView implements View {
      * laid out): whether the categories scroll (taller than their column), where their rows are, and where each
      * category's settings are in its list. When Settings shows, before anything is drawn, and after a change */
     private measure(): void {
-        var self = this;
         var view = this.menu.offsetHeight;
         this.categoriesScroll = this.categoryList.offsetHeight > view;
         this.categoriesCentring = measureCentring(this.categoryList, view, this.categories);
-        this.categories.forEach(function (c) {
-            c.centring = self.measured(c);
-        });
+        // Measure only the active category now; inactive categories measure lazily on first visit
+        var active = this.categories[this.category];
+        for (var i = 0; i < this.categories.length; i++) {
+            var c = this.categories[i];
+            c.centring = c === active ? this.measured(c) : null;
+        }
         // (not laid out yet: measured again at the next step that centres)
         this.measuredAt = this.categoriesCentring.view ? this.changes : -1;
         this.measuredLook = lookApplied();
@@ -2982,23 +3026,37 @@ export class SettingsView implements View {
         var self = this;
         var at = this.button;
         var s = this.drawn = this.setting();
+        this.panelGeom = null;
+        this.groupGeom = null;
         var picture = pictureOf(s);
         toggleClass(this.panel, 'by-settings-panel--narrow', !this.alone());
-        this.body.className = 'by-settings-body' + (picture ? ' by-settings-body--picture' : '') +
+        setClass(this.body, 'by-settings-body' + (picture ? ' by-settings-body--picture' : '') +
             (s.code ? ' by-settings-body--code' : s.steps ? ' by-settings-body--steps' : s.info ? ' by-settings-body--info' : '') +
-            (s.grid ? ' by-settings-body--grid' : '') + (s.compact ? ' by-settings-body--compact' : '');
+            (s.grid ? ' by-settings-body--grid' : '') + (s.compact ? ' by-settings-body--compact' : ''));
         setSrc(this.picture, picture);
         setText(this.heading, s.label);
         setText(this.summary, s.summary);
-        this.steps.innerHTML = '';
-        (s.steps || []).forEach(function (one) {
-            self.steps.appendChild(h('li', 'by-settings-step', one));
-        });
-        this.info.innerHTML = '';
+        if (this.steps.firstChild) {
+            this.steps.innerHTML = '';
+        }
+        if (s.steps && s.steps.length) {
+            var stepsFrag = document.createDocumentFragment();
+            for (var si = 0; si < s.steps.length; si++) {
+                stepsFrag.appendChild(h('li', 'by-settings-step', s.steps[si]));
+            }
+            this.steps.appendChild(stepsFrag);
+        }
+        if (this.info.firstChild) {
+            this.info.innerHTML = '';
+        }
         var lines = s.info ? s.info() : [];
-        lines.forEach(function (line) {
-            self.info.appendChild(h('div', 'by-settings-fact', line));
-        });
+        if (lines.length) {
+            var infoFrag = document.createDocumentFragment();
+            for (var li = 0; li < lines.length; li++) {
+                infoFrag.appendChild(h('div', 'by-settings-fact', lines[li]));
+            }
+            this.info.appendChild(infoFrag);
+        }
         if (s.code) {
             this.drawCode();
             clearTimeout(this.codeTimer);
@@ -3011,17 +3069,21 @@ export class SettingsView implements View {
         var g = s.group ? groupRows(remade(s)) : null;
         var tiles = this.tilesKey(s);
         if (g ? g.list.parentNode !== this.buttonsBox : !tiles || tiles !== this.tilesOf) {
-            this.tilesOf = tiles;
-            this.buttonsBox.innerHTML = '';
-            this.buttonsBox.className = 'by-settings-buttons' + (s.grid ? ' by-settings-buttons--grid by-settings-buttons--grid' + s.grid : '');
+            this.tilesOf = g ? '' : tiles;
+            if (this.buttonsBox.firstChild) {
+                this.buttonsBox.innerHTML = '';
+            }
+            setClass(this.buttonsBox, 'by-settings-buttons' + (s.grid ? ' by-settings-buttons--grid by-settings-buttons--grid' + s.grid : ''));
+            var btnFrag = document.createDocumentFragment();
             this.buttons = this.choices.map(function (c) {
                 var button = s.grid ? choiceTile(c) : choiceButton(c);
-                self.buttonsBox.appendChild(button.el);
+                btnFrag.appendChild(button.el);
                 return button;
             });
             if (g) {
-                this.buttonsBox.appendChild(g.list);
+                btnFrag.appendChild(g.list);
             }
+            this.buttonsBox.appendChild(btnFrag);
         }
         if (g) {
             this.valuesIn(g);
@@ -3043,9 +3105,15 @@ export class SettingsView implements View {
         }
     }
 
-    /** What a grid's tiles are drawn from ('' not a grid) */
+    /** Key identifying a reusable choice list (both tile grids and text button lists) so revisiting the same setting
+     * reuses its existing DOM nodes instead of tearing down and recreating 60-76 buttons */
     private tilesKey(s: Setting): string {
-        return s.grid ? s.label + ' ' + this.choices.map(function (c) { return c.value + ' ' + markOf(c.picture || ''); }).join('|') : '';
+        if (s.group || !this.choices.length) {
+            return '';
+        }
+        return s.label + '\n' + (s.grid || '') + '\n' + this.choices.map(function (c) {
+            return c.value + ':' + c.name + ':' + (c.off ? '1' : '0') + ':' + (c.round ? '1' : '0') + ':' + (c.tile ? '1' : '0') + ':' + markOf(c.picture || '');
+        }).join('|');
     }
 
     /** Ticks the set choices, marks the focused one, shows its note (else the set one's; a page's always); a group's
@@ -3058,6 +3126,9 @@ export class SettingsView implements View {
             // (only the rows whose focus changes: the one marked before and the one now)
             var mark = this.place === 'group' ? g.at : -1;
             windowIn(g, Math.max(0, mark), true);
+            setText(this.note, '');
+            // Read group scroll layout BEFORE mutating focus classes to avoid forced synchronous style recalc
+            this.scrollPanel();
             if (g.marked !== mark) {
                 var had = g.rows[g.marked as number];
                 if (had) {
@@ -3069,8 +3140,6 @@ export class SettingsView implements View {
                 }
                 g.marked = mark;
             }
-            setText(this.note, '');
-            this.scrollPanel();
             return;
         }
         var c = s.choices;
@@ -3079,6 +3148,7 @@ export class SettingsView implements View {
         for (var i = 0; i < this.buttons.length; i++) {
             var isSet = !!c && c.isSet(this.choices[i].value);
             setShown(this.buttons[i].check, isSet);
+            toggleClass(this.buttons[i].el, 'by-settings-button--off', !!this.choices[i].off);
             toggleClass(this.buttons[i].el, 'by-settings-button--focused', inChoices && i === this.button);
             if (inChoices || s.open ? i === this.button : isSet && noted < 0) {
                 noted = i;
@@ -3204,28 +3274,93 @@ export class SettingsView implements View {
         // side, as it always did
         var pinned = !!this.drawn && (!!this.drawn.grid || !!this.drawn.preview);
         var moving = pinned ? this.scroller : this.body;
-        if (b) {
-            // (the body sits at the panel's top; the choices start where their scrolling part does in their box)
-            var top = this.choicesBox.offsetTop + this.scroller.offsetTop;
-            var view = this.panel.offsetHeight - (pinned ? top : 0);
-            var at = pinned ? 0 : top;
-            var height = pinned ? this.scroller.offsetHeight + ROOM : this.body.offsetHeight;
-            if (g && height <= view) {
-                g.fits = g.drawnAt;
+        var preview = !!this.previewing;
+        if (b && !g) {
+            // Use cached geometry across choice steps (0 forced layouts while scrolling Language/Speed/etc.)
+            var look = lookApplied();
+            var noteText = this.note.textContent || '';
+            var geom = this.panelGeom;
+            if (!geom || geom.look !== look || geom.pinned !== pinned || geom.preview !== preview || geom.itemTops.length !== this.buttons.length) {
+                var scrollerTop = this.scroller.offsetTop;
+                var top = this.choicesBox.offsetTop + scrollerTop;
+                var view = this.panel.offsetHeight - (pinned ? top : 0);
+                var height = pinned ? this.scroller.offsetHeight + ROOM : this.body.offsetHeight;
+                var itemTops: number[] = [];
+                var itemHeights: number[] = [];
+                for (var bi = 0; bi < this.buttons.length; bi++) {
+                    itemTops.push(this.buttons[bi].el.offsetTop);
+                    itemHeights.push(this.buttons[bi].el.offsetHeight);
+                }
+                var noteBottom = noteText ? this.note.offsetTop + this.note.offsetHeight : 0;
+                var noteCache: { [text: string]: { height: number; bottom: number } } = {};
+                noteCache[noteText] = { height: height, bottom: noteBottom };
+                geom = {
+                    look: look, pinned: pinned, preview: preview, top: top, scrollerTop: scrollerTop, view: view, height: height,
+                    noteText: noteText, noteBottom: noteBottom, noteCache: noteCache, itemTops: itemTops, itemHeights: itemHeights
+                };
+                this.panelGeom = geom;
+            } else if (geom.noteText !== noteText) {
+                geom.noteText = noteText;
+                var cachedNote = geom.noteCache[noteText];
+                if (cachedNote) {
+                    geom.height = cachedNote.height;
+                    geom.noteBottom = cachedNote.bottom;
+                } else {
+                    geom.height = pinned ? this.scroller.offsetHeight + ROOM : this.body.offsetHeight;
+                    geom.noteBottom = noteText ? this.note.offsetTop + this.note.offsetHeight : 0;
+                    geom.noteCache[noteText] = { height: geom.height, bottom: geom.noteBottom };
+                }
             }
-            if (height > view) {
-                var bottom = at + (this.note.textContent ? this.note.offsetTop + this.note.offsetHeight : b.el.offsetTop + b.el.offsetHeight);
-                to = Math.max(0, Math.min(height - view, at + b.el.offsetTop - ROOM, bottom + ROOM - view));
+            var m = geom;
+            if (m.height > m.view) {
+                var at = pinned ? 0 : m.top;
+                var bTop = m.itemTops[this.button];
+                var bH = m.itemHeights[this.button];
+                var bottom = at + (noteText ? m.noteBottom : bTop + bH);
+                to = Math.max(0, Math.min(m.height - m.view, at + bTop - ROOM, bottom + ROOM - m.view));
             }
-            // Logo: a choice cut by the box's top edge would show a sliver under the description: on to its end (the
-            // edge is at the scrolled distance less where the scrolling part starts in the box)
-            var edge = to - this.scroller.offsetTop;
-            for (var i = 0; pinned && to && i < this.buttons.length; i++) {
-                var el = this.buttons[i].el;
-                if (el.offsetTop < edge && el.offsetTop + el.offsetHeight > edge) {
-                    to = el.offsetTop + el.offsetHeight + this.scroller.offsetTop;
+            var edge = to - m.scrollerTop;
+            for (var i = 0; pinned && to && i < m.itemTops.length; i++) {
+                if (m.itemTops[i] < edge && m.itemTops[i] + m.itemHeights[i] > edge) {
+                    to = m.itemTops[i] + m.itemHeights[i] + m.scrollerTop;
                     break;
                 }
+            }
+        } else if (b && g) {
+            // Group list: cache geometry while the visible row window [from..to) stays unchanged
+            var gLook = lookApplied();
+            var gFrom = g.from as number;
+            var gTo = g.to as number;
+            var gg = this.groupGeom;
+            if (!gg || gg.g !== g || gg.look !== gLook || gg.pinned !== pinned || gg.preview !== preview ||
+                gg.drawnAt !== g.drawnAt || gg.from !== gFrom || gg.to !== gTo) {
+                var gTop = this.choicesBox.offsetTop + this.scroller.offsetTop;
+                var gView = this.panel.offsetHeight - (pinned ? gTop : 0);
+                var gHeight = pinned ? this.scroller.offsetHeight + ROOM : this.body.offsetHeight;
+                var gItemTops: { [i: number]: number } = {};
+                var gItemHeights: { [i: number]: number } = {};
+                for (var gi = gFrom; gi < gTo; gi++) {
+                    if (g.rows[gi]) {
+                        gItemTops[gi] = g.rows[gi].el.offsetTop;
+                        gItemHeights[gi] = g.rows[gi].el.offsetHeight;
+                    }
+                }
+                gg = {
+                    g: g, look: gLook, pinned: pinned, preview: preview, drawnAt: g.drawnAt,
+                    from: gFrom, to: gTo, gTop: gTop, gView: gView, gHeight: gHeight,
+                    itemTops: gItemTops, itemHeights: gItemHeights
+                };
+                this.groupGeom = gg;
+            }
+            if (gg.gHeight <= gg.gView) {
+                g.fits = g.drawnAt;
+            }
+            if (gg.gHeight > gg.gView) {
+                var gAt = pinned ? 0 : gg.gTop;
+                var rowTop = gg.itemTops[g.at] !== undefined ? gg.itemTops[g.at] : b.el.offsetTop;
+                var rowH = gg.itemHeights[g.at] !== undefined ? gg.itemHeights[g.at] : b.el.offsetHeight;
+                var gBottom = gAt + rowTop + rowH;
+                to = Math.max(0, Math.min(gg.gHeight - gg.gView, gAt + rowTop - ROOM, gBottom + ROOM - gg.gView));
             }
         }
         if (to !== this.panelScrolled || moving !== this.panelMoving) {

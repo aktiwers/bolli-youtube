@@ -29,7 +29,7 @@ var MAKERS: { [kind: string]: (reply: any, arg: string) => unknown } = {
 };
 
 /** A job works this long, then the worker's other messages get their turn (ms) */
-var JOB_MS = 40;
+var JOB_MS = 15;
 /** A job that has had nothing to hand over for this long says it is at work (ms; off-thread.ts takes a worker silent
  * for ANSWER_MS for stuck) */
 var ALIVE_MS = 3000;

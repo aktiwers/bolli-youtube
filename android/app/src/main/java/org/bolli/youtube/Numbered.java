@@ -67,6 +67,8 @@ final class Numbered {
      * of the one it reads, and how far its samples that came reach (us, the player's scale) */
     private final int[] next = { -1, -1 };
     private final int[] reading = { -1, -1 };
+    /** Per-loader-thread segment number to avoid live seek PTS corruption between cancelled and new Loader threads */
+    private final ThreadLocal<Integer> threadReading = new ThreadLocal<>();
     private final long[] reached = { 0, 0 };
     /** Since when a segment to come is waited for with none come meanwhile (elapsed ms; 0: none is) */
     private long waitingSince;
@@ -173,6 +175,7 @@ final class Numbered {
     /** A kind reads the player's segment m from here on (on its loading thread) */
     synchronized void opens(boolean video, long m) {
         reading[video ? 1 : 0] = (int) m;
+        threadReading.set((int) m);
         int sq = sq(m);
         next[video ? 1 : 0] = sq;
         if (sq > head && !over && waitingSince == 0) {
@@ -193,7 +196,8 @@ final class Numbered {
      * the segment a kind reads. The first of all sets it (the two kinds' times stay as they are to each other); a
      * video segment's first sample is that segment's start */
     synchronized long shift(long ownUs, boolean video) {
-        int m = reading[video ? 1 : 0];
+        Integer own = threadReading.get();
+        int m = own != null ? own : reading[video ? 1 : 0];
         if (!shifted) {
             shifted = true;
             shiftUs = ownUs - timeUs(m);

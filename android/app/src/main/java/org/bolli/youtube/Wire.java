@@ -82,6 +82,11 @@ final class Wire {
     /** What a request says (the page's SabrAsk) */
     static final class Ask {
         long playerMs;
+        /** Bandwidth estimate (bytes/s; 0: not measured yet), elapsed playback ms, ms since last seek, playback rate */
+        long bandwidth;
+        long elapsedMs;
+        long sinceSeekMs;
+        float rate = 1f;
         /** 0 both, 1 audio only, 2 video only */
         int tracks;
         Id video;
@@ -133,6 +138,17 @@ final class Wire {
             return data(field, m.bytes());
         }
 
+        /** 32-bit IEEE 754 float field (wire type 5, little-endian), matching src/youtube/api/sabr.ts Writer.float */
+        Writer real32(int field, float v) {
+            number(field * 8L + 5);
+            int bits = Float.floatToRawIntBits(v);
+            out.write(bits & 0xff);
+            out.write((bits >>> 8) & 0xff);
+            out.write((bits >>> 16) & 0xff);
+            out.write((bits >>> 24) & 0xff);
+            return this;
+        }
+
         byte[] bytes() {
             return out.toByteArray();
         }
@@ -151,10 +167,19 @@ final class Wire {
         return id.xtags.isEmpty() ? w : w.string(3, id.xtags);
     }
 
-    /** The request's body */
+    /** The request's body (field numbers aligned with src/youtube/api/sabr.ts sabrRequest) */
     static byte[] request(Ask ask) {
-        Writer abr = new Writer().varint(16, ask.height).varint(21, ask.height).varint(28, Math.max(0, ask.playerMs)).varint(29, 0)
-                .varint(34, 2).varint(36, 0).varint(39, 0).varint(40, ask.tracks).varint(46, ask.drc ? 1 : 0).varint(71, 1).varint(85, 0);
+        long sinceSeek = Math.max(0, ask.sinceSeekMs);
+        Writer abr = new Writer().varint(16, ask.height).varint(21, ask.height);
+        if (ask.bandwidth > 0) {
+            abr.varint(23, ask.bandwidth);
+        }
+        abr.varint(28, Math.max(0, ask.playerMs)).varint(29, sinceSeek).varint(34, 2);
+        if (ask.rate > 0f && ask.rate != 1f) {
+            abr.real32(35, ask.rate);
+        }
+        abr.varint(36, Math.max(0, ask.elapsedMs)).varint(39, sinceSeek).varint(40, ask.tracks)
+                .varint(46, ask.drc ? 1 : 0).varint(71, 1).varint(85, 0);
         if (!ask.audioTrack.isEmpty()) {
             abr.string(69, ask.audioTrack);
         }
@@ -328,14 +353,16 @@ final class Wire {
         }
     }
 
-    /** The next request's policy: how long to wait before it (ms), and the cookie to send back (null: the last one
-     * still) */
+    /** The next request's policy: how far ahead the server means to send video (ms), how long to wait before the next
+     * request (ms), and the cookie to send back (null: the last one still) */
     static final class Policy {
+        final long readaheadMs;
         final long backoffMs;
         final byte[] cookie;
 
         Policy(byte[] part) {
             Fields f = new Fields(part);
+            readaheadMs = f.num(2);
             backoffMs = f.num(4);
             cookie = f.bytes(7);
         }

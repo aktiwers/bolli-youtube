@@ -221,6 +221,7 @@ export class TileRow {
             title.style.height = this.layout.head + 'px';
             if (options.icon) {
                 var icon = h('img', 'bd-row-icon') as HTMLImageElement;
+                (icon as unknown as { decoding?: string }).decoding = 'async';
                 icon.src = options.icon;
                 title.insertBefore(icon, title.firstChild);
             }
@@ -356,11 +357,11 @@ export class TileRow {
     }
 
     /** Switches tiles to bigShape (big) or back, redoing offsets, sizes and scroll (no-op without bigShape);
-     * bd-row--big while big */
-    setBig(big: boolean): void {
+     * bd-row--big while big. Returns true when shape changed; defer skips update/placeRing for coalesced RowStack updates. */
+    setBig(big: boolean, defer?: boolean): boolean {
         var shape = big && this.options.bigShape ? this.options.bigShape : this.options.shape;
         if (shape === this.shape) {
-            return;
+            return false;
         }
         this.shape = shape;
         toggleClass(this.el, 'bd-row--big', shape !== this.options.shape);
@@ -375,8 +376,11 @@ export class TileRow {
             }
         }
         this.scroll();
-        this.update();
-        this.placeRing();
+        if (!defer) {
+            this.update();
+            this.placeRing();
+        }
+        return true;
     }
 
     /** The room under the tiles for their text another height, and over them for the row's name (head; Settings › Theme
@@ -424,12 +428,26 @@ export class TileRow {
     }
 
     /** screens: screens of images kept from the margin (0: none, the row is
-     * far away); fadeIn: the row is on screen, so new images fade in */
-    setImages(screens: number, fadeIn: boolean): void {
+     * far away); fadeIn: the row is on screen, so new images fade in. Returns true when changed. */
+    setImages(screens: number, fadeIn: boolean, defer?: boolean): boolean {
         if (screens !== this.imageScreens || fadeIn !== this.fadeIn) {
             this.imageScreens = screens;
             this.fadeIn = fadeIn;
-            this.update();
+            if (!defer) {
+                this.update();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Commit deferred updates from RowStack.mark() in a single pass */
+    flush(focus?: boolean): void {
+        this.update();
+        if (focus) {
+            this.markFocus();
+        } else {
+            this.placeRing();
         }
     }
 
@@ -456,11 +474,13 @@ export class TileRow {
     }
 
     /** Focuses tile index and scrolls it into view */
-    focusAt(index: number): void {
+    focusAt(index: number, defer?: boolean): void {
         this.focusIndex = Math.max(0, Math.min(index, this.items.length - 1));
         this.scroll();
-        this.update();
-        this.markFocus();
+        if (!defer) {
+            this.update();
+            this.markFocus();
+        }
     }
 
     /** The focused tile's left edge on screen, from the row's own (for focusUnder in the row above or below) */
@@ -471,7 +491,7 @@ export class TileRow {
     /** Focuses the tile that stands at left on screen (another row's focusLeft: the tile straight below or above
      * that row's), the nearest one in view if none does. The row stays where it is: it does not slide for it, and
      * keeps that tile there as Left and Right go on from it. A wide row keeps its own tile (at the margin) */
-    focusUnder(left: number): void {
+    focusUnder(left: number, defer?: boolean): void {
         var n = this.items.length;
         if (!n || this.options.wideShape) {
             return;
@@ -482,7 +502,7 @@ export class TileRow {
         var index = Math.min(this.first + column, n - 1);
         // (never before the margin: a row whose tiles became fewer than it had slid)
         this.home = Math.max(0, index - this.first);
-        this.focusAt(index);
+        this.focusAt(index, defer);
     }
 
     /** Where a row keeps its focused tile by itself: second from the margin, the tile before it in view (a wide
@@ -594,6 +614,7 @@ export class TileRow {
                 t.hasImage = true;
             } else if ((j < keepFrom || j >= keepTo) && t.hasImage) {
                 t.img.removeAttribute('src');
+                t.img.removeAttribute('data-src');
                 t.hasImage = false;
             }
         }

@@ -264,6 +264,11 @@ export class CommentsView {
     private mark(level: Level): void {
         var was = level.marked;
         var focused = level.items[level.at];
+        // Read layout BEFORE mutating focus classes to prevent forced synchronous style recalc
+        var canScroll = !!focused && this.levels[this.levels.length - 1] === level;
+        var room = canScroll ? this.body.clientHeight : 0;
+        var top = canScroll ? focused.el.offsetTop : 0;
+        var bottom = canScroll ? top + focused.el.offsetHeight : 0;
         if (was && was !== focused) {
             markItem(was, false);
         }
@@ -271,12 +276,9 @@ export class CommentsView {
             markItem(focused, true);
         }
         level.marked = focused || null;
-        if (!focused || this.levels[this.levels.length - 1] !== level) {
+        if (!canScroll) {
             return;
         }
-        var room = this.body.clientHeight;
-        var top = focused.el.offsetTop;
-        var bottom = top + focused.el.offsetHeight;
         if (top - MARGIN < level.scroll) {
             level.scroll = Math.max(0, top - MARGIN);
         } else if (bottom + MARGIN > level.scroll + room) {

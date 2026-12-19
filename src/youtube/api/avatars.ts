@@ -17,6 +17,13 @@ var avatars: { [channel: string]: string } | null = null;
  * saved at once when the app is hidden, left or restarted */
 var SAVE_MS = 30000;
 var saveTimer = 0;
+var savePending = false;
+var isBusy: () => boolean = function () { return false; };
+
+/** Defer non-forced localStorage writes while video plays */
+export function setAvatarsBusy(fn: () => boolean): void {
+    isBusy = fn;
+}
 
 function known(): { [channel: string]: string } {
     if (!avatars) {
@@ -51,19 +58,29 @@ export function noteAvatars(seen: { [channel: string]: string }): void {
     for (var i = 0; i < names.length - KEPT; i++) {
         delete all[names[i]];
     }
-    // (not put off by later ones: at most SAVE_MS unsaved)
-    if (!saveTimer) {
-        saveTimer = setTimeout(saveAvatars, SAVE_MS) as unknown as number;
+    // (not put off by later ones: at most SAVE_MS unsaved; avoid spinning timers during video playback)
+    if (isBusy()) {
+        savePending = true;
+    } else if (!saveTimer) {
+        saveTimer = setTimeout(function () { saveAvatars(false); }, SAVE_MS) as unknown as number;
     }
 }
 
-/** Saves pending avatars now, for when the app is left or reloaded before SAVE_MS */
-export function saveAvatars(): void {
-    if (saveTimer) {
+/** Saves pending avatars now, for when the app is left or reloaded before SAVE_MS (deferred while video plays unless forced) */
+export function saveAvatars(force?: boolean): void {
+    if (!saveTimer && !savePending) {
+        return;
+    }
+    if (!force && isBusy()) {
         clearTimeout(saveTimer);
         saveTimer = 0;
-        save(KEY, known());
+        savePending = true;
+        return;
     }
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    savePending = false;
+    save(KEY, known());
 }
 
 /** Records one channel's avatar */

@@ -42,13 +42,29 @@ function push<T>(list: T[], item: T): void {
     }
 }
 
+var perfPaused = false;
+var perfTimer = 0;
+var perfWatch: (() => void) | null = null;
+
+export function setPerfPaused(paused: boolean): void {
+    if (perfPaused === paused) {
+        return;
+    }
+    perfPaused = paused;
+    clearInterval(perfTimer);
+    perfTimer = 0;
+    if (!paused && !document.hidden && perfWatch) {
+        perfWatch();
+    }
+}
+
 export function initPerf(): void {
     (window as unknown as { __bolli: Perf }).__bolli = perf;
     var last = 0;
-    var timer = 0;
     var watch = function () {
+        clearInterval(perfTimer);
         last = Date.now();
-        timer = setInterval(function () {
+        perfTimer = setInterval(function () {
             var now = Date.now();
             var lag = now - last - 100;
             if (lag > 100) {
@@ -57,15 +73,17 @@ export function initPerf(): void {
             last = now;
         }, 100) as unknown as number;
     };
-    // Paused in the background (preloaded, or another app in front): nothing
-    // to measure, and it would wake the TV ten times a second
+    perfWatch = watch;
+    // Paused in the background (preloaded, or another app in front) and during fullscreen playback:
+    // avoids waking the TV 10 times a second when idle or playing video
     document.addEventListener('visibilitychange', function () {
-        clearInterval(timer);
-        if (!document.hidden) {
+        clearInterval(perfTimer);
+        perfTimer = 0;
+        if (!document.hidden && !perfPaused) {
             watch();
         }
     });
-    if (!document.hidden) {
+    if (!document.hidden && !perfPaused) {
         watch();
     }
 }

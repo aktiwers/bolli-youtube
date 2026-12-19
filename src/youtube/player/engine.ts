@@ -211,6 +211,8 @@ export interface NativeHook {
     /** Its player lets go of the device's decoders: the web view's own player, or YouTube's own app, is to play (a
      * device may have one) */
     free(): void;
+    /** Best-effort DNS warm-up for a googlevideo.com media host on tile hover (zero HTTP requests) */
+    warm?(url: string): void;
 }
 
 /** The Android app's own video layer, where the APK's script named it (none on webOS) */

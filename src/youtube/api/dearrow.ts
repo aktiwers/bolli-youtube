@@ -72,6 +72,7 @@ var order: string[] = [];
 var failed: { [id: string]: number } = {};
 var swept = 0;
 var storeTimer = 0;
+var storePending = false;
 /** The titles shown, by video id, with what they were made from (cleared when the settings change) */
 var shown: { [id: string]: { own: boolean; chosen: string; title: string } } = {};
 var shownCount = 0;
@@ -290,11 +291,28 @@ export function dearrowListen(fn: (id: string) => void): () => void {
     };
 }
 
+var isBusy: () => boolean = function () { return false; };
+
+/** Gate low-priority background DeArrow requests and localStorage flushes while video plays */
+export function setDearrowBusy(fn: () => boolean): void {
+    isBusy = fn;
+}
+
+/** Resume deferred low-priority DeArrow work and pending persistence once playback ends */
+export function resumeDearrow(): void {
+    if (!isBusy()) {
+        askNext();
+        if (storePending || storeTimer) {
+            saveDearrow(false);
+        }
+    }
+}
+
 function askNext(): void {
     while (asking < PARALLEL && queue.length) {
         ask(queue.shift()!);
     }
-    while (asking < PARALLEL - 2 && later.length) {
+    while (!isBusy() && asking < PARALLEL - 2 && later.length) {
         ask(later.shift()!);
     }
 }
@@ -354,16 +372,28 @@ function keep(id: string, b: Branding): void {
         delete all[order.shift()!];
     }
     clearTimeout(storeTimer);
-    storeTimer = setTimeout(saveDearrow, STORE_MS) as unknown as number;
+    storeTimer = 0;
+    if (isBusy()) {
+        storePending = true;
+    } else {
+        storeTimer = setTimeout(function () { saveDearrow(false); }, STORE_MS) as unknown as number;
+    }
 }
 
-/** Writes the latest answered branding to the device (also when the app hides or exits) */
-export function saveDearrow(): void {
-    if (!storeTimer) {
+/** Writes the latest answered branding to the device (also when the app hides or exits; deferred while video plays unless forced) */
+export function saveDearrow(force?: boolean): void {
+    if (!storeTimer && !storePending) {
+        return;
+    }
+    if (!force && isBusy()) {
+        clearTimeout(storeTimer);
+        storeTimer = 0;
+        storePending = true;
         return;
     }
     clearTimeout(storeTimer);
     storeTimer = 0;
+    storePending = false;
     var all = knownBranding();
     var list: Stored[] = [];
     for (var i = order.length - 1; i >= 0 && list.length < STORED; i--) {

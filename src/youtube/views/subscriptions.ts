@@ -50,7 +50,7 @@ var READY_MS = 40;
  * for none (drawing a grid takes the TV ~0.3 s) */
 var LIST_REST_MS = 150;
 /** The channels' lists kept as they were last seen, to be in sight at once when a channel is come back to */
-var KNOWN = 80;
+var KNOWN = 40;
 /** A step that is a press of its own (core/keys.ts ownPress: the key let go since, so not a held key's repeat, the first
  * of which comes well after the press) and this long after the step before: the channel's list is asked for right
  * after the frame that moves the highlight (READY_MS), so it is on its way while the focus rests */
@@ -378,11 +378,11 @@ export class SubscriptionsView extends FeedHost implements View {
         standsBy(this.el, false);
         setShown(this.el, false);
         this.feed.hide();
-        if (this.inSight && this.inSight !== this.feed && !this.letGo(this.inSight)) {
+        if (this.inSight && this.inSight !== this.feed && !this.letGo(this.inSight, true)) {
             this.inSight = null;
         }
         if (this.left && this.left !== this.feed) {
-            this.letGo(this.left);
+            this.letGo(this.left, true);
         }
         this.left = null;
         this.leftShown = false;
@@ -390,10 +390,60 @@ export class SubscriptionsView extends FeedHost implements View {
             this.standing.hide();
             this.standing = null;
         }
+        // Release non-active cached channel DOM trees when leaving Subscriptions
+        var keep = this.inSight && this.inSight !== this.feed ? this.inSight : null;
+        if (this.views.length > (keep ? 1 : 0)) {
+            var remaining: { key: string; view: FeedView; handle: string }[] = [];
+            for (var vi = 0; vi < this.views.length; vi++) {
+                if (this.views[vi].view === keep) {
+                    remaining.push(this.views[vi]);
+                } else {
+                    this.close(this.views[vi].view);
+                }
+            }
+            this.views = remaining;
+        }
         this.putChannels();
         releaseImages(this.strip);
         if (this.column) {
             this.column.setShown(false);
+        }
+    }
+
+    renewIfOld(): void {
+        this.feed.renewIfOld();
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.renewIfOld();
+        }
+    }
+
+    renewInFront(): void {
+        this.feed.renewInFront();
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.renewInFront();
+        }
+    }
+
+    freshAtOnce(): void {
+        this.feed.freshAtOnce();
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.freshAtOnce();
+        }
+    }
+
+    refresh(): boolean {
+        if (this.inSight && this.inSight !== this.feed) {
+            var active = this.inSight.refresh();
+            var all = this.feed.refresh();
+            return active || all;
+        }
+        return this.feed.refresh();
+    }
+
+    refilter(): void {
+        this.feed.refilter();
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.refilter();
         }
     }
 
@@ -426,6 +476,9 @@ export class SubscriptionsView extends FeedHost implements View {
 
     cover(covered: boolean): void {
         this.feed.cover(covered);
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.cover(covered);
+        }
         if (covered) {
             this.putChannels();
         }
@@ -433,6 +486,9 @@ export class SubscriptionsView extends FeedHost implements View {
 
     putFresh(): void {
         this.feed.putFresh();
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.putFresh();
+        }
         this.putChannels();
     }
 
@@ -773,8 +829,15 @@ export class SubscriptionsView extends FeedHost implements View {
     /** A channel's list goes out of sight: hidden as it is drawn, its pictures let go, to show again with nothing to
      * build. One whose videos have not come yet is closed instead (false): they are kept when they come, and drawn
      * once the focus rests on the channel again, not out of sight under the keys */
-    private letGo(view: FeedView): boolean {
+    private letGo(view: FeedView, hide?: boolean): boolean {
         if (view.settled) {
+            if (hide) {
+                if (this.standing === view) {
+                    this.standing = null;
+                }
+                view.hide();
+                return true;
+            }
             // (it stands by with its pictures, to be back as it was; the one that stood by before lets them go)
             if (this.standing && this.standing !== view) {
                 this.standing.hide();

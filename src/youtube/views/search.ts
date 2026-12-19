@@ -312,6 +312,16 @@ export class SearchView implements View {
         this.stack.setShown(false);
     }
 
+    /** Closed for good: stop timers, pending paging, global listeners and DeArrow listeners */
+    destroy(): void {
+        this.hide();
+        this.searchAsked++;
+        this.paging.stop();
+        this.tiles.stop();
+        this.tv.destroy();
+        this.stack.destroy();
+    }
+
     /** Updates a just-played video's tiles with its progress */
     setProgress(id: string, progress: number): void {
         this.tiles.setProgress(this.stack, id, progress);
@@ -695,6 +705,7 @@ export class SearchView implements View {
         this.recommended = false;
         this.searchAsked++;
         this.paging.stop();
+        this.tiles.stop();
         this.stack.clear();
         setText(this.status, '');
     }
@@ -838,14 +849,15 @@ export class SearchView implements View {
     /** In the results the keyboard scrolls away under the field and the focused row lands under it */
     private place(): void {
         var inRows = this.at === 'rows';
+        // Read cached offsetTop BEFORE toggling class to avoid forced style recalc (by-search--rows only sets visibility)
+        if (inRows && !this.rowsTop) {
+            this.rowsTop = this.stack.el.offsetTop;
+        }
         // (Else the keyboard's last line shows between the field and the rows)
         toggleClass(this.content, 'by-search--rows', inRows);
         if (!inRows) {
             translate(this.content, 0, 0);
             return;
-        }
-        if (!this.rowsTop) {
-            this.rowsTop = this.stack.el.offsetTop;
         }
         translate(this.content, 0, metrics().searchRowsTop - this.bigUp - this.rowsTop - this.stack.top);
     }

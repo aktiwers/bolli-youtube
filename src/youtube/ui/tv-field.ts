@@ -44,6 +44,7 @@ export class TvField {
     private enteredAt = 0;
     /** OK was down as the field opened, not let go since (HELD_MS) */
     private okHeld = false;
+    private onKeyState: (e: Event) => void;
     /** The text in the field changed (typed on the TV's keyboard, a phone, a plugged-in keyboard) */
     onText: (text: string) => void = function () { return undefined; };
     /** Enter in the field: the text handed over (the field left first) */
@@ -74,12 +75,19 @@ export class TvField {
                 self.okHeld = false;
             }
         });
-        document.addEventListener('keyboardStateChange', function (e: Event) {
+        this.onKeyState = function (e: Event) {
             var detail = (e as CustomEvent).detail as { visibility?: boolean } | undefined;
             if (detail && detail.visibility === false) {
                 self.leave();
             }
-        });
+        };
+        document.addEventListener('keyboardStateChange', this.onKeyState);
+    }
+
+    /** Detaches global keyboard listener when the owning view is destroyed */
+    destroy(): void {
+        this.leave();
+        document.removeEventListener('keyboardStateChange', this.onKeyState);
     }
 
     /** text into the field, which shows over the shown one and gets the focus and the keys: the TV shows its keyboard */

@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -81,6 +82,9 @@ final class Otf {
     private final long replyAt;
     private final AtomicInteger rn = new AtomicInteger();
     private final Map<Sent, Index> indexes = new ConcurrentHashMap<>();
+    /** In-flight sockets (including index() init requests where by == null) so close() cancels all of them */
+    private final Set<Net.Http> active = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Object waitLock = new Object();
     /** The video was let go: nothing more is asked for it */
     private volatile boolean closed;
 
@@ -94,6 +98,12 @@ final class Otf {
 
     void close() {
         closed = true;
+        for (Net.Http h : active) {
+            Net.cut(h, false);
+        }
+        synchronized (waitLock) {
+            waitLock.notifyAll();
+        }
     }
 
     /** A format's init piece and its pieces' starts (us), the format's end after the last */
@@ -225,14 +235,16 @@ final class Otf {
     static final class Piece {
         private final Net.Http http;
         private final InputStream in;
-        private final byte[] scratch = new byte[8192];
+        private final Set<Net.Http> owner;
+        private final byte[] scratch = new byte[16384];
         /** What is left of the media part being read (bytes) */
         private long left;
         private boolean ended;
 
-        Piece(Net.Http http, InputStream in) {
+        Piece(Net.Http http, InputStream in, Set<Net.Http> owner) {
             this.http = http;
             this.in = in;
+            this.owner = owner;
         }
 
         /** Reads up to the next media part's bytes (false: the answer ended first) */
@@ -287,6 +299,9 @@ final class Otf {
         }
 
         void close() {
+            if (owner != null) {
+                owner.remove(http);
+            }
             Net.end(http);
         }
     }
@@ -306,11 +321,15 @@ final class Otf {
                 // (asked again once the hold may be over: from HOLD_FROM_MS after the reply, then each HELD_MS)
                 long wait = replyAt + HOLD_FROM_MS - now;
                 if (wait > 0) {
-                    try {
-                        Thread.sleep(wait);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        throw new InterruptedIOException("let go");
+                    synchronized (waitLock) {
+                        if (!letGo(by)) {
+                            try {
+                                waitLock.wait(wait);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new InterruptedIOException("let go");
+                            }
+                        }
                     }
                 }
             }
@@ -328,15 +347,17 @@ final class Otf {
                 throw new InterruptedIOException("let go");
             }
             String asked = Net.on(f.url);
-            Net.Http http = Net.to(asked + asks + "&sq=" + sq + "&rn=" + rn.incrementAndGet() + "&rbuf=0&ump=1&srfvp=1", agent, false);
+            Net.Http http = Net.toH2(asked + asks + "&sq=" + sq + "&rn=" + rn.incrementAndGet() + "&rbuf=0&ump=1&srfvp=1", agent, false);
             http.post(BODY);
+            active.add(http);
             // (named before it is sent, and looked at again after: a cut meanwhile found the one before, or none)
             if (by != null) {
                 by.http = http;
-                if (letGo(by)) {
-                    Net.end(http);
-                    throw new InterruptedIOException("let go");
-                }
+            }
+            if (letGo(by)) {
+                active.remove(http);
+                Net.end(http);
+                throw new InterruptedIOException("let go");
             }
             // (held: some bytes and no media within HELD_MS; decided once, by the look or by the media's coming)
             AtomicLong got = new AtomicLong();
@@ -354,7 +375,7 @@ final class Otf {
                     throw new HttpDataSource.InvalidResponseCodeException(status, http.message(), null, http.headers(),
                             new DataSpec(Uri.parse(asked)), new byte[0]);
                 }
-                Piece piece = new Piece(http, counted(http.body(), got));
+                Piece piece = new Piece(http, counted(http.body(), got), active);
                 if (!piece.next()) {
                     throw new IOException("protected piece " + sq + ": no media in the answer");
                 }
@@ -378,6 +399,7 @@ final class Otf {
             } finally {
                 watch.cancel(false);
                 if (!kept) {
+                    active.remove(http);
                     Net.end(http);
                 }
             }

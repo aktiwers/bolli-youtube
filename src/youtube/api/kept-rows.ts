@@ -43,11 +43,11 @@ export function keptFor(kept: Kept, account: string): boolean {
 var SHELVES_KEPT = 4;
 var VIDEOS_KEPT = 16;
 
-/** Keeps screen's rows fetched for account */
+/** Keeps screen's rows fetched for account (strips cross-session continuation tokens and bulky menu payloads) */
 export function keepRows(screen: string, account: string, rows: Rows): void {
     var kept: Rows = {
         title: rows.title,
-        next: rows.next,
+        next: '',
         tabs: rows.tabs,
         channels: rows.channels,
         channelsLabel: rows.channelsLabel,
@@ -55,8 +55,22 @@ export function keepRows(screen: string, account: string, rows: Rows): void {
         // Shape, subtitle and icon too: else square rows and games' boxes draw as plain ones until the fresh rows arrive; and
         // a row of Shorts as one (the filters hide it where they do not show)
         shelves: rows.shelves.slice(0, SHELVES_KEPT).map(function (s) {
-            return { title: s.title, videos: s.videos.slice(0, VIDEOS_KEPT), grid: s.grid, next: s.next, style: s.style, subtitle: s.subtitle, icon: s.icon,
-                shorts: s.shorts };
+            return {
+                title: s.title,
+                videos: s.videos.slice(0, VIDEOS_KEPT).map(function (v) {
+                    if (!v.menu) {
+                        return v;
+                    }
+                    var copy: any = {};
+                    for (var k in v) {
+                        if (k !== 'menu' && Object.prototype.hasOwnProperty.call(v, k)) {
+                            copy[k] = (v as any)[k];
+                        }
+                    }
+                    return copy;
+                }),
+                grid: s.grid, next: '', style: s.style, subtitle: s.subtitle, icon: s.icon, shorts: s.shorts
+            };
         })
     };
     save(KEY + screen, { v: VERSION, account: hash(account), lang: language(), rows: kept });

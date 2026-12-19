@@ -145,15 +145,11 @@ export type BolliKey = (code: number, isUp?: boolean, pressed?: boolean) => void
 
 export function initKeys(): void {
     document.addEventListener('keydown', function (e: KeyboardEvent) {
-        // (typedChar: for this key alone, so a key the Android app passes next types nothing of it; let go also
-        // where its handling throws)
+        // (typedChar: for this key alone, so a key the Android app passes next types nothing of it;
+        // no try/finally here: Chrome 38 Crankshaft bails out on functions with try/finally)
         handled = typing ? null : e;
-        var used = false;
-        try {
-            used = typing ? typing(e.keyCode) : down(e.keyCode);
-        } finally {
-            handled = null;
-        }
+        var used = typing ? typing(e.keyCode) : down(e.keyCode);
+        handled = null;
         if (used) {
             e.preventDefault();
         }
@@ -167,6 +163,7 @@ export function initKeys(): void {
     // (android/: MainActivity). pressed: a press, not a held key's repeat (Android counts those; the release that
     // tells it for the TV's own keys is passed for OK alone)
     (window as unknown as { bolliKey?: BolliKey }).bolliKey = function (code: number, isUp?: boolean, pressed?: boolean) {
+        handled = null;
         if (isUp) {
             up(code);
             return;
@@ -238,10 +235,10 @@ function up(code: number): boolean {
     return true;
 }
 
-/** True when the key was used (a dropped repeat counts as used) */
+/** True when the key was used (a dropped held repeat counts as used; distinct released taps are never dropped) */
 function press(code: number): boolean {
     var now = Date.now();
-    if (code === lastCode && now - lastTime < REPEAT_MS) {
+    if (!released && code === lastCode && now - lastTime < REPEAT_MS) {
         return true;
     }
     own = (released || code !== lastCode) && now - lastTime >= OWN_STEP_MS;

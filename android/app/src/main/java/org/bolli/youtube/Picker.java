@@ -60,7 +60,7 @@ final class Picker extends MappingTrackSelector {
             }
             Wish wish = type == C.TRACK_TYPE_VIDEO ? video : audio;
             TrackGroup group = groups.get(0);
-            int[] tracks = playable(group, supports[i][0], wish.id);
+            int[] tracks = playable(group, supports[i][0], wish.id, type == C.TRACK_TYPE_VIDEO);
             String[] ids = new String[tracks.length];
             for (int t = 0; t < tracks.length; t++) {
                 ids[t] = group.getFormat(tracks[t]).id;
@@ -73,12 +73,30 @@ final class Picker extends MappingTrackSelector {
     }
 
     /** The group's tracks the device plays (the decoder is set up for the largest of them), and the wanted one in any
-     * case */
-    private static int[] playable(TrackGroup group, int[] supports, String wanted) {
+     * case. When the wanted video track is <= 1080p (e.g. 360p tile previews or 1080p playback), exclude >1080p tracks
+     * so hardware MediaCodec does not allocate an 80-160 MB 4K DPB unnecessarily; Picker.taken() cleanly invalidates
+     * if a higher format is picked later. */
+    private static int[] playable(TrackGroup group, int[] supports, String wanted, boolean video) {
+        boolean capTo1080 = false;
+        if (video && wanted != null && !wanted.isEmpty()) {
+            for (int i = 0; i < group.length; i++) {
+                Format wf = group.getFormat(i);
+                if (wanted.equals(wf.id) && wf.width > 0 && wf.height > 0) {
+                    capTo1080 = Math.max(wf.width, wf.height) <= 1920 && Math.min(wf.width, wf.height) <= 1080;
+                    break;
+                }
+            }
+        }
         int[] tracks = new int[group.length];
         int count = 0;
         for (int i = 0; i < group.length; i++) {
-            if (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || wanted.equals(group.getFormat(i).id)) {
+            Format f = group.getFormat(i);
+            boolean isWanted = wanted.equals(f.id);
+            if (!isWanted && capTo1080 && f.width > 0 && f.height > 0
+                    && (Math.max(f.width, f.height) > 1920 || Math.min(f.width, f.height) > 1080)) {
+                continue;
+            }
+            if (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || isWanted) {
                 tracks[count++] = i;
             }
         }
@@ -121,7 +139,7 @@ final class Picker extends MappingTrackSelector {
         @Override
         public int evaluateQueueSize(long positionUs, List<? extends MediaChunk> queue) {
             long ahead = wish.aheadUs;
-            if (ahead < 0) {
+            if (ahead < 0 || queue.isEmpty()) {
                 return queue.size();
             }
             wish.aheadUs = -1;

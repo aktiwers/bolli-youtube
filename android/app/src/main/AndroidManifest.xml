@@ -57,6 +57,7 @@
         android:banner="@drawable/banner_card"
         android:theme="@style/Bolli"
         android:allowBackup="false"
+        android:largeHeap="true"
         android:usesCleartextTraffic="false"
         android:enableOnBackInvokedCallback="false">
 

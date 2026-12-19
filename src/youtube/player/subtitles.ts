@@ -114,6 +114,73 @@ export class SubtitleTrack {
         this.last = pieceAt(starts, this.last, t);
         return this.texts[this.last];
     }
+
+    /** When the text shown changes next after t (seconds; -1: none) */
+    nextAt(t: number): number {
+        var starts = this.starts;
+        var n = starts.length;
+        if (!n || !(t === t)) {
+            return -1;
+        }
+        if (t < starts[0]) {
+            return starts[0];
+        }
+        var k = pieceAt(starts, this.last, t);
+        return k + 1 < n ? starts[k + 1] : -1;
+    }
+
+    /** Whether this track has cues to time precisely */
+    timed(): boolean {
+        return this.starts.length > 0;
+    }
+}
+
+/** Wide CJK/fullwidth characters count as two Latin characters for reading duration estimates */
+var WIDE_CHAR = /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+
+function charWidth(text: string): number {
+    if (!WIDE_CHAR.test(text)) {
+        return text.length;
+    }
+    var w = text.length;
+    for (var i = 0; i < text.length; i++) {
+        if (WIDE_CHAR.test(text.charAt(i))) {
+            w++;
+        }
+    }
+    return w;
+}
+
+/** Cap YouTube untimed / auto-translated cues that stretch across long silences or repeat the finished
+ * top line during silence, while preserving comfortable reading durations for normal speech. */
+export function trimCueHolds(cues: Cue[]): Cue[] {
+    if (!cues.length) {
+        return cues;
+    }
+    var out: Cue[] = [];
+    var prevText = '';
+    var prevOrigEnd = -1;
+    var firstStart = -1;
+    for (var i = 0; i < cues.length; i++) {
+        var c = cues[i];
+        var sameCarry = c.text === prevText && c.start - prevOrigEnd <= 0.15;
+        if (!sameCarry) {
+            firstStart = c.start;
+        }
+        prevText = c.text;
+        prevOrigEnd = c.end;
+        var maxDur = Math.min(10, Math.max(2.5, charWidth(c.text) * 0.12 + 1.2));
+        var cap = firstStart + maxDur;
+        // Avoid tiny flicker (< 0.4 s) if the next cue starts right after the cap
+        if (i + 1 < cues.length && cues[i + 1].start > cap && cues[i + 1].start - cap <= 0.4) {
+            cap = cues[i + 1].start;
+        }
+        var end = Math.min(c.end, cap);
+        if (end > c.start) {
+            out.push(end === c.end ? c : { start: c.start, end: end, text: c.text });
+        }
+    }
+    return out;
 }
 
 /**

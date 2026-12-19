@@ -365,7 +365,7 @@ html, body { background: #0f0f0f; }
 .by-list-panel-place { margin-left: 14px; color: #aaa; }
 .by-list-panel--strip .by-list-panel-hint { position: absolute; right: 0; top: 0; color: #ccc; font-size: 17px; }
 .by-list-panel--strip .by-list-panel-items { left: 48px; top: 80px; }
-.by-list-panel--strip .by-list-item { top: 0; width: 236px; }
+.by-list-panel--strip .by-list-item { top: 0; width: 236px; contain: layout style; }
 .by-list-panel--strip .by-list-item-pic { width: 236px; height: 133px; border-radius: 10px; background: #272727; }
 .by-list-panel--strip .by-list-item-number { left: 8px; top: 6px; z-index: 1; font-size: 18px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px #000; }
 .by-list-panel--strip .by-list-item-text { left: 0; right: 0; top: 141px; }
@@ -476,7 +476,7 @@ html, body { background: #0f0f0f; }
 .by-settings-group { height: 34px; padding: 8px 12px 0; line-height: 34px; font-size: 16px; font-weight: 500; color: #aaa;
                      text-transform: uppercase; }
 .by-settings-group, .by-settings-item, .by-settings-button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.by-settings-item { height: 52px; padding: 0 12px; border-radius: 11px; line-height: 52px; font-size: 20px; color: #f1f1f1; }
+.by-settings-item { height: 52px; padding: 0 12px; border-radius: 11px; line-height: 52px; font-size: 20px; color: #f1f1f1; contain: layout style; }
 .by-settings-item--at { background: #272727; }
 .by-settings-line { left: 393px; top: 128px; bottom: 0; width: 1px; background: #303030; }
 .by-settings-panel { left: 394px; }
@@ -584,7 +584,7 @@ html, body { background: #0f0f0f; }
 .by-fade-in-now { -webkit-animation: by-fade-in .25s ease; }
 .by-settings--preview .by-settings-title, .by-settings--preview .by-settings-menu, .by-settings--preview .by-settings-line,
 .by-settings--preview .by-settings-middle { visibility: hidden; }
-.by-settings--preview > .by-settings-panel { left: auto; top: 0; height: 720px; width: 480px; box-shadow: -24px 0 48px rgba(0, 0, 0, .5); }
+.by-settings--preview > .by-settings-panel { left: auto; top: 0; height: 720px; width: 480px; box-sizing: border-box; border-left: 1px solid rgba(255, 255, 255, .14); }
 .by-settings-backdrop { background: #0f0f0f; }
 .by-settings--preview .by-settings-body { width: 420px; padding-top: 72px; }
 /* Settings › Theme › Colours (views/colour-page.ts): a panel at the right over the app, YouTube's grey whatever the look
@@ -1092,7 +1092,7 @@ html, body { background: #0f0f0f; }
 
 /* The phone's volume while casting, as Apple TV shows a volume: a dark capsule top right, a speaker and a level bar */
 .by-volume { top: 32px; right: 40px; height: 44px; padding: 0 20px 0 16px; border-radius: 22px; background: rgba(44, 44, 46, .92);
-             box-shadow: 0 8px 28px rgba(0, 0, 0, .45); }
+             box-sizing: border-box; border: 1px solid rgba(255, 255, 255, .14); }
 .by-volume-icon { width: 24px; height: 24px; margin-right: 14px; color: #fff; }
 .by-volume-track { width: 150px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .28); }
 .by-volume-fill { border-radius: 3px; background: #fff; -webkit-transition: -webkit-transform .15s ease-out; }
@@ -1202,7 +1202,7 @@ html, body { background: #0f0f0f; }
 .by-watch-button--focused, .by-watch-group .by-watch-button--focused { background: #f1f1f1; color: #0f0f0f; }
 /* The Sound panel: a dark card over the speaker, ending where the settings button begins (48 wide with 10 before it);
    the focused line light as a focused button, the volume's slider white on the dark and dark on the light */
-.by-watch-sound { right: 58px; bottom: 58px; width: 340px; padding: 8px 0; border-radius: 16px; background: #282828; box-shadow: 0 8px 28px rgba(0, 0, 0, .5); }
+.by-watch-sound { right: 58px; bottom: 58px; width: 340px; padding: 8px 0; border-radius: 16px; background: #282828; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, .14); }
 .by-watch-sound-line { height: 48px; padding: 0 18px; line-height: 48px; font-size: 16px; color: #f1f1f1; }
 .by-watch-sound-value { color: #aaa; }
 .by-watch-sound-line--focused { background: #f1f1f1; color: #0f0f0f; }
@@ -1217,7 +1217,7 @@ html, body { background: #0f0f0f; }
 .by-watch-status { left: 64px; font-size: 18px; line-height: 26px; color: #aaa; }
 
 /* The panel on the right (ui/side-panel.ts): grey, its lines in a column; a focused choice white, focused text lighter */
-.by-panel { width: 520px; background: #212121; box-shadow: -24px 0 48px rgba(0, 0, 0, .5); }
+.by-panel { width: 520px; background: #212121; box-sizing: border-box; border-left: 1px solid rgba(255, 255, 255, .14); }
 /* (the subtitles while a size is chosen in that menu: in the picture beside it, as wide as is left of it) */
 .by-player--sizing .vod-subtitles { left: 60px; right: 580px; }
 /* Its title: two lines at most, the list below it */
@@ -1266,7 +1266,7 @@ html, body { background: #0f0f0f; }
 
 /* "Up next": a dark card at the bottom right with the next video's picture, its title, the countdown and two pills */
 .by-upnext { right: 64px; bottom: 64px; width: 400px; padding: 20px; border-radius: 16px; background: rgba(15, 15, 15, .92);
-             box-shadow: 0 8px 32px rgba(0, 0, 0, .6); color: #f1f1f1; }
+             border: 1px solid rgba(255, 255, 255, .14); color: #f1f1f1; }
 .by-upnext-label { font-size: 16px; font-weight: 500; color: #aaa; margin-bottom: 12px; }
 .by-upnext-img { width: 400px; height: 225px; border-radius: 12px; background: #212121; object-fit: cover; }
 .by-upnext-title { margin-top: 12px; font-size: 20px; font-weight: 700; line-height: 28px; overflow: hidden; max-height: 56px;
@@ -1494,7 +1494,7 @@ html, body { background: #0f0f0f; }
    heading (a channel's: its picture, its name and its handle) and "Visit channel", a pill at the right */
 .by-subs-title { left: 114px; top: 47px; font-size: 32px; line-height: 42px; font-weight: 700; color: #f1f1f1; }
 .by-subs-column { left: 98px; top: 128px; width: 294px; height: 592px; }
-.by-subs-item { left: 0; width: 280px; height: 52px; border-radius: 12px; color: #f1f1f1; }
+.by-subs-item { left: 0; width: 280px; height: 52px; border-radius: 12px; color: #f1f1f1; contain: layout style; }
 .by-subs-item--at { background: #272727; }
 .by-subs-item--focused { background: #f1f1f1; color: #0f0f0f; }
 .by-subs-item-picture { left: 12px; top: 8px; width: 36px; height: 36px; border-radius: 18px; background: #272727; }
@@ -1540,7 +1540,7 @@ html, body { background: #0f0f0f; }
 /* The seek preview: the frame with rounded corners, a light edge and a soft dark glow around it (the TV's video layer
    cannot be blurred), its time under it */
 .by-seek-preview-frame { border-radius: 8px; box-shadow: 0 0 0 2px #f1f1f1; }
-.by-seek-preview-glow { border-radius: 8px; box-shadow: 0 0 28px 10px rgba(0, 0, 0, .55); }
+.by-seek-preview-glow { border-radius: 8px; box-shadow: 0 0 0 3px rgba(0, 0, 0, .65); }
 .by-seek-preview-time { margin-top: 8px; font-size: 18px; font-weight: 500; color: #f1f1f1; text-shadow: 0 1px 3px rgba(0, 0, 0, .9); }
 
 /* The Magic Remote's pointer (core/pointer.ts: bd-pointer on <html> while it shows), as YouTube's TV app on LG: what is

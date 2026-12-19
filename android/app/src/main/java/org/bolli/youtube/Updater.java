@@ -16,6 +16,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
@@ -54,7 +55,9 @@ final class Updater {
     /** Android's screen asked the viewer, no answer yet: its screen (null none), for which APK, and the page told */
     private static Intent asked;
     private static String askedFor;
-    private static Told askedTold;
+    private static WeakReference<Told> askedTold;
+    private static Context activeApp;
+    private static BroadcastReceiver activeReceiver;
 
     private Updater() {
     }
@@ -79,8 +82,11 @@ final class Updater {
      * moment after the viewer said yes, while Android installs */
     static synchronized void front(boolean front) {
         inFront = front;
-        if (front && asked != null) {
-            askedTold.say("waiting", "");
+        if (front && asked != null && askedTold != null) {
+            Told t = askedTold.get();
+            if (t != null) {
+                t.say("waiting", "");
+            }
         }
     }
 
@@ -121,6 +127,19 @@ final class Updater {
         asked = null;
         askedFor = null;
         askedTold = null;
+        unregisterActive();
+    }
+
+    private static synchronized void unregisterActive() {
+        if (activeReceiver != null && activeApp != null) {
+            try {
+                activeApp.unregisterReceiver(activeReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // Already unregistered
+            }
+            activeReceiver = null;
+            activeApp = null;
+        }
     }
 
     /** The checked APK in the cache, fetched where the one kept is not of this SHA-256; null where the one fetched is
@@ -227,13 +246,17 @@ final class Updater {
                 return false;
             }
             String action = app.getPackageName() + ACTION;
+            final WeakReference<Activity> activityRef = new WeakReference<>(a);
+            final WeakReference<Told> toldRef = new WeakReference<>(told);
             BroadcastReceiver answer = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context c, Intent intent) {
+                    Told t = toldRef.get();
                     int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                     if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                         Intent ask = askOf(intent);
-                        if (quiet || ask == null || !inFront) {
+                        Activity act = activityRef.get();
+                        if (quiet || ask == null || !inFront || act == null || act.isFinishing() || act.isDestroyed()) {
                             // (the viewer away, Android not let to show its screen over another app: offered as the app
                             // is next in front, by a session of its own; this one let go, the APK kept)
                             try {
@@ -241,22 +264,30 @@ final class Updater {
                             } catch (RuntimeException e) {
                                 Log.w(TAG, "the waiting session stays", e);
                             }
-                            told.say("waiting", "");
+                            if (t != null) {
+                                t.say("waiting", "");
+                            }
                         } else {
                             synchronized (Updater.class) {
                                 asked = ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                                 askedFor = sha256;
-                                askedTold = told;
+                                askedTold = toldRef;
                             }
-                            told.say("asking", "");
-                            a.startActivity(asked);
+                            if (t != null) {
+                                t.say("asking", "");
+                            }
+                            act.startActivity(asked);
                             return;
                         }
                     } else if (status == PackageInstaller.STATUS_SUCCESS) {
-                        told.say("done", "");
+                        if (t != null) {
+                            t.say("done", "");
+                        }
                     } else {
                         String why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                        told.say("failed", status == PackageInstaller.STATUS_FAILURE_ABORTED ? "cancelled" : why != null ? why : "status " + status);
+                        if (t != null) {
+                            t.say("failed", status == PackageInstaller.STATUS_FAILURE_ABORTED ? "cancelled" : why != null ? why : "status " + status);
+                        }
                     }
                     try {
                         c.unregisterReceiver(this);
@@ -266,17 +297,31 @@ final class Updater {
                     done();
                 }
             };
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                app.registerReceiver(answer, new IntentFilter(action), Context.RECEIVER_NOT_EXPORTED);
-            } else {
-                app.registerReceiver(answer, new IntentFilter(action));
+            boolean registered = false;
+            try {
+                unregisterActive();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    app.registerReceiver(answer, new IntentFilter(action), Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    app.registerReceiver(answer, new IntentFilter(action));
+                }
+                registered = true;
+                synchronized (Updater.class) {
+                    activeApp = app;
+                    activeReceiver = answer;
+                }
+                // (mutable: the installer fills in its answer; explicit, to this app alone)
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
+                PendingIntent back = PendingIntent.getBroadcast(app, id, new Intent(action).setPackage(app.getPackageName()), flags);
+                told.say("installing", "");
+                session.commit(back.getIntentSender());
+                return true;
+            } catch (RuntimeException e) {
+                if (registered) {
+                    unregisterActive();
+                }
+                throw e;
             }
-            // (mutable: the installer fills in its answer; explicit, to this app alone)
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
-            PendingIntent back = PendingIntent.getBroadcast(app, id, new Intent(action).setPackage(app.getPackageName()), flags);
-            told.say("installing", "");
-            session.commit(back.getIntentSender());
-            return true;
         } catch (IOException | RuntimeException e) {
             session.abandon();
             throw e;

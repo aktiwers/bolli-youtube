@@ -26,9 +26,18 @@ var HIGH_S = 15;
 var BLIND_MS = 60000;
 var BLIND_MOST_MS = 600000;
 
+/** Minimum accumulated bytes across >=3 small segments (e.g. 144p-480p chunks under SPEED_BYTES) before recording a
+ * throughput sample, preventing permanent low-resolution lock while still filtering single tiny RTT-bound chunks */
+var SPEED_SMALL_BYTES = 128 * 1024;
+var SPEED_SMALL_COUNT = 3;
+
 export class AutoQuality {
     private stalls: number[] = [];
     private speeds: number[] = [];
+    /** Contiguous small video segment accumulator (< SPEED_BYTES) */
+    private accBytes = 0;
+    private accMs = 0;
+    private accCount = 0;
     /** The last stall or step (0: none yet), and the last speed told */
     private calmFrom = 0;
     private speedAt = 0;
@@ -46,12 +55,32 @@ export class AutoQuality {
 
     /** A video download done: bytes in ms (now: when, by the clock step is given) */
     loaded(bytes: number, ms: number, now?: number): void {
-        if (ms > 0 && bytes >= SPEED_BYTES) {
-            this.speedAt = now || Date.now();
-            this.speeds.push(bytes * 8000 / ms);
-            if (this.speeds.length > SPEEDS) {
-                this.speeds.shift();
+        if (ms <= 0 || bytes <= 0) {
+            return;
+        }
+        var sampleBytes = bytes;
+        var sampleMs = ms;
+        if (bytes < SPEED_BYTES) {
+            this.accBytes += bytes;
+            this.accMs += ms;
+            this.accCount++;
+            if (this.accBytes < SPEED_BYTES && !(this.accCount >= SPEED_SMALL_COUNT && this.accBytes >= SPEED_SMALL_BYTES)) {
+                return;
             }
+            sampleBytes = this.accBytes;
+            sampleMs = this.accMs;
+            this.accBytes = 0;
+            this.accMs = 0;
+            this.accCount = 0;
+        } else {
+            this.accBytes = 0;
+            this.accMs = 0;
+            this.accCount = 0;
+        }
+        this.speedAt = now || Date.now();
+        this.speeds.push(sampleBytes * 8000 / sampleMs);
+        if (this.speeds.length > SPEEDS) {
+            this.speeds.shift();
         }
     }
 
@@ -99,6 +128,9 @@ export class AutoQuality {
         this.blindDue = false;
         this.stalls = [];
         this.speeds = [];
+        this.accBytes = 0;
+        this.accMs = 0;
+        this.accCount = 0;
         this.calmFrom = now;
     }
 
@@ -106,6 +138,9 @@ export class AutoQuality {
     reset(now: number): void {
         this.stalls = [];
         this.speeds = [];
+        this.accBytes = 0;
+        this.accMs = 0;
+        this.accCount = 0;
         this.calmFrom = now;
         this.blindDue = false;
         this.blindWait = BLIND_MS;

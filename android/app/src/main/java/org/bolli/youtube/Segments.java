@@ -39,7 +39,7 @@ final class Segments extends BaseDataSource {
     private boolean asking;
     private boolean any;
     private boolean started;
-    private final byte[] scratch = new byte[8192];
+    private final byte[] scratch = new byte[32768];
     /** Let go from another thread (a jump, the stream's end, the stop): its failure is no network's */
     private volatile boolean wasCut;
     private final Runnable cut = () -> {
@@ -75,40 +75,49 @@ final class Segments extends BaseDataSource {
         any = false;
         wasCut = false;
         transferInitializing(spec);
-        // The head, once a load: where its start plays
+        // The head, once a load: where its start plays (registered with index.asks so live.end() cuts a hanging probe)
         synchronized (index.probing) {
-            if (!index.probed() && sabr != null) {
-                SabrLive.Asked probe = sabrAsked = new SabrLive.Asked(spec);
-                try {
-                    index.heard(sabr.head(probe));
-                } finally {
-                    sabrAsked = null;
+            if (!index.probed()) {
+                if (!index.asks(cut, -1)) {
+                    throw new InterruptedIOException("live: let go");
                 }
-            } else if (!index.probed()) {
-                Sent audio = table.of(Uri.parse(Sent.address(false, 0)));
-                exists = true;
-                Net.Http probe = ask((audio != null ? audio : format).url, spec);
                 try {
-                    int head = probe.headerInt("X-Head-Seqnum", -1);
-                    // (read out: the connection is kept for the segments. The latest segment itself is not played:
-                    // a start plays behind it)
-                    InputStream body = probe.body();
-                    try {
-                        while (body.read(scratch) >= 0) {
-                            any = true;
+                    if (sabr != null) {
+                        SabrLive.Asked probe = sabrAsked = new SabrLive.Asked(spec);
+                        try {
+                            index.heard(sabr.head(probe));
+                        } finally {
+                            sabrAsked = null;
                         }
-                    } catch (IOException e) {
-                        throw lost(e);
+                    } else {
+                        Sent audio = table.of(Uri.parse(Sent.address(false, 0)));
+                        exists = true;
+                        Net.Http probe = ask((audio != null ? audio : format).url, spec);
+                        try {
+                            int head = probe.headerInt("X-Head-Seqnum", -1);
+                            // (read out: the connection is kept for the segments. The latest segment itself is not played:
+                            // a start plays behind it)
+                            InputStream body = probe.body();
+                            try {
+                                while (body.read(scratch) >= 0) {
+                                    any = true;
+                                }
+                            } catch (IOException e) {
+                                throw lost(e);
+                            }
+                            body.close();
+                            if (head < 0 || !any) {
+                                throw new IOException("live: no head told");
+                            }
+                            index.heard(head);
+                            any = false;
+                        } catch (IOException | RuntimeException e) {
+                            probe.close();
+                            throw e;
+                        }
                     }
-                    body.close();
-                    if (head < 0 || !any) {
-                        throw new IOException("live: no head told");
-                    }
-                    index.heard(head);
-                    any = false;
-                } catch (IOException | RuntimeException e) {
-                    probe.close();
-                    throw e;
+                } finally {
+                    index.asks(cut, -1);
                 }
             }
         }
@@ -196,7 +205,7 @@ final class Segments extends BaseDataSource {
             asked = Net.on(url);
             // (one for the segment to come waits until YouTube has made it: Net.WAIT_MS; one for a segment made that gets
             // no data for Net.STALL_MS is a stall, the next request to another of the stream's networks)
-            Net.Http made = Net.to(asked, agent, !exists);
+            Net.Http made = Net.toH2(asked, agent, !exists);
             http = made;
             try {
                 // (let go, or the stream said over, since it was looked at: a cut made meanwhile found no request)

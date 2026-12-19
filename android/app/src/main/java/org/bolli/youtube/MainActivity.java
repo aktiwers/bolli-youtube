@@ -12,6 +12,7 @@ package org.bolli.youtube;
 import android.Manifest;
 import android.annotation.TargetApi;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -28,6 +29,7 @@ import android.media.MediaCodecList;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -88,8 +90,15 @@ public class MainActivity extends Activity {
     private volatile boolean asking;
     /** Of those buttons, the ones that reach the page the rest of the time (takeKeys: those with a shortcut), sorted */
     private volatile int[] passed = new int[0];
-    /** The logo the page asked for on the home screen (null: none asked) */
+    /** The logo the page asked for on the home screen (null: none asked), and last logo already confirmed active */
     private volatile String wantedLogo;
+    private volatile String appliedLogo;
+    /** WebView render process died while in background: recreate on next onResume instead of churning in background */
+    private boolean rendererGone;
+    /** Java-side repeat throttle for held remote keys so evaluateJavascript IPC does not queue up faster than JS handles */
+    private static final long REPEAT_MIN_MS = 75;
+    private int lastRepeatCode = -1;
+    private long lastRepeatAt;
     /** Speech recognition is up over the app (its voice screen, or the microphone's permission asked): the app is not
      * left */
     private boolean listening;
@@ -129,6 +138,7 @@ public class MainActivity extends Activity {
         void attach(WebView web);
         void stop();
         void destroy();
+        default void trimMemory() {}
     }
 
     @Override
@@ -181,8 +191,21 @@ public class MainActivity extends Activity {
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 // The page's process was ended (memory, on a small device):
-                // the app starts afresh instead of going with it
-                recreate();
+                // recreate immediately if visible; if in background, wait until onResume to avoid LMK restart loops.
+                if (inFront) {
+                    recreate();
+                } else {
+                    rendererGone = true;
+                    WebView dead = web;
+                    web = null;
+                    if (dead != null) {
+                        ViewGroup parent = (ViewGroup) dead.getParent();
+                        if (parent != null) {
+                            parent.removeView(dead);
+                        }
+                        dead.destroy();
+                    }
+                }
                 return true;
             }
         });
@@ -227,19 +250,30 @@ public class MainActivity extends Activity {
             told("end", "");
         }
         // The page hears visibilitychange (hidden) and stops what plays
-        web.onPause();
+        if (web != null) {
+            web.onPause();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         inFront = true;
+        if (rendererGone) {
+            rendererGone = false;
+            recreate();
+            return;
+        }
+        // Abort any overlapping background HomeRefresh headless WebView to free RAM immediately
+        HomeRefresh.cancelActive();
         // (an update's screen of Android's left without an answer: the page told it waits)
         Updater.front(true);
         // (back from whatever was over the app, speech recognition too)
         listening = false;
         leaving = false;
-        web.onResume();
+        if (web != null) {
+            web.onResume();
+        }
     }
 
     @Override
@@ -268,6 +302,27 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN && extra != null) {
+            extra.trimMemory();
+        }
+        WebView w = web;
+        if (level >= TRIM_MEMORY_RUNNING_LOW && w != null) {
+            if (extra != null) {
+                extra.trimMemory();
+            }
+            w.post(() -> {
+                WebView active = web;
+                if (active != null) {
+                    active.evaluateJavascript("window.bolliTrimMemory&&bolliTrimMemory()", null);
+                }
+            });
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         if (extra != null) {
             extra.destroy();
@@ -276,8 +331,15 @@ public class MainActivity extends Activity {
             recognizer.destroy();
         }
         // A web view is destroyed out of its window (also after recreate())
-        ((ViewGroup) web.getParent()).removeView(web);
-        web.destroy();
+        WebView w = web;
+        web = null;
+        if (w != null) {
+            ViewGroup parent = (ViewGroup) w.getParent();
+            if (parent != null) {
+                parent.removeView(w);
+            }
+            w.destroy();
+        }
         super.onDestroy();
     }
 
@@ -539,6 +601,9 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if (web == null) {
+            return super.dispatchKeyEvent(e);
+        }
         int key = e.getKeyCode();
         // A keyboard's Enter while the page's text field has Android's
         // keyboard: the field's own, a key typed there (the page hands the
@@ -566,7 +631,20 @@ public class MainActivity extends Activity {
         // of its own (the page has no use for the others)
         boolean up = e.getAction() == KeyEvent.ACTION_UP;
         if (!up || code == 13) {
-            web.evaluateJavascript("window.bolliKey&&bolliKey(" + code + "," + up + "," + (e.getRepeatCount() == 0) + ")", null);
+            boolean firstPress = e.getRepeatCount() == 0;
+            if (!up && !firstPress) {
+                // Drop held-key repeats arriving faster than JS's 80 ms repeat interval so evaluateJavascript IPC does not backlog
+                long now = SystemClock.uptimeMillis();
+                if (code == lastRepeatCode && now - lastRepeatAt < REPEAT_MIN_MS) {
+                    return true;
+                }
+                lastRepeatCode = code;
+                lastRepeatAt = now;
+            } else if (!up) {
+                lastRepeatCode = code;
+                lastRepeatAt = SystemClock.uptimeMillis();
+            }
+            web.evaluateJavascript("window.bolliKey&&bolliKey(" + code + "," + up + "," + firstPress + ")", null);
         }
         return true;
     }
@@ -609,34 +687,42 @@ public class MainActivity extends Activity {
     }
 
     /** Shows the logo the page asked for on the home screen: its entry on, then the others off (so there is never
-     * none); nothing where it is on already, or there is no entry of it. The app keeps running. */
+     * none); nothing where it is on already, or there is no entry of it. Runs off UI thread and skips redundant
+     * PackageManager IPCs when the logo is already confirmed active. */
     private void showHomeLogo() {
-        String wanted = wantedLogo;
+        final String wanted = wantedLogo;
         if (wanted == null) {
             return;
         }
         wantedLogo = null;
-        List<ActivityInfo> entries = logoEntries();
-        ActivityInfo chosen = null;
-        for (ActivityInfo a : entries) {
-            if (a.name.equals(LOGO + wanted)) {
-                chosen = a;
-            }
-        }
-        if (chosen == null) {
+        if (wanted.equals(appliedLogo)) {
             return;
         }
-        PackageManager pm = getPackageManager();
-        if (!isOn(chosen)) {
-            pm.setComponentEnabledSetting(new ComponentName(this, chosen.name), PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                    PackageManager.DONT_KILL_APP);
-        }
-        for (ActivityInfo a : entries) {
-            if (a != chosen && isOn(a)) {
-                pm.setComponentEnabledSetting(new ComponentName(this, a.name), PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            List<ActivityInfo> entries = logoEntries();
+            ActivityInfo chosen = null;
+            for (ActivityInfo a : entries) {
+                if (a.name.equals(LOGO + wanted)) {
+                    chosen = a;
+                }
+            }
+            if (chosen == null) {
+                return;
+            }
+            PackageManager pm = app.getPackageManager();
+            if (!isOn(chosen)) {
+                pm.setComponentEnabledSetting(new ComponentName(app, chosen.name), PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                         PackageManager.DONT_KILL_APP);
             }
-        }
+            for (ActivityInfo a : entries) {
+                if (a != chosen && isOn(a)) {
+                    pm.setComponentEnabledSetting(new ComponentName(app, a.name), PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP);
+                }
+            }
+            appliedLogo = wanted;
+        }, "bolli-logo").start();
     }
 
     /** The display's mode at its current resolution with this refresh rate, 0: none */
@@ -917,6 +1003,11 @@ public class MainActivity extends Activity {
      * before) */
     private static volatile Decoder[] decoders;
 
+    /** Pre-warm video decoder capability list off the UI/JavaBridge thread (called by NativeVideo.build) */
+    static void warmDecoders() {
+        decoders();
+    }
+
     private static Decoder[] decoders() {
         Decoder[] list = decoders;
         if (list == null) {
@@ -994,6 +1085,9 @@ public class MainActivity extends Activity {
 
     /** Whether a decoder names this profile at any level */
     private static boolean names(MediaCodecInfo.CodecCapabilities caps, int profile) {
+        if (caps == null || caps.profileLevels == null) {
+            return false;
+        }
         for (MediaCodecInfo.CodecProfileLevel pl : caps.profileLevels) {
             if (pl.profile == profile) {
                 return true;
@@ -1085,8 +1179,12 @@ public class MainActivity extends Activity {
             if (url == null || !url.startsWith("https://") || sha256 == null || !sha256.matches("[0-9a-f]{64}")) {
                 return false;
             }
-            return Updater.start(MainActivity.this, url, sha256, quiet, (step, detail) -> runOnUiThread(() ->
-                web.evaluateJavascript("window.bolliUpdate&&bolliUpdate(" + JSONObject.quote(step) + "," + JSONObject.quote(detail) + ")", null)));
+            return Updater.start(MainActivity.this, url, sha256, quiet, (step, detail) -> runOnUiThread(() -> {
+                WebView active = web;
+                if (active != null) {
+                    active.evaluateJavascript("window.bolliUpdate&&bolliUpdate(" + JSONObject.quote(step) + "," + JSONObject.quote(detail) + ")", null);
+                }
+            }));
         }
 
         @JavascriptInterface
@@ -1269,6 +1367,25 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String device() {
             return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE;
+        }
+
+        /** Whether Android classifies this device as low-RAM (ActivityManager.isLowRamDevice) */
+        @JavascriptInterface
+        public boolean lowRam() {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            return am != null && am.isLowRamDevice();
+        }
+
+        /** Total device RAM in megabytes (0 if unavailable) */
+        @JavascriptInterface
+        public int ramMb() {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) {
+                return 0;
+            }
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(info);
+            return (int) (info.totalMem / (1024L * 1024L));
         }
 
         /** The logos the home screen can show the app with: their ids, commas between ("": this app has one entry) */

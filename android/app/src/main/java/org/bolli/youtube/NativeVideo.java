@@ -16,6 +16,8 @@
 package org.bolli.youtube;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.content.Context;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -82,7 +84,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     /** The player is made this long after the app's start (ms: past the first screen's own work), once the page has
      * said hello: where its script takes no video from the shell (a web view before Chrome 55), or the page is not
      * given the player (Android before 7.0), none is made */
-    private static final long MAKE_MS = 2500;
+    private static final long MAKE_MS = 750;
     /** A request that fails is tried again, RETRY_MS later for each time it has failed (RETRY_MOST_MS at most), for
      * as long as the picture has media to play; with none left, its RETRIES-th failure on is the player's (as the
      * page's own engines: player/engine.ts RETRIES) */
@@ -97,12 +99,14 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private final Handler main = new Handler(Looper.getMainLooper());
     /** What the app's own page gets as it says hello, and gives back with every call that names an address to
      * fetch: the web view gives the Bridge to every frame, youtube.com's too, which cannot read the page's */
-    private final String key = Long.toHexString(new SecureRandom().nextLong()) + Long.toHexString(new SecureRandom().nextLong());
+    private final String key = Long.toHexString(RANDOM.nextLong()) + Long.toHexString(RANDOM.nextLong());
     /** Under the web view while a video is loaded: black (the bars beside a picture of another shape), the picture,
      * and black over it while it is not to show */
     private FrameLayout back;
     private SurfaceView surface;
     private View curtain;
+    private boolean surfaceAttached;
+    private boolean layerShown;
     /** The player (built: on any thread, once; wired to the app's thread and its layers at the first video) */
     private volatile ExoPlayer player;
     private Picker picker;
@@ -204,18 +208,51 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     /** The video let go (the page's stop): the layer gone, the web view opaque again; the decoders stay for the
      * next video */
     private void halt() {
-        if (load == 0) {
+        if (gone || load == 0) {
             return;
         }
         load = 0;
+        shown = false;
         loading.held = false;
         main.removeCallbacks(report);
-        player.stop();
-        player.clearMediaItems();
+        if (player != null) {
+            player.stop();
+            player.clearMediaItems();
+        }
         close();
         videos = audios = Collections.emptyList();
-        back.setVisibility(View.GONE);
-        MainActivity.opaque(web);
+        if (curtain != null) {
+            curtain.setVisibility(View.VISIBLE);
+        }
+        revealLayer(false);
+    }
+
+    /** Show or hide the native video SurfaceView layer and WebView transparency; hidden preloads (ready()) keep the
+     * layer detached and the WebView opaque so browsing tiles causes zero SurfaceView thrash or HDR flashes. */
+    private void revealLayer(boolean on) {
+        if (on == layerShown) {
+            return;
+        }
+        layerShown = on;
+        if (on) {
+            if (back != null) {
+                back.setVisibility(View.VISIBLE);
+            }
+            if (!surfaceAttached && player != null && surface != null) {
+                player.setVideoSurfaceView(surface);
+                surfaceAttached = true;
+            }
+            web.setBackgroundColor(Color.TRANSPARENT);
+        } else {
+            if (surfaceAttached && player != null && surface != null) {
+                player.clearVideoSurfaceView(surface);
+                surfaceAttached = false;
+            }
+            if (back != null) {
+                back.setVisibility(View.GONE);
+            }
+            MainActivity.opaque(web);
+        }
     }
 
     /** What the video before asked YouTube by is let go: its SABR session, a live stream's requests */
@@ -247,14 +284,30 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         if (keeping) {
             keeping = false;
             decoder = null;
-            player.setForegroundMode(false);
+            if (player != null) {
+                player.setForegroundMode(false);
+            }
         }
+    }
+
+    @Override
+    public void trimMemory() {
+        main.post(() -> {
+            if (!gone && load == 0 && keeping) {
+                free();
+            }
+            Net.evictIdle();
+        });
     }
 
     @Override
     public synchronized void destroy() {
         gone = true;
+        load = 0;
+        surfaceAttached = false;
+        layerShown = false;
         main.removeCallbacksAndMessages(null);
+        close();
         if (player != null) {
             player.release();
             player = null;
@@ -271,25 +324,43 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     }
 
     /** The player itself, on whichever thread comes first (the one of its own a moment after the app's start, or the
-     * app's at a video handed over before that), once. The decoders the device has are looked up with it, off the
-     * first start's way */
-    private synchronized void build() {
-        if (player != null || gone) {
-            return;
+     * app's at a video handed over before that), once. Codec caches are warmed off-lock and off the main thread so a
+     * fast first video never blocks waiting on unused codecs. */
+    private void build() {
+        boolean builtHere = false;
+        synchronized (this) {
+            if (player != null || gone) {
+                return;
+            }
+            Activity activity = (Activity) web.getContext();
+            ActivityManager am = (ActivityManager) activity.getSystemService(Context.ACTIVITY_SERVICE);
+            boolean lowRam = am != null && am.isLowRamDevice();
+            int totalRamMb = 0;
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                totalRamMb = (int) (mi.totalMem / (1024L * 1024L));
+            }
+            picker = new Picker();
+            loading = new Loading(lowRam, totalRamMb);
+            // Guest Ranged streams use HTTP/2 + HTTP/1.1 for multiplexed TLS reuse and clean RST_STREAM seeks
+            HttpDataSource.Factory http = new OkHttpDataSource.Factory(Net.h2Client()).setUserAgent(agent);
+            requests = () -> new Ranged(http.createDataSource(), this);
+            // Let Media3 1.8.1's default policy enable asynchronous MediaCodec queueing safely on API 31+ only
+            DefaultRenderersFactory factory = new DefaultRenderersFactory(activity).setEnableDecoderFallback(true);
+            ExoPlayer made = new ExoPlayer.Builder(activity, factory)
+                    .setTrackSelector(picker).setLoadControl(loading).setLooper(Looper.getMainLooper())
+                    .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+                    .setUsePlatformDiagnostics(false).build();
+            player = made;
+            builtHere = true;
         }
-        Activity activity = (Activity) web.getContext();
-        picker = new Picker();
-        loading = new Loading();
-        // (by the layer's client: no data for Net.STALL_MS a stall, the next request to another of the video's
-        // networks; a host's addresses tried at almost the same time)
-        HttpDataSource.Factory http = new OkHttpDataSource.Factory(Net.client()).setUserAgent(agent);
-        requests = () -> new Ranged(http.createDataSource(), this);
-        ExoPlayer made = new ExoPlayer.Builder(activity, new DefaultRenderersFactory(activity).setEnableDecoderFallback(true))
-                .setTrackSelector(picker).setLoadControl(loading).setLooper(Looper.getMainLooper()).setUsePlatformDiagnostics(false).build();
-        for (String kind : new String[] { "video/x-vnd.on2.vp9", "video/avc", "video/av01", "audio/mp4a-latm", "audio/opus" }) {
-            MediaCodecUtil.warmDecoderInfoCache(kind, false, false);
+        if (builtHere && Looper.myLooper() != Looper.getMainLooper()) {
+            for (String kind : new String[] { "video/x-vnd.on2.vp9", "video/avc", "video/av01", "audio/mp4a-latm", "audio/opus" }) {
+                MediaCodecUtil.warmDecoderInfoCache(kind, false, false);
+            }
+            MainActivity.warmDecoders();
         }
-        player = made;
     }
 
     /** The layers under the web view, and the player wired to them and to the reports, at the first video */
@@ -302,6 +373,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         Activity activity = (Activity) web.getContext();
         back = new FrameLayout(activity);
         back.setBackgroundColor(Color.BLACK);
+        back.setVisibility(View.GONE);
         surface = new SurfaceView(activity);
         curtain = new View(activity);
         curtain.setBackgroundColor(Color.BLACK);
@@ -310,7 +382,6 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         back.addView(curtain, new FrameLayout.LayoutParams(whole));
         ((ViewGroup) web.getParent()).addView(back, 0, whole);
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
-        player.setVideoSurfaceView(surface);
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
@@ -536,10 +607,14 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     /** The report (native.ts: Report), and the next one REPORT_MS on while it plays or loads (the time and what is
      * loaded move then; never while it rests) */
     private void send() {
+        if (gone || load == 0 || player == null) {
+            return;
+        }
         long length = player.getDuration();
         long position = indexing ? indexingAtMs : player.getCurrentPosition();
         if (session != null) {
             session.at(position, player.isPlaying() ? player.getPlaybackParameters().speed : 0, loading.behindUs());
+            loading.mostUs = session.readaheadUs();
         }
         // A live stream that has ended is over once the picture is at its last sample. The player, told a day's
         // length, would run its time on past that with nothing to show (it ends by the length alone): it is stood
@@ -638,6 +713,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
 
     /** A load of the page's (native.ts: VideoShell.load) */
     private void begin(String json) {
+        if (gone) {
+            return;
+        }
         JSONObject o;
         try {
             o = new JSONObject(json);
@@ -654,6 +732,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         steps = new StringBuilder();
         main.removeCallbacks(report);
         make();
+        if (gone || player == null) {
+            return;
+        }
         step("player");
         if (!keeping) {
             keeping = true;
@@ -662,6 +743,10 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         done = 0;
         sought = false;
         playedOut = false;
+        shown = false;
+        if (curtain != null) {
+            curtain.setVisibility(View.VISIBLE);
+        }
         close();
         loading.holdUs = 0;
         loading.held = false;
@@ -673,8 +758,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         synchronized (downloads) {
             downloads.clear();
         }
-        back.setVisibility(View.VISIBLE);
-        web.setBackgroundColor(Color.TRANSPARENT);
+        revealLayer(!o.optBoolean("hidden", false));
         try {
             List<Sent> v = Sent.list(o.getJSONArray("video"), true);
             List<Sent> a = Sent.list(o.getJSONArray("audio"), false);
@@ -683,7 +767,8 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             want(picker.video, v.get(o.getInt("v")), -1);
             want(picker.audio, a.get(o.getInt("a")), -1);
             player.setPlayWhenReady(false);
-            player.setPlaybackParameters(new PlaybackParameters((float) o.optDouble("rate", 1)));
+            float playbackRate = (float) o.optDouble("rate", 1);
+            player.setPlaybackParameters(new PlaybackParameters(playbackRate));
             player.setVolume((float) o.optDouble("volume", 1));
             int of = load;
             long startUs = Math.round(o.optDouble("at", 0) * 1000000);
@@ -711,11 +796,11 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             } else {
                 // A video: by its formats' addresses, or the account's streams (SABR) asked of their session (Sabr,
                 // SabrSource), by the same description, readers and loading, only as far ahead as its server sends
-                Sabr asked = sabr != null ? new Sabr(agent, sabr, v.get(o.getInt("v")), a.get(o.getInt("a")), startUs / 1000, this) : null;
+                Sabr asked = sabr != null ? new Sabr(agent, sabr, v.get(o.getInt("v")), a.get(o.getInt("a")), startUs / 1000, playbackRate, this) : null;
                 session = asked;
-                loading.mostUs = asked != null ? Sabr.READAHEAD_US : 0;
+                loading.mostUs = asked != null ? asked.readaheadUs() : 0;
                 from = asked != null ? () -> new SabrSource(asked, this) : requests;
-                readers = heads(of, startUs, asked);
+                readers = heads(of, startUs, asked, v, a);
             }
             player.setMediaSource(new DashMediaSource.Factory(new DefaultDashChunkSource.Factory(readers, from, 1), null)
                     .setLoadErrorHandlingPolicy(onFailure).createMediaSource(Sent.manifest(v, a, Math.round(o.optDouble("length", 0) * 1000), live, null)),
@@ -891,13 +976,17 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
      * segment before, all of which would be worked through.
      * The sound's head is usually in before the video's index: its first media, asked from the old start, would be
      * thrown away at the seek and asked again, so the hold begins with whichever head is in first */
-    private Indexed heads(int of, long startUs, Sabr asked) {
+    private Indexed heads(int of, long startUs, Sabr asked, List<Sent> vList, List<Sent> aList) {
         boolean[] indexed = { false };
         return new Indexed(new Indexed.Heard() {
             @Override
             public void index(boolean video, String id, ChunkIndex index) {
                 if (asked != null && load == of) {
-                    asked.index((video ? videos : audios).get(Integer.parseInt(id)), index);
+                    List<Sent> list = video ? vList : aList;
+                    int idx = Integer.parseInt(id);
+                    if (idx >= 0 && idx < list.size()) {
+                        asked.index(list.get(idx), index);
+                    }
                 }
             }
 
@@ -985,7 +1074,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private final class Bridge {
         private void whileLoaded(Runnable call) {
             main.post(() -> {
-                if (load != 0) {
+                if (!gone && load != 0 && player != null) {
                     call.run();
                 }
             });
@@ -1013,6 +1102,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             whileLoaded(() -> {
                 done = n;
                 playedOut = false;
+                revealLayer(true);
                 player.setPlayWhenReady(true);
                 revive();
                 tell();
@@ -1035,6 +1125,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
                 done = n;
                 sought = true;
                 on();
+                if (!layerShown) {
+                    revealLayer(true);
+                }
                 step("the page seeks to " + t);
                 // (a protected video whose indexes are still read: it starts there once they are in)
                 if (indexing) {
@@ -1065,7 +1158,14 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
 
         @JavascriptInterface
         public void speed(double rate) {
-            whileLoaded(() -> player.setPlaybackParameters(new PlaybackParameters((float) rate)));
+            whileLoaded(() -> {
+                float r = (float) rate;
+                player.setPlaybackParameters(new PlaybackParameters(r));
+                if (session != null) {
+                    session.rate(r);
+                    loading.mostUs = session.readaheadUs();
+                }
+            });
         }
 
         @JavascriptInterface
@@ -1154,6 +1254,13 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         @JavascriptInterface
         public void box(double left, double top, double w, double h, boolean show) {
             whileLoaded(() -> {
+                if (show) {
+                    revealLayer(true);
+                } else if (!player.getPlayWhenReady() && !player.isPlaying()) {
+                    // Closed/kept-paused video (primed 'left' after Back): restore opaque WebView so browsing Home
+                    // avoids full-screen transparent alpha compositing
+                    revealLayer(false);
+                }
                 boxLeft = left;
                 boxTop = top;
                 boxWidth = w;
@@ -1166,6 +1273,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         @JavascriptInterface
         public void hold(double s) {
             whileLoaded(() -> {
+                if (s <= 0 && loading.holdUs > 0) {
+                    revealLayer(true);
+                }
                 loading.holdUs = Math.round(s * 1000000);
                 if (session != null) {
                     session.holding = s > 0;
@@ -1181,6 +1291,14 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
                     tell();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void warm(String url, String k) {
+            if (!key.equals(k) || url == null || url.isEmpty()) {
+                return;
+            }
+            Net.warm(url);
         }
 
         @JavascriptInterface

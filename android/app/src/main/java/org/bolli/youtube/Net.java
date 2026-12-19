@@ -16,18 +16,23 @@ import java.net.InetAddress;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import okhttp3.Call;
+import okhttp3.ConnectionPool;
 import okhttp3.Dns;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
@@ -44,8 +49,10 @@ import okhttp3.Response;
  * the next video's too. When all have failed, the one that failed longest ago is tried again. */
 final class Net {
     private static final String GOOGLEVIDEO = ".googlevideo.com";
-    /** A request that gets no data this long (ms) is stalled */
+    /** A connection that gets no answer this long (ms) fails over; media/SABR reads allow READ_MS so paced answers
+     * do not falsely blacklist valid CDN nodes for 30 minutes */
     static final int STALL_MS = 4000;
+    static final int READ_MS = 10000;
     private static final long STALLED_MS = 30 * 60 * 1000;
     private static final long UNANSWERED_MS = 2 * 60 * 1000;
     private static final Pattern HOST = Pattern.compile("^(https?://)([a-z0-9]+)---([a-z0-9-]+)\\.googlevideo\\.com(/.*)$", Pattern.CASE_INSENSITIVE);
@@ -53,6 +60,9 @@ final class Net {
     private static final Pattern NAME = Pattern.compile("^[a-z0-9-]+$", Pattern.CASE_INSENSITIVE);
     /** Networks that failed lately: when (elapsed ms), and until when they are passed over */
     private static final Map<String, long[]> FAILURES = new HashMap<>();
+    /** Recently DNS-warmed CDN hosts (host -> elapsedRealtime ms) */
+    private static final Map<String, Long> WARMED = new HashMap<>();
+    private static final long WARM_TTL_MS = 30_000L;
 
     /** A request to a network failed in a way another may not: it goes there at once, without the wait a failure
      * is tried again after */
@@ -74,35 +84,82 @@ final class Net {
      * need, is not set up (its startup provider is left out of the app, AndroidManifest.xml) */
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .connectTimeout(STALL_MS, TimeUnit.MILLISECONDS)
-            .readTimeout(STALL_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(READ_MS, TimeUnit.MILLISECONDS)
+            .connectionPool(new ConnectionPool(8, 5, TimeUnit.MINUTES))
             .fastFallback(true)
             .protocols(Collections.singletonList(Protocol.HTTP_1_1))
             .dns(BuildConfig.DEBUG ? Net::deadFirstThen : Dns.SYSTEM)
             .build();
 
+    /** HTTP/2 + HTTP/1.1 client for prompt-read request/response streams (Ranged, Otf, SabrLive, Segments):
+     * multiplexes audio+video on one TLS handshake and uses RST_STREAM on seeks/cancels without tearing down TCP+TLS.
+     * VOD Sabr stays on HTTP/1.1 CLIENT because Sabr holds open unread video replies between segments, which can
+     * exhaust a shared HTTP/2 connection flow-control window and starve audio. */
+    private static final OkHttpClient H2_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(STALL_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(READ_MS, TimeUnit.MILLISECONDS)
+            .connectionPool(new ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .fastFallback(true)
+            .protocols(Arrays.asList(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .dns(BuildConfig.DEBUG ? Net::deadFirstThen : Dns.SYSTEM)
+            .build();
+
     private static final MediaType PROTOBUF = MediaType.get("application/x-protobuf");
 
-    /** Answers no thread reads any more are closed here (cut): closing one may read the rest of it, which is never done
-     * on the app's thread */
-    private static final ExecutorService CLOSER = Executors.newCachedThreadPool();
+    private static ThreadFactory daemonFactory(String prefix) {
+        return r -> {
+            Thread t = new Thread(r, prefix);
+            t.setDaemon(true);
+            return t;
+        };
+    }
+
+    /** Bounded daemon pool for closing idle unread answers off the app's thread (cut) */
+    private static final ExecutorService CLOSER = new ThreadPoolExecutor(
+            0, 4, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(64), daemonFactory("bolli-net-close"),
+            new ThreadPoolExecutor.DiscardOldestPolicy());
+
+    /** Separate small bounded daemon pool for best-effort DNS warmups so hanging DNS never blocks socket cleanup */
+    private static final ExecutorService WARMER = new ThreadPoolExecutor(
+            0, 2, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(8), daemonFactory("bolli-net-warm"),
+            new ThreadPoolExecutor.DiscardPolicy());
 
     /** CLIENT waiting WAIT_MS for data, sharing its connections (made at its first use) */
     private static final class Waiting {
         static final OkHttpClient CLIENT = Net.CLIENT.newBuilder().readTimeout(WAIT_MS, TimeUnit.MILLISECONDS).build();
     }
 
+    private static final class WaitingH2 {
+        static final OkHttpClient CLIENT = Net.H2_CLIENT.newBuilder().readTimeout(WAIT_MS, TimeUnit.MILLISECONDS).build();
+    }
+
     private Net() {
     }
 
-    /** The client the player's own source asks by (NativeVideo) */
+    /** The HTTP/1.1 client (VOD Sabr) */
     static OkHttpClient client() {
         return CLIENT;
     }
 
-    /** A request to url, not yet sent: named as the web view names the app, its answer asked as it is; no data for
-     * STALL_MS a stall, or WAIT_MS for what is not made yet (waits) */
+    /** The HTTP/2-capable client for Ranged / OkHttpDataSource */
+    static OkHttpClient h2Client() {
+        return H2_CLIENT;
+    }
+
+    /** A request to url over HTTP/1.1 (VOD Sabr) */
     static Http to(String url, String agent, boolean waits) {
         return new Http(waits ? Waiting.CLIENT : CLIENT, url, agent);
+    }
+
+    /** A request to url over HTTP/2 + HTTP/1.1 (Ranged/Otf/SabrLive/Segments) */
+    static Http toH2(String url, String agent, boolean waits) {
+        return new Http(waits ? WaitingH2.CLIENT : H2_CLIENT, url, agent);
+    }
+
+    /** Evict idle pooled sockets under OS memory pressure */
+    static void evictIdle() {
+        CLIENT.connectionPool().evictAll();
+        H2_CLIENT.connectionPool().evictAll();
     }
 
     /** A debug build's host addresses: DeadFirst's before the host's own */
@@ -349,6 +406,36 @@ final class Net {
             return e;
         }
         return lost(u, timeout != null, e);
+    }
+
+    /** Warm DNS cache for the selected googlevideo.com CDN host with zero HTTP requests. */
+    static void warm(String url) {
+        HttpUrl parsed = HttpUrl.parse(on(url));
+        if (parsed == null) {
+            return;
+        }
+        String host = parsed.host();
+        if (host == null || !host.endsWith(GOOGLEVIDEO)) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        synchronized (WARMED) {
+            Long last = WARMED.get(host);
+            if (last != null && now - last < WARM_TTL_MS) {
+                return;
+            }
+            if (WARMED.size() >= 32) {
+                WARMED.clear();
+            }
+            WARMED.put(host, now);
+        }
+        WARMER.execute(() -> {
+            try {
+                Dns.SYSTEM.lookup(host);
+            } catch (Exception ignored) {
+                // Best-effort DNS warmup only
+            }
+        });
     }
 
     /** The first of kind among e and its causes (null: none) */

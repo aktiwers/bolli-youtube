@@ -15,7 +15,9 @@
 
 import { getText } from '../core/http.js';
 import { tr } from '../core/i18n.js';
-import { cleanText, Cue, parseVtt, pieceAt, SubtitleTrack } from './subtitles.js';
+import { load, save } from '../core/store.js';
+import { cleanText, Cue, parseVtt, pieceAt, SubtitleTrack, trimCueHolds } from './subtitles.js';
+import { fetchDeduped, getCachedCaption, isHtmlBlock, isValidVtt, putCachedCaption } from './caption-cache.js';
 import { Job, offThreadComing, offThreadJob } from '../api/off-thread.js';
 import { prefs } from '../api/prefs.js';
 import { note } from './play-log.js';
@@ -24,12 +26,30 @@ import { note } from './play-log.js';
 var WORD_TIME = /<((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})>/;
 var TIMING = /^\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})/;
 var TAGS = /<[^>]*>/g;
-/** Delay before retrying subtitles that failed to load (once) */
+/** Delay before retrying subtitles that failed to load (once, never on HTTP 429) */
 var AGAIN_MS = 2000;
-/** After YouTube refuses a translation (429, "automated queries"), translations are not requested for this long:
- * the block covers all of them for hours, and each request prolongs it */
-var REFUSED_MS = 60 * 60 * 1000;
-var refusedAt = 0;
+/** Minimum gap between uncached timedtext network requests (ms) to avoid 429 bursts when zapping */
+var MIN_FETCH_GAP_MS = 350;
+/** Maximum hold after the last spoken word in WordByWord / TwoLines before clearing on silence (s) */
+var MAX_TAIL_S = 2.5;
+/** Persisted 429 cooldown keys and escalating backoff schedules (minutes) */
+var TRANS_REFUSED_KEY = 'youtube.captionTransRefused';
+var ALL_REFUSED_KEY = 'youtube.captionAllRefused';
+var TRANS_BACKOFF_MIN = [60, 120, 240];
+var ALL_BACKOFF_MIN = [5, 15, 30, 60];
+var MAX_TRANS_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+var MAX_ALL_COOLDOWN_MS = 2 * 60 * 60 * 1000;
+var SOFT_BLOCK_TRANS_MS = 10 * 60 * 1000;
+var SOFT_BLOCK_ALL_MS = 5 * 60 * 1000;
+
+interface Cooldown {
+    until: number;
+    strikes: number;
+}
+
+var transCooldown: Cooldown | null = null;
+var allCooldown: Cooldown | null = null;
+var lastNetFetchAt = 0;
 /** Gaps between cues shorter than this keep the previous cue shown (YouTube's 10 ms cues between lines) */
 var GAP_S = 0.1;
 /** Lines parsed per slice (~25 ms on the TV) */
@@ -59,6 +79,7 @@ export var CAPTION_STYLES = [
 export interface Captions {
     textAt(t: number): string | null;
     styled?: boolean;
+    authored?: boolean;
     stop?(): void;
     nextAt?(t: number): number;
     timed?(): boolean;
@@ -80,15 +101,15 @@ export function restyles(track: Captions, from: string, to: string): boolean {
     return from !== to && (!!track.styled || from === 'sentences' || to === 'sentences');
 }
 
-/** track in style to, made again from the file it was made of, without asking YouTube for it again: for a change to or
- * from sentence by sentence (null otherwise, or if its file was not kept: then it is loaded again, as before). at:
- * where the video plays (s; captionsOf) */
+/** track in style to, made again from the file it was made of, without asking YouTube for it again: works across all
+ * subtitle styles (words, lines, sentences) whenever track.source is kept. at: where the video plays (s; captionsOf) */
 export function restyledFrom(track: Captions, from: string, to: string, live?: boolean, at?: () => number): Captions | null {
-    if (!track.source || from === to || from !== 'sentences' && to !== 'sentences') {
+    if (!track.source || from === to) {
         return null;
     }
-    var again = captionsOf(track.source, to, live, at);
+    var again = captionsOf(track.source, to, live, at, track.authored);
     again.source = track.source;
+    again.authored = track.authored;
     return again;
 }
 
@@ -98,66 +119,228 @@ interface Reader {
     end(cues: Cue[]): void;
 }
 
-/** Whether YouTube refused translations recently (the player then shows the source track instead) */
-export function translationsRefused(): boolean {
-    return Date.now() - refusedAt < REFUSED_MS;
+function readCooldown(key: string): Cooldown {
+    var stored = load<Cooldown>(key);
+    if (stored && typeof stored.until === 'number' && typeof stored.strikes === 'number') {
+        return { until: stored.until, strikes: stored.strikes };
+    }
+    return { until: 0, strikes: 0 };
 }
 
-/** Load the subtitles at url in the set style, if still() says they are still wanted (else null). Retries once on
- * failure; a translation (translated) is not asked for while YouTube refuses them, and a refusal rejects at once. A
- * live stream's (live) are not shown sentence by sentence (captionsOf). at: where the video plays (s; captionsOf) */
-export function loadCaptions(url: string, still: () => boolean, translated: boolean, live?: boolean, at?: () => number): Promise<Captions | null> {
-    if (translated && translationsRefused()) {
-        return Promise.reject({ status: 429 });
+function getTransCooldown(): Cooldown {
+    if (!transCooldown) {
+        transCooldown = readCooldown(TRANS_REFUSED_KEY);
     }
-    return getText(url).then(null, function (e) {
-        // Retry once: translated subtitles sometimes fail once and then load (the reason goes to the play log)
-        note('subtitles failed', String(e && (e.message || e.status) || e));
-        if (refusal(e, translated)) {
-            throw e;
-        }
-        return new Promise<string>(function (resolve, reject) {
-            setTimeout(function () {
-                if (still()) {
-                    getText(url).then(resolve, function (again) {
-                        refusal(again, translated);
-                        reject(again);
-                    });
-                } else {
-                    resolve('');
-                }
-            }, AGAIN_MS);
-        });
-    }).then(function (vtt) {
-        if (!still()) {
-            return null;
-        }
-        var track = captionsOf(vtt, prefs().captionStyle, live, at);
-        track.source = vtt;
-        return track;
+    return transCooldown;
+}
+
+function getAllCooldown(): Cooldown {
+    if (!allCooldown) {
+        allCooldown = readCooldown(ALL_REFUSED_KEY);
+    }
+    return allCooldown;
+}
+
+function saveCooldown(key: string, cd: Cooldown): void {
+    save(key, cd);
+}
+
+function clearCooldownStrikes(translated: boolean): void {
+    var cd = translated ? getTransCooldown() : getAllCooldown();
+    if (cd.strikes || cd.until) {
+        cd.strikes = 0;
+        cd.until = 0;
+        saveCooldown(translated ? TRANS_REFUSED_KEY : ALL_REFUSED_KEY, cd);
+    }
+}
+
+/** Whether YouTube refused translations recently (persisted across restarts; the player shows the source track instead) */
+export function translationsRefused(): boolean {
+    return Date.now() < getTransCooldown().until;
+}
+
+/** Whether YouTube refused any caption requests recently (cache hits still succeed while this is active) */
+export function allCaptionsRefused(): boolean {
+    return Date.now() < getAllCooldown().until;
+}
+
+/** Reset persisted/in-memory 429 cooldown state (for tests) */
+export function resetCaptionCooldowns(): void {
+    transCooldown = { until: 0, strikes: 0 };
+    allCooldown = { until: 0, strikes: 0 };
+    saveCooldown(TRANS_REFUSED_KEY, transCooldown);
+    saveCooldown(ALL_REFUSED_KEY, allCooldown);
+    lastNetFetchAt = 0;
+}
+
+function monoNow(): number {
+    return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+}
+
+/** Gentle pacing between uncached timedtext requests to prevent bursts during rapid video switching.
+ * Uses monotonic clock (immune to NTP jumps) and only stamps lastNetFetchAt when a request actually fires
+ * (cancelled !still() calls never inflate delay for subsequent tracks). */
+function pacedGetText(url: string, still: () => boolean): Promise<string> {
+    if (!still()) {
+        return Promise.resolve('');
+    }
+    var now = monoNow();
+    var wait = lastNetFetchAt ? Math.min(MIN_FETCH_GAP_MS, lastNetFetchAt + MIN_FETCH_GAP_MS - now) : 0;
+    if (wait <= 0) {
+        lastNetFetchAt = now;
+        return getText(url);
+    }
+    return new Promise<string>(function (resolve, reject) {
+        setTimeout(function () {
+            if (!still()) {
+                resolve('');
+                return;
+            }
+            lastNetFetchAt = monoNow();
+            getText(url).then(resolve, reject);
+        }, wait);
     });
 }
 
-/** Whether e is YouTube refusing a translation (429); if so, none is asked for REFUSED_MS (also after a retry) */
-function refusal(e: any, translated: boolean): boolean {
-    var refused = !!e && e.status === 429 && translated;
-    if (refused) {
-        refusedAt = Date.now();
+function validateFetched(vtt: string, translated: boolean): { ok: boolean; html: boolean } {
+    if (isValidVtt(vtt)) {
+        return { ok: true, html: false };
     }
-    return refused;
+    return { ok: false, html: isHtmlBlock(vtt) };
+}
+
+function noteSoftBlock(translated: boolean): void {
+    var cd = translated ? getTransCooldown() : getAllCooldown();
+    var until = Date.now() + (translated ? SOFT_BLOCK_TRANS_MS : SOFT_BLOCK_ALL_MS);
+    if (until > cd.until) {
+        cd.until = until;
+        saveCooldown(translated ? TRANS_REFUSED_KEY : ALL_REFUSED_KEY, cd);
+    }
+}
+
+function fetchCaptionText(url: string, still: () => boolean, translated: boolean): Promise<string> {
+    var attempt = function (canRetry: boolean): Promise<string> {
+        return pacedGetText(url, still).then(function (vtt) {
+            if (!still()) {
+                return '';
+            }
+            var check = validateFetched(vtt, translated);
+            if (check.ok) {
+                clearCooldownStrikes(translated);
+                return vtt;
+            }
+            if (check.html) {
+                note('subtitles soft-blocked', translated ? 'translated HTML reply' : 'HTML reply');
+                noteSoftBlock(translated);
+                return Promise.reject({ status: 429, softBlock: true });
+            }
+            if (canRetry) {
+                return new Promise<string>(function (resolve, reject) {
+                    setTimeout(function () {
+                        if (!still()) {
+                            resolve('');
+                        } else {
+                            attempt(false).then(resolve, reject);
+                        }
+                    }, AGAIN_MS);
+                });
+            }
+            note('subtitles empty', translated ? 'empty translated VTT' : 'empty VTT');
+            return Promise.reject({ status: 200, softBlock: translated, message: 'empty subtitles' });
+        }, function (e) {
+            note('subtitles failed', String(e && (e.message || e.status) || e));
+            if (refusal(e, translated)) {
+                throw e;
+            }
+            if (!canRetry) {
+                throw e;
+            }
+            return new Promise<string>(function (resolve, reject) {
+                setTimeout(function () {
+                    if (!still()) {
+                        resolve('');
+                    } else {
+                        attempt(false).then(resolve, reject);
+                    }
+                }, AGAIN_MS);
+            });
+        });
+    };
+    return attempt(true);
+}
+
+/** Load the subtitles at url in the set style, if still() says they are still wanted (else null). Checks L1/L2 cache
+ * first (skipped for live streams), deduplicates in-flight fetches, enforces persisted 429 cooldowns + Retry-After
+ * without retrying 429s, and paces uncached requests. A live stream's (live) are not shown sentence by sentence
+ * (captionsOf). at: where the video plays (s; captionsOf). cacheKey: canonical key from captionCacheKey() */
+export function loadCaptions(url: string, still: () => boolean, translated: boolean, live?: boolean, at?: () => number, cacheKey?: string, authored?: boolean): Promise<Captions | null> {
+    var key = !live && cacheKey ? cacheKey : '';
+    var fromCache = key ? getCachedCaption(key) : Promise.resolve<string | null>(null);
+    return fromCache.then(function (cached) {
+        if (!still()) {
+            return null;
+        }
+        if (cached !== null) {
+            var hit = captionsOf(cached, prefs().captionStyle, live, at, authored);
+            hit.source = cached;
+            hit.authored = authored;
+            return hit;
+        }
+        if (translated && translationsRefused()) {
+            return Promise.reject({ status: 429 });
+        }
+        if (!translated && allCaptionsRefused()) {
+            return Promise.reject({ status: 429 });
+        }
+        return fetchDeduped(key, function (anyActive) {
+            return fetchCaptionText(url, anyActive, translated);
+        }, still).then(function (vtt) {
+            if (!vtt || !still()) {
+                return null;
+            }
+            if (key) {
+                putCachedCaption(key, vtt);
+            }
+            var track = captionsOf(vtt, prefs().captionStyle, live, at, authored);
+            track.source = vtt;
+            track.authored = authored;
+            return track;
+        });
+    });
+}
+
+/** Whether e is YouTube refusing subtitles with HTTP 429 (translated or not): persists cooldown with exponential
+ * backoff and honors Retry-After; never retried */
+function refusal(e: any, translated: boolean): boolean {
+    if (!e || e.status !== 429) {
+        return false;
+    }
+    var cd = translated ? getTransCooldown() : getAllCooldown();
+    var table = translated ? TRANS_BACKOFF_MIN : ALL_BACKOFF_MIN;
+    var maxMs = translated ? MAX_TRANS_COOLDOWN_MS : MAX_ALL_COOLDOWN_MS;
+    var idx = Math.min(cd.strikes, table.length - 1);
+    var baseMs = table[idx] * 60 * 1000;
+    var retryMs = typeof e.retryAfter === 'number' && e.retryAfter > 0 ? e.retryAfter * 1000 : 0;
+    var waitMs = Math.min(maxMs, Math.max(baseMs, retryMs));
+    cd.strikes = cd.strikes + 1;
+    cd.until = Math.max(cd.until, Date.now() + waitMs);
+    saveCooldown(translated ? TRANS_REFUSED_KEY : ALL_REFUSED_KEY, cd);
+    return true;
 }
 
 /** YouTube's WebVTT as a track: sentence by sentence ('sentences', with word times or without; as follows if there
  * are none or no worker to make them); else with word times, word by word ('words') or two lines at a time ('lines');
- * without word times, as it is. A live stream's (live) are never sentence by sentence: its file may hold only what
- * has been said so far, and Electric Eel shows a live stream's as they come too. at: where the video plays (s; not
- * given: not known), asked for a long file's first sentences only */
-export function captionsOf(vtt: string, style: string, live?: boolean, at?: () => number): Captions {
+ * without word times, as it is (with silence-hold capping for non-live cues). A live stream's (live) are never
+ * sentence by sentence: its file may hold only what has been said so far, and Electric Eel shows a live stream's as
+ * they come too. at: where the video plays (s; not given: not known), asked for a long file's first sentences only */
+export function captionsOf(vtt: string, style: string, live?: boolean, at?: () => number, authored?: boolean): Captions {
     if (style === 'sentences' && !live) {
-        return new SentenceTrack(vtt, at ? at() : NaN);
+        return new SentenceTrack(vtt, at ? at() : NaN, authored);
     }
     if (!WORD_TIME.test(vtt)) {
-        return new SubtitleTrack(parseVtt(vtt));
+        var cues = parseVtt(vtt);
+        // Preserve exact timings on human-authored uploaded tracks ('own') and live streams; trim silent holds only on ASR/translated tracks
+        return new SubtitleTrack(live || authored ? cues : trimCueHolds(cues));
     }
     return new SpeechTrack(vtt.split(/\r\n|\r|\n/), style === 'lines' ? new TwoLines() : new WordByWord());
 }
@@ -183,8 +366,12 @@ function readCue(lines: string[], i: number, reader: Reader, cues: Cue[]): numbe
 var NEEDS_CLEANING = /[&\n]/;
 
 /** Word by word: one cue per word time with the words so far (the line above is cleaned once, the current line's
- * words as they come) */
+ * words as they come). Trailing silence holds and rolling blank-line carryovers are capped at MAX_TAIL_S. */
 class WordByWord implements Reader {
+    private lastLine = '';
+    private lastSpoken = -1;
+    private lastEnd = -1;
+
     cue(start: number, end: number, text: string, cues: Cue[]): void {
         // [text, time, text, time, text …]
         var parts = text.split(WORD_TIME);
@@ -201,7 +388,27 @@ class WordByWord implements Reader {
             }
             line += parts[k + 1].replace(TAGS, '');
         }
-        add(cues, from, end, above, line);
+        var said = NEEDS_CLEANING.test(line) ? cleanText(line) : line.trim();
+        var tailEnd = end;
+        if (parts.length > 1) {
+            this.lastSpoken = from;
+            this.lastLine = said;
+            tailEnd = Math.min(end, from + MAX_TAIL_S);
+        } else {
+            // Rolling blank-bottom-line carryover right after the previous cue vs standalone untimed cue (e.g. "[Music]" / "Yeah")
+            if (!said && above && above === this.lastLine && this.lastSpoken >= 0 && this.lastEnd >= 0 && start - this.lastEnd <= GAP_S) {
+                tailEnd = Math.min(end, this.lastSpoken + MAX_TAIL_S);
+            } else {
+                var shown = said || above;
+                if (shown) {
+                    this.lastSpoken = start;
+                    this.lastLine = shown;
+                    tailEnd = Math.min(end, start + Math.min(10, Math.max(MAX_TAIL_S, shown.length * 0.12 + 1.0)));
+                }
+            }
+        }
+        this.lastEnd = end;
+        add(cues, from, tailEnd, above, line);
     }
 
     end(): void {
@@ -218,6 +425,12 @@ function add(cues: Cue[], start: number, end: number, above: string, line: strin
     }
 }
 
+/** Extract the last embedded word timestamp in a raw cue line, or -1 if none */
+function lastWordTime(text: string): number {
+    var parts = text.split(WORD_TIME);
+    return parts.length > 1 ? seconds(parts[parts.length - 2]) : -1;
+}
+
 /** Two lines at a time: each cue's current line, whole, paired with the next one (from the first's start to the
  * second's end) unless a pause separates them */
 class TwoLines implements Reader {
@@ -228,20 +441,27 @@ class TwoLines implements Reader {
     private saidEnd = -1;
 
     cue(start: number, end: number, text: string, cues: Cue[]): void {
-        var said = cleanText(text.slice(text.lastIndexOf('\n') + 1)) || cleanText(text).split('\n').pop() || '';
+        var bottom = text.slice(text.lastIndexOf('\n') + 1);
+        var said = cleanText(bottom) || cleanText(text).split('\n').pop() || '';
         // YouTube's short cue between two lines repeats the previous line: skip it (a later repeat is a new line)
         if (!said || said === this.said && start - this.saidEnd < GAP_S) {
+            return;
+        }
+        var lastWord = lastWordTime(bottom);
+        var cappedEnd = lastWord >= start ? Math.min(end, lastWord + MAX_TAIL_S) :
+            Math.min(end, start + Math.min(10, Math.max(MAX_TAIL_S, said.length * 0.12 + 1.2)));
+        if (cappedEnd <= start) {
             return;
         }
         this.said = said;
         this.saidEnd = end;
         var first = this.first;
         if (first && start - first.end < PAIR_GAP_S) {
-            cues.push({ start: first.start, end: end, text: first.text + '\n' + said });
+            cues.push({ start: first.start, end: cappedEnd, text: first.text + '\n' + said });
             this.first = null;
         } else {
             this.end(cues);
-            this.first = { start: start, end: end, text: said };
+            this.first = { start: start, end: cappedEnd, text: said };
         }
     }
 
@@ -258,6 +478,7 @@ class TwoLines implements Reader {
  * texts[k] from starts[k] until starts[k + 1], nothing from end on (cues are in order, so one pass) */
 class SpeechTrack implements Captions {
     styled = true;
+    changed: (() => void) | null = null;
     private starts: number[] = [];
     private texts: (string | null)[] = [];
     /** Piece of the previous lookup: playback asks for nearby times */
@@ -280,9 +501,29 @@ class SpeechTrack implements Captions {
         return this.texts[this.last];
     }
 
+    /** When the text shown changes next after t (seconds; -1: none) */
+    nextAt(t: number): number {
+        var starts = this.starts;
+        var n = starts.length;
+        if (!n || !(t === t) || t >= this.end) {
+            return -1;
+        }
+        if (t < starts[0]) {
+            return starts[0];
+        }
+        var k = pieceAt(starts, this.last, t);
+        return k + 1 < n ? starts[k + 1] : this.end;
+    }
+
+    /** Whether cues are parsed and ready for timed display */
+    timed(): boolean {
+        return this.starts.length > 0;
+    }
+
     /** Stop parsing (other subtitles, another style, or the player closed) */
     stop(): void {
         this.stopped = true;
+        this.changed = null;
     }
 
     /** Parse SLICE_LINES lines from at, the rest after a timeout */
@@ -290,6 +531,7 @@ class SpeechTrack implements Captions {
         if (this.stopped) {
             return;
         }
+        var prevEnd = this.end;
         var cues: Cue[] = [];
         var stop = Math.min(lines.length, at + SLICE_LINES);
         while (at < stop) {
@@ -300,6 +542,9 @@ class SpeechTrack implements Captions {
         }
         for (var i = 0; i < cues.length; i++) {
             this.add(cues[i]);
+        }
+        if (this.changed && this.end > prevEnd) {
+            this.changed();
         }
         if (at < lines.length) {
             var self = this;
@@ -361,7 +606,7 @@ class SentenceTrack implements Captions {
     private instead: Captions | null = null;
     private stopped = false;
 
-    constructor(public source: string, at: number) {
+    constructor(public source: string, at: number, public authored?: boolean) {
         this.chars = sentenceChars(prefs().captionSize);
         this.make(at);
     }
@@ -389,8 +634,11 @@ class SentenceTrack implements Captions {
     /** When the text shown changes next after t (seconds; -1: not known, or never): the player shows it then, not at
      * the time update after (own-player.ts armSubtitle) */
     nextAt(t: number): number {
+        if (this.instead) {
+            return this.instead.nextAt ? this.instead.nextAt(t) : -1;
+        }
         var starts = this.starts;
-        if (this.instead || !starts.length || !(t >= this.from && t < this.to)) {
+        if (!starts.length || !(t >= this.from && t < this.to)) {
             return -1;
         }
         if (t < starts[0]) {
@@ -405,7 +653,10 @@ class SentenceTrack implements Captions {
 
     /** Whether there are sentences to show on time (not before the first are made, nor shown as word by word) */
     timed(): boolean {
-        return !this.instead && this.starts.length > 0;
+        if (this.instead) {
+            return !!(this.instead.timed && this.instead.timed());
+        }
+        return this.starts.length > 0;
     }
 
     /** The subtitle size changed: made again if its sentences are of another length (those here stay shown until the
@@ -487,7 +738,13 @@ class SentenceTrack implements Captions {
     private fall(): void {
         this.end();
         if (!this.stopped) {
-            this.instead = captionsOf(this.source, 'words');
+            var self = this;
+            this.instead = captionsOf(this.source, 'words', false, undefined, this.authored);
+            this.instead.changed = function () {
+                if (self.changed) {
+                    self.changed();
+                }
+            };
             if (this.changed) {
                 this.changed();
             }

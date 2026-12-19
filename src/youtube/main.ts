@@ -15,7 +15,7 @@ import { lunaAsk } from './core/luna.js';
 import { screenAgain, signedAhead, takeScreenHdr } from './api/streams.js';
 import { language, rightToLeftRules, setLanguage, tr } from './core/i18n.js';
 import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, ownPress, setActive, setHoldOk } from './core/keys.js';
-import { initPerf, mark, noteKey } from './core/perf.js';
+import { initPerf, mark, noteKey, setPerfPaused } from './core/perf.js';
 import { readRest } from './core/rest.js';
 import { dropped, watchScripts } from './core/problems.js';
 import { android, exitApp, ignorePointer, stopListening } from './core/platform.js';
@@ -27,13 +27,15 @@ import { View } from './core/view.js';
 import { PROBLEM, toast, toastDark } from './ui/toast.js';
 import { screenIsOff, screenKey, screenLayer, screenOff, screenWake } from './ui/screen-off.js';
 import { googleOf, keptProfiles, ownChannel, Profile, profiles, signOut } from './api/accounts.js';
-import { saveAvatars } from './api/avatars.js';
+import { dropPlayerScript } from './api/player-script.js';
+import { saveAvatars, setAvatarsBusy } from './api/avatars.js';
 import { Channel, channelAhead, isChannel, isShortsTab, keptChannel } from './api/channel.js';
-import { dearrowFetch, dearrowOn, saveDearrow, Wanted } from './api/dearrow.js';
+import { dearrowFetch, dearrowOn, resumeDearrow, saveDearrow, setDearrowBusy, Wanted } from './api/dearrow.js';
 import { allVideos, first, get, home, keepable, keptPage, listNext, OLD_MS, page, Page, pageAhead as fetchPageAhead, PageButton, PlaylistInfo, Rows, searchAhead as fetchSearchAhead, sized, SubChannel, subscriptions, tabAhead, tapAhead, text, toastOf, Video } from './api/feed.js';
 import { freshGuideNames, guideNames } from './api/guide.js';
-import { forgetLooks, visited } from './api/looked.js';
+import { forgetLooks, resumeLooked, saveLooks, setLookedBusy, visited } from './api/looked.js';
 import { forgetChannelCaptions } from './api/channel-captions.js';
+import { clearCaptionRamCache } from './player/caption-cache.js';
 import { forgetKeptSpeeds } from './api/speeds.js';
 import { remindersAnew, tellAgain, tellReminders } from './api/reminders.js';
 import { forgetKept, pruneKept } from './api/kept-pages.js';
@@ -1349,13 +1351,21 @@ function buildAhead(p: Page, known?: KnownChannel): void {
     }
 }
 
-/** Lets go of the page built ahead (closed for good), and of one about to be built */
-function dropBuilt(): void {
+/** Lets go of the page built ahead (closed for good), and of one about to be built; async: defer DOM removal off keyframe */
+function dropBuilt(async?: boolean): void {
     clearTimeout(builtTimer);
     if (built) {
-        built.view.hide();
-        discard(built.view);
+        var drop = built.view;
         built = null;
+        if (async) {
+            setTimeout(function () {
+                drop.hide();
+                discard(drop);
+            }, 0);
+        } else {
+            drop.hide();
+            discard(drop);
+        }
     }
 }
 
@@ -1680,12 +1690,20 @@ function inTurns(steps: (() => void)[], patient?: boolean): void {
 
 /** Number of visible tile pictures not loaded yet (including ones without a src yet) */
 function picturesWaiting(): number {
-    // In sight: within the layout's screen (its units, as the tiles': index.html zooms it, so not the window's size)
-    return [].filter.call(stage.querySelectorAll('.bd-tile img'), function (img: HTMLImageElement) {
+    // Scoped to the active screen; check complete BEFORE layoutBox to avoid forced layout on loaded tiles
+    var imgs = screen().el.querySelectorAll('.bd-tile img');
+    var waiting = 0;
+    for (var i = 0; i < imgs.length; i++) {
+        var img = imgs[i] as HTMLImageElement;
+        if (img.getAttribute('src') && img.complete) {
+            continue;
+        }
         var at = layoutBox(img);
-        return at.width > 0 && at.right > 0 && at.bottom > 0 && at.top < LAYOUT_HEIGHT && at.left < LAYOUT_WIDTH &&
-            !(img.getAttribute('src') && img.complete);
-    }).length;
+        if (at.width > 0 && at.right > 0 && at.bottom > 0 && at.top < LAYOUT_HEIGHT && at.left < LAYOUT_WIDTH) {
+            waiting++;
+        }
+    }
+    return waiting;
 }
 
 function leaveMenu(): void {
@@ -1782,10 +1800,11 @@ function ownSettings(account: string): boolean {
 }
 
 /** What the app keeps across starts and saves late, saved now (it starts again, exits or goes off screen): the
- * channels' pictures, DeArrow's titles, AiSList's count and YouTube's labels */
+ * channels' pictures, DeArrow's titles, looked-at notes, AiSList's count and YouTube's labels */
 function saveKept(): void {
-    saveAvatars();
-    saveDearrow();
+    saveAvatars(true);
+    saveDearrow(true);
+    saveLooks(true);
     keepCount();
 }
 
@@ -2459,18 +2478,36 @@ function drawPageClass(): void {
     toggleClass(root, 'by-app--page', (pages.length > 0 || !!(behind && behind.page)) && !menuFocused && metrics().ways.pagesOverAll);
 }
 
+/** Last state pushed by updateMenu so steady arrow navigation avoids redundant focus/class work */
+var lastMenuView: Screen | null = null;
+var lastMenuFocused: boolean | null = null;
+var lastMenuCurrent = '';
+var lastMenuPages = -1;
+
 /** After every key: only one of rail and screen shows focus */
 function updateMenu(): void {
     var view = screen();
-    menu.setFocused(menuFocused);
-    // As YouTube: the open rail pushes the screen right; Search has a back arrow instead of the rail
-    toggleClass(root, 'by-app--rail', menuFocused);
-    toggleClass(root, 'by-app--search', current === 'search' && !menuFocused);
-    drawPageClass();
+    var focusChanged = menuFocused !== lastMenuFocused;
+    var viewChanged = view !== lastMenuView;
+    if (focusChanged) {
+        menu.setFocused(menuFocused);
+        // As YouTube: the open rail pushes the screen right; Search has a back arrow instead of the rail
+        toggleClass(root, 'by-app--rail', menuFocused);
+    }
+    if (focusChanged || current !== lastMenuCurrent) {
+        toggleClass(root, 'by-app--search', current === 'search' && !menuFocused);
+    }
+    if (focusChanged || pages.length !== lastMenuPages || behind) {
+        drawPageClass();
+    }
     drawBare();
-    if (view.setFocused) {
+    if ((viewChanged || focusChanged) && view.setFocused) {
         view.setFocused(!menuFocused);
     }
+    lastMenuView = view;
+    lastMenuFocused = menuFocused;
+    lastMenuCurrent = current;
+    lastMenuPages = pages.length;
     // In the rail: its neighbours stand by once the focus has rested a moment. Out of it: those standing by for it
     // are let go soon (a page's covered screen keeps its own, longer time)
     clearTimeout(neighboursTimer);
@@ -2877,7 +2914,10 @@ function rowSection(key: string): string {
 function openHomeRow(key: string): void {
     var section = rowSection(key);
     if (section) {
-        leaveFor(function () { switchSection(section); }, '');
+        leaveFor(function () {
+            dropPages(section);
+            switchSection(section);
+        }, '');
     } else {
         leaveFor(function () { openPage({ browseId: key }); }, 'row ' + key);
     }
@@ -3068,15 +3108,6 @@ function tryClock(style: string | null): void {
     afterFrame(style === null ? drawClock : drawTried);
 }
 
-/** A video's picture moves over the screen (YouTube's player: shows over it), or the player closed: its old rows are
- * refetched now, not in the video's start (they swap in while it plays; closed: once out of sight) */
-function renewRows(): void {
-    var view = screen();
-    if (view.cover && view.renewIfOld) {
-        view.renewIfOld();
-    }
-}
-
 /** Refreshes the screen's rows if old (swapped in once out of sight) */
 function renewScreen(): void {
     var view = screen();
@@ -3085,29 +3116,71 @@ function renewScreen(): void {
     }
 }
 
-document.addEventListener('visibilitychange', function () {
-    tickClock();
-    if (document.hidden) {
-        preview.stop();
-        saveKept();
-        // (Android TV: the home screen's rows older than some hours asked anew, one request each: api/home-rows.ts)
-        rowsDue(homeAsk);
-        // Out of sight: swap in waiting fresh rows
-        var view = screen();
-        if (view.putFresh) {
-            view.putFresh();
+/** Returning from long playback or background (10+ min): arm other sections so switching to them swaps fresh rows in at once */
+var AWAY_FRESH_MS = 10 * 60 * 1000;
+var coveredAt = 0;
+var hiddenAt = 0;
+var resumeWorkTimer = 0;
+
+function markOthersFresh(except: Screen): void {
+    for (var s in sections) {
+        var sec = sections[s];
+        if (sec && sec !== except && sec.freshAtOnce) {
+            sec.freshAtOnce();
         }
-        return;
     }
-    // (Android: the HDR its screen shows asked again, where it was asked: another TV, or its HDR switched meanwhile)
-    screenAgain();
-    // Back in front after a while (e.g. TV off overnight): old rows are asked for now, and drawn as they come unless
-    // the viewer has pressed a key by then (nothing was asked for while the app was out of sight)
+}
+
+/** Renew the screen returned to after playback or foreground resume, swapping in as soon as YouTube replies unless a key comes first */
+function renewInFrontNow(awayMs: number): void {
     var front = screen();
     if (front.renewInFront) {
         front.renewInFront();
     } else {
         renewScreen();
+    }
+    if (awayMs >= AWAY_FRESH_MS) {
+        markOthersFresh(front);
+    }
+}
+
+// Android OS memory-pressure signal (MainActivity.onTrimMemory): drop prebuilt off-screen pages, hidden watch tiles,
+// idle player-script worker & L1 caption RAM cache (captions stay persisted in L2 IndexedDB).
+(window as unknown as { bolliTrimMemory?: () => void }).bolliTrimMemory = function () {
+    dropBuilt();
+    clearCaptionRamCache();
+    own.trimMemory();
+    dropPlayerScript();
+    if (document.hidden) {
+        letGo();
+    }
+};
+
+document.addEventListener('visibilitychange', function () {
+    tickClock();
+    if (document.hidden) {
+        hiddenAt = Date.now();
+        clearTimeout(resumeWorkTimer);
+        preview.stop();
+        saveKept();
+        // Release standby off-screen views and prebuilt pages when backgrounded (do NOT putFresh here:
+        // swapping rows while hiding allocates DOM & starts image downloads in the background)
+        letGo();
+        dropBuilt();
+        // (Android TV: the home screen's rows older than some hours asked anew, one request each: api/home-rows.ts)
+        rowsDue(homeAsk);
+        return;
+    }
+    var bgMs = hiddenAt ? Date.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    // (Android: the HDR its screen shows asked again, where it was asked: another TV, or its HDR switched meanwhile)
+    screenAgain();
+    // Back in front after a while (e.g. TV off overnight): renew only when not resuming active playback
+    if (!own.busy && !tv.busy) {
+        renewInFrontNow(bgMs);
+        resumeLooked();
+        resumeDearrow();
+        saveAvatars(false);
     }
     if (retryParked) {
         retrySoon(false);
@@ -3246,6 +3319,16 @@ function pressKey(code: number): boolean {
     if (staysPut(code)) {
         return route(code);
     }
+    // Fast path while a player covers the app: avoid browse-only focus/preview/menu churn on player keys
+    if ((own.busy || tv.busy) && !asking()) {
+        var handledPlay = route(code);
+        if (own.busy || tv.busy) {
+            return handledPlay;
+        }
+        updateMenu();
+        preloadFocused();
+        return handledPlay;
+    }
     unpressTile();
     var kept = stagePlaying();
     if (code !== KEY.OK && !kept) {
@@ -3263,16 +3346,21 @@ function pressKey(code: number): boolean {
     if (kept && code !== KEY.OK && !keep) {
         preview.stop();
     }
-    // A video loaded ahead goes once its tile has lost the focus (a key that moved nothing keeps it, as does its tile
-    // drawn again)
+    // A video loaded ahead goes once its tile has lost the focus (deferred off the keypress frame so the new highlight paints first)
     var now = focusedTile();
     var moved = code !== KEY.OK && !asked && !asking();
     if (moved && (now ? now.id : '') !== (was ? was.id : '')) {
-        own.unready();
+        var oldId = was ? was.id : '';
+        setTimeout(function () {
+            var cur = focusedTile();
+            if (!own.busy && (!cur || cur.id !== oldId)) {
+                own.unready();
+            }
+        }, 0);
     }
-    // (a page built ahead belongs to what had the focus: a tile, or with none focused a channel of Subscriptions' strip)
+    // (a page built ahead belongs to what had the focus: detached now, DOM teardown deferred off the keypress frame)
     if (moved && (!now || !was || now.id !== was.id)) {
-        dropBuilt();
+        dropBuilt(true);
     }
     if (code === KEY.OK && !keep) {
         preview.stop();
@@ -3414,9 +3502,7 @@ initScreenSaver(function () {
 // could not (kept while focus is back on a film).
 tv.onShown = function (shown) {
     shownOver(shown);
-    if (shown) {
-        renewRows();
-    } else {
+    if (!shown) {
         // Do not preload the film just closed again
         readyForFilms(focusedTile(), false);
     }
@@ -3462,6 +3548,10 @@ own.onClosed = function () {
     }
     updateMenu();
 };
+var playingNow = function (): boolean { return own.busy || tv.busy; };
+setDearrowBusy(playingNow);
+setAvatarsBusy(playingNow);
+setLookedBusy(playingNow);
 // Progress in the app's player shows on the video's tiles on every screen at once (YouTube's rows update only on
 // refresh); only when YouTube records it (History on)
 own.onWatched = function (id, progress, t) {
@@ -3495,9 +3585,8 @@ own.onShort = playShort;
 tv.onStart = function () {
     own.release(true);
 };
-// The app's player started a video: the covered screen's old rows are refetched (YouTube's player: when it shows)
+// The app's player started a video: do NOT refresh rows mid-playback (would parse JSON, fire DeArrow and decode thumbnails while playing)
 own.onStarted = function (id, channel) {
-    renewRows();
     // The newest video of a subscribed channel started: the channel's dot in Subscriptions goes
     var subs = sections.subscriptions as SubscriptionsView | undefined;
     if (subs) {
@@ -3527,6 +3616,11 @@ own.onOfferYouTube = function (id, t, reason) {
             // Shut YouTube's app down again (also if it gave up before showing, without onShown)
             tv.shutDown();
             updateMenu();
+            if (!own.busy && !tv.busy && !document.hidden) {
+                resumeLooked();
+                resumeDearrow();
+                saveAvatars(false);
+            }
         }, t);
     });
 };
@@ -3537,12 +3631,15 @@ own.onPage = function (page) {
 };
 function shownOver(shown: boolean): void {
     clearTimeout(releaseTimer);
+    clearTimeout(resumeWorkTimer);
+    setPerfPaused(shown);
     // The covered screen swaps in fresh rows out of sight (views/videos.ts)
     var view = screen();
     if (view.cover) {
         view.cover(shown);
     }
     if (shown) {
+        coveredAt = Date.now();
         preview.stop();
         // (nothing stands by under a video: its memory is the player's)
         clearTimeout(neighboursTimer);
@@ -3563,6 +3660,8 @@ function shownOver(shown: boolean): void {
             });
         }, RELEASE_MS) as unknown as number;
     } else {
+        var awayMs = coveredAt ? Date.now() - coveredAt : 0;
+        coveredAt = 0;
         // Restore only those released here (a hidden section restores its own when shown)
         released.forEach(function (img) {
             var src = img.getAttribute('data-src');
@@ -3574,7 +3673,16 @@ function shownOver(shown: boolean): void {
         released = [];
         root.style.display = '';
         updateMenu();
-        renewRows();
+        // Returning from playback: renew stale rows immediately unless the viewer starts navigating first
+        renewInFrontNow(awayMs);
+        // Resume deferred background persistence/network after initial browse frames settle
+        resumeWorkTimer = setTimeout(function () {
+            if (!own.busy && !tv.busy && !document.hidden) {
+                resumeLooked();
+                resumeDearrow();
+                saveAvatars(false);
+            }
+        }, 1500) as unknown as number;
         var waits = parked;
         parked = [];
         waits.forEach(function (look) { look(); });

@@ -200,7 +200,7 @@ export function rightToLeft(): boolean {
  * main.ts puts them on the page at the start as a style of its own, there before the first screen is made (a sheet
  * linked then could come after it and have that screen laid out twice). */
 export function rightToLeftRules(): string {
-    return rightToLeft() ? '* { unicode-bidi: -webkit-plaintext; unicode-bidi: plaintext; } html, input { text-align: left; }' : '';
+    return rightToLeft() ? 'div, span, p, li, h1, h2, h3, a, button, input { unicode-bidi: -webkit-plaintext; unicode-bidi: plaintext; } html, input { text-align: left; }' : '';
 }
 
 /** Chooses the app's language; it applies from the next start (the caller restarts the app) */

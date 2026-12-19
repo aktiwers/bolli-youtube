@@ -70,6 +70,9 @@ final class SabrLive {
         void cut() {
             cut = true;
             Net.cut(http, false);
+            synchronized (this) {
+                notifyAll();
+            }
             Joint joint = on;
             if (joint != null) {
                 synchronized (joint) {
@@ -230,10 +233,19 @@ final class SabrLive {
 
     /** The format a kind plays from now on (a quality picked: the picture's segments are asked of it) */
     synchronized void plays(Sent format) {
+        boolean changed = format.video ? format != video : format != audio;
         if (format.video) {
             video = format;
         } else {
             audio = format;
+        }
+        if (changed && !joints.isEmpty()) {
+            String suffix = " " + video.itag + " " + audio.itag;
+            for (Iterator<Joint> each = joints.iterator(); each.hasNext();) {
+                if (!each.next().key.endsWith(suffix)) {
+                    each.remove();
+                }
+            }
         }
     }
 
@@ -326,18 +338,22 @@ final class SabrLive {
                             throw new IOException("live sabr: " + joint.error.getMessage(), joint.error);
                         }
                         got = true;
-                        return joint.data[which];
+                        byte[] out = joint.data[which];
+                        joint.data[which] = null;
+                        return out;
                     }
                     joint.running = true;
                 }
                 try {
                     byte[][] data = pair(v, a, sq, made, asked);
+                    byte[] out = data[which];
+                    data[which] = null;
                     synchronized (joint) {
                         joint.data = data;
                         joint.done = true;
                     }
                     got = true;
-                    return data[which];
+                    return out;
                 } catch (IOException | RuntimeException e) {
                     // Let go on this side (a jump, a quality picked, the stop): the other kind, where it waits for
                     // it, asks for it itself. A failure is both kinds', and the next ask for it one anew
@@ -427,10 +443,15 @@ final class SabrLive {
             if (SystemClock.elapsedRealtime() - began >= TIMEOUT_MS) {
                 throw new IOException("live sabr: segment " + sq + " did not come");
             }
-            try {
-                Thread.sleep(Math.max(got.backoffMs, EMPTY_MS));
-            } catch (InterruptedException e) {
-                throw new InterruptedIOException("live sabr: let go");
+            long wait = Math.max(got.backoffMs, EMPTY_MS);
+            synchronized (asked) {
+                if (!asked.cut && wait > 0) {
+                    try {
+                        asked.wait(wait);
+                    } catch (InterruptedException e) {
+                        throw new InterruptedIOException("live sabr: let go");
+                    }
+                }
             }
             if (asked.cut) {
                 throw new InterruptedIOException("live sabr: let go");
@@ -473,7 +494,7 @@ final class SabrLive {
      * while is a stuck network (else it waits for a segment to come). Null: it was asked before a renewal, and tells
      * the playback after it nothing (asked again there) */
     private Answer request(String to, byte[] body, boolean watched, Asked asked, int in) throws IOException {
-        Net.Http http = Net.to(to, agent, !watched);
+        Net.Http http = Net.toH2(to, agent, !watched);
         asked.http = http;
         boolean answered = false;
         Answer a = new Answer();
@@ -491,7 +512,7 @@ final class SabrLive {
             if (status < 200 || status >= 300) {
                 throw new HttpDataSource.InvalidResponseCodeException(status, http.message(), null, http.headers(), asked.spec, new byte[0]);
             }
-            read(new BufferedInputStream(http.body(), 16384), a);
+            read(new BufferedInputStream(http.body(), 65536), a);
         } catch (IOException e) {
             // (no answer, or its line cut or stalled: its network passed over, the request asked of the next at once
             // where there is one; one let go from this side is no network's failing)
@@ -521,7 +542,7 @@ final class SabrLive {
     /** An answer's parts read into a */
     private static void read(InputStream in, Answer a) throws IOException {
         Map<Integer, Piece> open = new HashMap<>();
-        byte[] scratch = new byte[8192];
+        byte[] scratch = new byte[32768];
         for (;;) {
             long type = Wire.number(in);
             if (type < 0) {

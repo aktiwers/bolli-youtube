@@ -44,6 +44,8 @@ var fitWatch: MutationObserver | null = (function (): MutationObserver | null {
  * twins and the places that make such pictures together) */
 export function fitImg(className: string): HTMLImageElement {
     var img = h('img', fitWatch ? className + ' bd-fit' : className) as HTMLImageElement;
+    // Hint browsers/WebViews to decode thumbnails off the main UI thread
+    (img as unknown as { decoding?: string }).decoding = 'async';
     if (fitWatch) {
         fitWatch.observe(img, { attributes: true, attributeFilter: ['src'] });
     }
@@ -217,6 +219,7 @@ function noteMissing(src: string): void {
 /** Shows src in img, or fallback once src fails or comes as a stand-in (at once when it did before). Every picture
  * with a fallback goes through here; without one, src as it is. */
 export function setPicture(img: HTMLImageElement, src: string, fallback?: string): void {
+    img.removeAttribute('data-src');
     var other = fallback && fallback !== src ? fallback : '';
     // (one hidden while it fell back before: seen again as this picture comes)
     if (img.style.opacity === '0') {

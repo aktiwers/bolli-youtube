@@ -24,12 +24,61 @@ var NOTES = 300;
 /** A page opened counts for the lists that come this long after */
 var VISIT_MS = 60 * 60 * 1000;
 
-/** When YouTube had been told of each channel looked at, by the channel's key (null: not read yet) */
+/** When YouTube had been told of each channel looked at, by the channel's key (null: not read yet), and the account key it was loaded from */
 var notes: { [key: string]: number } | null = null;
+var notesKey = '';
 /** The channels being told, or waiting for it */
 var telling: { [key: string]: boolean } = {};
 var waiting: SubChannel[] = [];
 var busy = false;
+var isBusy: () => boolean = function () { return false; };
+var saveTimer = 0;
+var savePending = false;
+var SAVE_MS = 5000;
+
+/** Defer background looked-at Innertube requests and localStorage saves while video plays */
+export function setLookedBusy(fn: () => boolean): void {
+    isBusy = fn;
+}
+
+/** Resume deferred background channel-look requests and pending saves once playback ends */
+export function resumeLooked(): void {
+    if (!isBusy()) {
+        tell();
+        if (savePending || saveTimer) {
+            saveLooks(false);
+        }
+    }
+}
+
+/** Flush pending looked-at notes to localStorage */
+export function saveLooks(force?: boolean): void {
+    if (!saveTimer && !savePending) {
+        return;
+    }
+    if (!force && isBusy()) {
+        clearTimeout(saveTimer);
+        saveTimer = 0;
+        savePending = true;
+        return;
+    }
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    savePending = false;
+    if (notes && notesKey) {
+        save(notesKey, notes);
+    }
+}
+
+function scheduleSave(): void {
+    if (isBusy()) {
+        savePending = true;
+        return;
+    }
+    if (!saveTimer) {
+        saveTimer = setTimeout(function () { saveLooks(false); }, SAVE_MS) as unknown as number;
+    }
+}
 /** Counts the accounts (forgetLooks): what an earlier one's request brings is not noted */
 var account = 0;
 /** The channels' pages opened of late (this run of the app), by page: when, and whether opening it told YouTube by
@@ -42,14 +91,22 @@ export function channelKey(c: SubChannel): string {
 }
 
 function noted(): { [key: string]: number } {
-    notes = notes || load<{ [key: string]: number }>(ownKey(KEY)) || {};
+    if (!notes) {
+        notesKey = ownKey(KEY);
+        notes = load<{ [key: string]: number }>(notesKey) || {};
+    }
     return notes;
 }
 
 /** A channel's page p was opened (its channel page, or its list in Subscriptions; told: that list was asked for,
  * which tells YouTube): the channel counts as looked at in the lists settled from now on */
 export function visited(p: Page, told?: boolean): void {
-    visits[pageKey(p)] = { at: Date.now(), told: !!told };
+    var key = pageKey(p);
+    visits[key] = { at: Date.now(), told: !!told };
+    var keys = Object.keys(visits);
+    if (keys.length > NOTES) {
+        keys.sort(function (a, b) { return visits[a].at - visits[b].at; }).slice(0, keys.length - NOTES).forEach(function (k) { delete visits[k]; });
+    }
 }
 
 /** c, marked as having new videos, was looked at now: YouTube is told (settle then takes its dot from every list) */
@@ -71,12 +128,12 @@ function note(key: string, at: number): void {
     if (keys.length > NOTES) {
         keys.sort(function (a, b) { return all[a] - all[b]; }).slice(0, keys.length - NOTES).forEach(function (k) { delete all[k]; });
     }
-    save(ownKey(KEY), all);
+    scheduleSave();
 }
 
 function tell(): void {
     var c = waiting[0];
-    if (busy || !c) {
+    if (busy || !c || isBusy()) {
         return;
     }
     busy = true;
@@ -145,15 +202,18 @@ export function settle(channels: SubChannel[], asked: number): void {
         });
     }
     if (changed) {
-        save(ownKey(KEY), all);
+        scheduleSave();
     }
 }
 
 /** Another account from now on: what was looked at was the one before's (its pages opened, the channels still waiting
  * to be told; its notes stay its own, the new one's read when next needed) */
 export function forgetLooks(): void {
+    saveLooks(true);
     account++;
     notes = null;
+    notesKey = '';
+    savePending = false;
     telling = {};
     waiting = [];
     visits = {};

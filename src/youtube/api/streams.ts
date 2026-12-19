@@ -28,7 +28,7 @@ import { clock24, dayMonth } from '../core/time.js';
 import { Ended, first, paramBytes, picture, text } from './feed.js';
 import { chineseScript, languageOrder, subtitleLanguages, trackName } from './languages.js';
 import { prefs } from './prefs.js';
-import { forgetScript, PlayerScript, playerScript, playerSts, scriptAtHand } from './player-script.js';
+import { fastPlayerSts, forgetScript, PlayerScript, playerScript, playerSts, scriptAtHand } from './player-script.js';
 import { SabrClient } from './sabr.js';
 import { pace, pacedVideos } from '../player/pace.js';
 import { AskTimes, forgetOnesie, onesie, prepareOnesie } from './onesie.js';
@@ -510,9 +510,9 @@ export function addressSeen(url: string): void {
     }
     address = now;
     if (b && b.wait && b.from && b.from.length && b.from.indexOf(now) < 0) {
-        bot = { at: b.at, wait: 0, from: b.from };
-        save(BOT_KEY, bot);
-        problem('info', 'streams', 'another address than YouTube\'s bot check refused at: a guest\'s request is tried at the next start');
+        bot = null;
+        forget(BOT_KEY);
+        problem('info', 'streams', 'another address than YouTube\'s bot check refused at: bot check cleared for this address');
     }
 }
 
@@ -1659,9 +1659,11 @@ function signedPlayer(id: string, sts: Promise<number>, reloadToken: string): Pr
  * script are made anew and it is asked once more (restartAfter; restarted: this is that ask) */
 function askSigned(id: string, reloadToken: string, restarted?: boolean): Promise<Streams> {
     var asked = playerScript();
-    return signedPlayer(id, asked.then(function (script) { return script.sts; }), reloadToken).then(function (signed) {
-        // (in: the timestamp came from it)
-        return asked.then(function (script) {
+    return signedPlayer(id, fastPlayerSts(asked), reloadToken).then(function (signed) {
+        // (script may still be finishing in parallel on a cold start; map any failure to SABR_SCRIPT as signedPlayer does)
+        return asked.then(null, function (e: Error) {
+            throw { status: 'SABR_SCRIPT', reason: e.message } as NoStreams;
+        }).then(function (script) {
             var own = signed.own;
             var as = signed.as;
             var textAt = Date.now();
@@ -1844,7 +1846,8 @@ function ask(id: string, again: boolean, ios?: boolean, lookup?: boolean): Promi
         // length too: what is asked after it goes by SABR, the tile's preview that met it too (firstStreams), not
         // each to this refusal until a start comes. A first refusal is learned only where SABR then plays
         // (learnMethod): a stray one met at a tile teaches nothing, PASSES)
-        if (botRefused(playable) && botKnown()) {
+        var known = botKnown();
+        if (botRefused(playable) && known && !lookup && !known.passed) {
             botRefusedNow();
         }
         var details = reply && reply.videoDetails || {};

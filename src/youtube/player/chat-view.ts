@@ -110,6 +110,9 @@ export class ChatView {
     private height = 0;
     private ownHeight = '';
     private lifted = -1;
+    /** Cached clientHeight of this.el in list mode (0: invalidated by layout()/lift()) */
+    private boxHeight = 0;
+    private fitRaf = 0;
     /** Showing: a stream's chat started, or the example over Settings */
     private on = false;
     /** Being moved or resized (Live chat settings: outlined) */
@@ -184,6 +187,7 @@ export class ChatView {
         this.strip = mode === 'ticker' && !this.held && this.on ? this.el.clientWidth : 0;
         this.top = this.on ? this.el.offsetTop : 0;
         this.height = this.on ? this.el.offsetHeight : 0;
+        this.boxHeight = 0;
         this.makeRoom();
         this.lifted = -1;
         this.lift();
@@ -214,6 +218,7 @@ export class ChatView {
         var shorter = by > this.top - SCREEN_TOP;
         var s = this.el.style;
         s.height = by && shorter ? this.height - by + 'px' : this.ownHeight;
+        this.boxHeight = 0;
         if (by && !shorter) {
             translate(this.el, 0, -by);
         } else {
@@ -250,6 +255,13 @@ export class ChatView {
 
     /** Stops asking and empties it */
     stop(): void {
+        if (this.fitRaf && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(this.fitRaf);
+            this.fitRaf = 0;
+        }
+        if (!this.on && !this.token && !this.queue.length && !this.ids.length && !this.recent.length && !this.oneNext) {
+            return;
+        }
         this.pause();
         clearTimeout(this.showTimer);
         clearTimeout(this.fadeTimer);
@@ -288,7 +300,7 @@ export class ChatView {
     /** Shows a message (the example's too) */
     show(m: ChatMessage): void {
         this.put(m);
-        this.fit();
+        this.fitSoon();
         this.fadeLater();
     }
 
@@ -450,11 +462,37 @@ export class ChatView {
         this.fadeLater();
     }
 
+    /** Coalesces list overflow trims to at most one layout read per animation frame during rapid chat bursts */
+    private fitSoon(): void {
+        if (this.mode !== 'list') {
+            return;
+        }
+        if (typeof requestAnimationFrame !== 'function') {
+            this.fit();
+            return;
+        }
+        if (this.fitRaf) {
+            return;
+        }
+        var self = this;
+        this.fitRaf = requestAnimationFrame(function () {
+            self.fitRaf = 0;
+            self.fit();
+        });
+    }
+
     /** The oldest lines go while they do not all fit in the box (the newest stays; a band keeps BAND), measured once;
      * not while it is hidden (no height to fit: done when it shows again) */
     private fit(): void {
+        if (this.fitRaf && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(this.fitRaf);
+            this.fitRaf = 0;
+        }
         var lines = this.list.children;
-        var room = this.mode === 'list' && lines.length > 1 ? this.el.clientHeight : 0;
+        if (this.mode !== 'list' || lines.length <= 1) {
+            return;
+        }
+        var room = this.boxHeight || (this.boxHeight = this.el.clientHeight);
         if (!room) {
             return;
         }

@@ -9,6 +9,7 @@
 // row's tile takes the focus to that row (and back after: tile-row.ts).
 
 import { h, LAYOUT_HEIGHT, releaseImages, restoreImages } from '../core/dom.js';
+import { lowRamDevice } from '../core/platform.js';
 import { holding, takesPointer } from '../core/pointer.js';
 import { TileRow } from './tile-row.js';
 
@@ -224,10 +225,17 @@ export class RowStack {
     }
 
     clear(): void {
+        clearTimeout(this.timer);
+        this.timer = 0;
         this.el.innerHTML = '';
         this.rows = [];
         this.index = 0;
         this.active = null;
+    }
+
+    /** Stops deferred timers and clears rows when the stack is discarded */
+    destroy(): void {
+        this.clear();
     }
 
     /** Up/Down: false past the first or last row */
@@ -244,17 +252,18 @@ export class RowStack {
      * its own place along its tiles and does not slide for it (a row left at its start, say, has its first tile
      * under the one before the tile left, not under it). False past the first or last row */
     moveStraight(delta: number): boolean {
+        var to = this.index + delta;
+        if (to < 0 || to >= this.rows.length) {
+            return false;
+        }
         var from = this.row;
         // (a tile this put the focus on stands for the place kept, which a short row cannot give: on from it, that
         // place again; any other tile gives its own, as does that tile once Left and Right have slid its row)
         if (from && (from !== this.underRow || from.index !== this.underIndex || from.focusLeft !== this.underLeft)) {
             this.under = from.focusLeft;
         }
-        if (!this.move(delta)) {
-            return false;
-        }
+        this.focusRow(to, this.under);
         var row = this.row as TileRow;
-        row.focusUnder(this.under);
         this.underRow = row;
         this.underIndex = row.index;
         this.underLeft = row.focusLeft;
@@ -270,8 +279,8 @@ export class RowStack {
         }
     }
 
-    /** Focuses row index (clamped) */
-    focusRow(index: number): void {
+    /** Focuses row index (clamped); under: screen left edge to align focused tile to in one coalesced pass */
+    focusRow(index: number, under?: number): void {
         var was = this.index;
         this.index = Math.max(0, Math.min(index, this.rows.length - 1));
         // Rows between the previously and newly enlarged row move
@@ -279,7 +288,7 @@ export class RowStack {
             this.layOut(Math.min(was, this.index));
         }
         this.sliding = true;
-        this.mark();
+        this.mark(under);
         this.sliding = false;
     }
 
@@ -294,10 +303,13 @@ export class RowStack {
      * drawn and load, the focused row keeps two screens of images and its
      * neighbours one (fading in on screen), far rows none. Only the rows
      * gaining and losing the focus mark change class. */
-    private mark(): void {
+    private mark(under?: number): void {
         var held = false;
         var from = this.drawnFrom;
         var to = this.drawnTo;
+        var want = this.focused ? this.row : null;
+        var activeChanged = want !== this.active;
+        var wantDirty = false;
         for (var i = 0; i < this.rows.length; i++) {
             var row = this.rows[i];
             var d = i - this.index;
@@ -309,14 +321,32 @@ export class RowStack {
             if (hidden === (drawn && !waits)) {
                 row.el.style.display = drawn && !waits ? '' : 'none';
             }
-            if (this.bigExtra) {
-                row.setBig(d === 0);
+            var dirty = false;
+            if (this.bigExtra && row.setBig(d === 0, true)) {
+                dirty = true;
+            }
+            if (d === 0 && under !== undefined) {
+                row.focusUnder(under, true);
+                dirty = true;
             }
             if (drawn) {
                 row.load();
-                row.setImages(d === 0 ? 2 : 1, d === 0 || d === 1);
-            } else if (d < -IMAGES_ABOVE - this.more || d > IMAGES_BELOW + this.more) {
-                row.setImages(0, false);
+                if (row.setImages(d === 0 ? 2 : 1, d === 0 || d === 1, true)) {
+                    dirty = true;
+                }
+            } else if (d < -(lowRamDevice() ? 1 : IMAGES_ABOVE) - this.more || d > (lowRamDevice() ? 2 : IMAGES_BELOW) + this.more) {
+                if (row.setImages(0, false, true)) {
+                    dirty = true;
+                }
+            }
+            if (dirty) {
+                if (activeChanged && (row === want || row === this.active)) {
+                    // setActive below will call update() and markFocus() once
+                } else if (row === want) {
+                    wantDirty = true;
+                } else {
+                    row.flush(false);
+                }
             }
         }
         if (held) {
@@ -326,8 +356,7 @@ export class RowStack {
                 self.mark();
             }, SLIDE_MS) as unknown as number;
         }
-        var want = this.focused ? this.row : null;
-        if (want !== this.active) {
+        if (activeChanged) {
             if (this.active) {
                 this.active.setActive(false);
             }
@@ -335,6 +364,8 @@ export class RowStack {
                 want.setActive(true);
             }
             this.active = want;
+        } else if (want && wantDirty) {
+            want.flush(true);
         }
     }
 

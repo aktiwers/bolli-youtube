@@ -47,6 +47,16 @@ public final class HomeRefresh extends JobService {
     /** What plan last found wanted in this process (null: not yet), so the scheduler is asked once, not each time the
      * app is left */
     private static Boolean wantedLast;
+    /** Currently running background refresh instance, cancelled immediately when MainActivity resumes */
+    private static volatile HomeRefresh active;
+
+    /** Abort an in-flight background HomeRefresh WebView when the foreground app resumes */
+    static void cancelActive() {
+        HomeRefresh running = active;
+        if (running != null) {
+            running.main.post(running::end);
+        }
+    }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     /** The page with no screen and Android's word for this run, while it runs */
@@ -127,6 +137,7 @@ public final class HomeRefresh extends JobService {
             return false;
         }
         run = params;
+        active = this;
         main.postDelayed(late, MOST_MS);
         return true;
     }
@@ -148,8 +159,13 @@ public final class HomeRefresh extends JobService {
 
     /** The page let go, and Android told this run is over where it has not said so itself (on the main thread) */
     private void end() {
+        if (active == this) {
+            active = null;
+        }
         main.removeCallbacks(late);
         if (web != null) {
+            web.stopLoading();
+            web.loadUrl("about:blank");
             web.destroy();
             web = null;
         }

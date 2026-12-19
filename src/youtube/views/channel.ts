@@ -438,11 +438,28 @@ export class ChannelView extends FeedHost implements View {
         var height = this.description.offsetHeight;
         // Not laid out while a video covers the app; fitted on show
         this.fitted = height > 0;
-        // A seventh off at a time (by the heights' share would cut a whole line for a word on a fourth one)
-        for (var i = 0; this.fitted && line && i < 8 && height > fits; i++) {
-            said = cutAtWord(said, Math.floor(said.length * 0.85));
-            setText(this.descriptionText, said);
+        if (!this.fitted || !line || height <= fits) {
+            return;
+        }
+        // Proportional jump + 3-step binary search cuts sync layouts from up to 8 down to 2-4
+        var lo = 0;
+        var hi = said.length;
+        var best = '';
+        var guess = Math.max(1, Math.min(hi - 1, Math.floor(said.length * fits / height)));
+        for (var i = 0; i < 4 && lo < hi - 1; i++) {
+            var mid = i === 0 ? guess : (lo + hi) >> 1;
+            var candidate = cutAtWord(said, mid);
+            setText(this.descriptionText, candidate);
             height = this.description.offsetHeight;
+            if (height <= fits) {
+                best = candidate;
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        if (height > fits) {
+            setText(this.descriptionText, best || cutAtWord(said, lo));
         }
     }
 

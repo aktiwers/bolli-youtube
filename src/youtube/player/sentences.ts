@@ -47,6 +47,8 @@ var SILENCE_US = 3000000;
 var MAX_WORD_US = 1000000;
 /** How long a sentence stays once it is said, unless the next one starts sooner */
 var LINGER_US = 1500000;
+/** Linger for untimed pieces (auto-translated or uploaded VTTs whose cue end already includes reading tail) */
+var UNTIMED_LINGER_US = 800000;
 /** Of a line still shown at the subtitle's last event, which has no end */
 var LAST_LINE_US = 3000000;
 /** Punctuated text has a sentence end at least every so many characters, on average */
@@ -57,10 +59,12 @@ var WIDE_ENDS = '。！？';
 var CLOSERS = '"\'”’»)]」』';
 var OPENERS = '"\'“‘«([「『';
 var CLAUSE_ENDS = ',;:—–、，；：';
-/** Followed by a name, so by a capital letter as a new sentence is */
+/** Followed by a name, so by a capital letter as a new sentence is (English + Turkish + common scholarly abbreviations) */
 var ABBREVIATIONS: { [word: string]: boolean } = {
     mr: true, mrs: true, ms: true, dr: true, prof: true, sr: true, jr: true, st: true, mt: true, vs: true, lt: true, col: true,
-    gen: true, sgt: true, capt: true, rev: true, hon: true
+    gen: true, sgt: true, capt: true, rev: true, hon: true,
+    bkz: true, sn: true, av: true, 'doç': true, yy: true, 'ör': true,
+    eg: true, ie: true
 };
 
 // ---- Its WebVTT decoder's (ExoPlayer 2.10 as Electric Eel has it)
@@ -859,9 +863,15 @@ class Build {
         if (start >= shown.text.length) {
             var pieces = this.pieces;
             if (pieces.length) {
-                // Still shown, so still said
+                // Still shown: extend only within plausible speech duration for untimed pieces
+                // (prevents YouTube rolling/auto-translated top-line carryovers from sticking across silences)
                 var last = pieces[pieces.length - 1];
-                last.end = Math.max(last.end, shown.end);
+                if (last.wordStarts.length) {
+                    last.end = Math.max(last.end, shown.end);
+                } else {
+                    var cap = last.start + maxSpeakUs(last.text);
+                    last.end = Math.max(last.end, Math.min(shown.end, cap));
+                }
             }
             return;
         }
@@ -998,7 +1008,9 @@ class Build {
         var stop = Math.min(count, this.at + TURN_SENTENCES);
         for (var i = this.at; i < stop; i++) {
             var sentence = sentences[i];
-            var endUs = b.saidUsAt(sentence[1] - 1) + LINGER_US;
+            var lastPos = sentence[1] - 1;
+            var linger = b.hasWordTimeAt(lastPos) ? LINGER_US : UNTIMED_LINGER_US;
+            var endUs = b.saidUsAt(lastPos) + linger;
             if (i + 1 < count) {
                 endUs = Math.min(endUs, startsUs[i + 1]);
             }
@@ -1458,6 +1470,20 @@ function endsWithWords(text: string, suffix: string): boolean {
         (text.length === suffix.length || text.charAt(text.length - suffix.length - 1) === ' ');
 }
 
+/** Maximum plausible spoken duration (us) for an untimed piece, preventing silence-stretched cues
+ * (e.g. YouTube auto-translations or single-word ASR lines) from lingering for 10+ seconds */
+function maxSpeakUs(text: string): number {
+    var width = text.length;
+    if (WIDE.test(text)) {
+        for (var i = 0; i < text.length; i++) {
+            if (WIDE.test(text.charAt(i))) {
+                width++;
+            }
+        }
+    }
+    return Math.min(MAX_CUE_LENGTH_US, Math.max(2000000, width * 110000));
+}
+
 function toPiece(shown: Shown, start: number): Piece {
     var wordStarts: number[] = [];
     var wordTimes: number[] = [];
@@ -1471,7 +1497,9 @@ function toPiece(shown: Shown, start: number): Piece {
             }
         }
     }
-    return { text: shown.text.substring(start), wordStarts: wordStarts, wordTimes: wordTimes, start: shown.start, end: shown.end };
+    var text = shown.text.substring(start);
+    var end = wordStarts.length ? shown.end : Math.min(shown.end, shown.start + maxSpeakUs(text));
+    return { text: text, wordStarts: wordStarts, wordTimes: wordTimes, start: shown.start, end: end };
 }
 
 /** As far into the piece's time as the position is into its text (Piece.timeAt) */
@@ -1756,6 +1784,11 @@ class Builder {
             return word >= 0 ? piece.wordTimes[word] : piece.start;
         }
         return timeAt(piece, inPiece);
+    }
+
+    /** Whether the piece covering position carries per-word timestamps */
+    hasWordTimeAt(position: number): boolean {
+        return this.pieces[this.pieceAt(position)].wordStarts.length > 0;
     }
 
     /** When the text up to the position (inclusive) has been said */

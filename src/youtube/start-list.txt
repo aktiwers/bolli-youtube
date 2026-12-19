@@ -26,6 +26,7 @@ youtube/api/aislist.js#readLabels
 youtube/api/aislist.js#readList
 youtube/api/aislist.js#readMeta
 youtube/api/aislist.js#unsaved
+youtube/api/avatars.js#setAvatarsBusy
 youtube/api/dearrow.js#ask
 youtube/api/dearrow.js#askNext
 youtube/api/dearrow.js#believed
@@ -42,8 +43,10 @@ youtube/api/dearrow.js#keep
 youtube/api/dearrow.js#knownBranding
 youtube/api/dearrow.js#option
 youtube/api/dearrow.js#seconds
+youtube/api/dearrow.js#setDearrowBusy
 youtube/api/dearrow.js#trusted
 youtube/api/dearrow.js#votedFine
+youtube/api/looked.js#setLookedBusy
 youtube/api/feed.js#browseText
 youtube/api/feed.js#home
 youtube/api/feed.js#more
@@ -310,6 +313,7 @@ youtube/core/perf.js#noteSaver
 youtube/core/perf.js#push
 youtube/core/platform.js#android
 youtube/core/platform.js#ignorePointer
+youtube/core/platform.js#lowRamDevice
 youtube/core/platform.js#oldEngine
 youtube/core/pointer.js#dragsPointer
 youtube/core/pointer.js#initPointer
@@ -591,6 +595,7 @@ youtube/ui/theme.js#writeTileText
 youtube/ui/tile-row.js#TileRow
 youtube/ui/tile-row.js#TileRow.append
 youtube/ui/tile-row.js#TileRow.eachTile
+youtube/ui/tile-row.js#TileRow.flush
 youtube/ui/tile-row.js#TileRow.focusAt
 youtube/ui/tile-row.js#TileRow.focusUnder
 youtube/ui/tile-row.js#TileRow.left

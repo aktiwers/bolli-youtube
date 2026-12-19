@@ -83,9 +83,12 @@ var metaRead = false;
 var packed: string[] | null = null;
 var partsRead = false;
 /** Each name's and id's answer, while the list is the same (made anew with it); read as own keys only (a channel
- * named "constructor") */
+ * named "constructor"), bounded so multi-hour browsing never grows RAM unboundedly */
+var CACHE_MAX = 2000;
 var knownNames: { [name: string]: AiWhy } = {};
 var knownIds: { [id: string]: AiWhy } = {};
+var knownNamesCount = 0;
+var knownIdsCount = 0;
 /** YouTube's labels: kept ids in order, and as a set (read at the first ask whether one is labelled); those that came
  * before (only noted: nothing read in the tick a video starts); whether some are not saved yet, and the save's timer */
 var labels: string[] | null = null;
@@ -97,6 +100,7 @@ var labelsTimer = 0;
 var version = 0;
 /** Videos hidden this run (counted once each), those not kept yet, and those kept before (read at the first ask) */
 var hiddenNow: { [id: string]: boolean } = {};
+var hiddenNowCount = 0;
 var hiddenCount = 0;
 var hiddenBefore = -1;
 /** A look under way; one waiting for its moment (its timer, and when it comes); when the last began, the wait before
@@ -190,6 +194,17 @@ function listed(key: string, byId: boolean): AiWhy {
     var known = byId ? knownIds : knownNames;
     if (hasOwn.call(known, key)) {
         return known[key];
+    }
+    if (byId) {
+        if (++knownIdsCount > CACHE_MAX) {
+            knownIds = {};
+            knownIdsCount = 1;
+            known = knownIds;
+        }
+    } else if (++knownNamesCount > CACHE_MAX) {
+        knownNames = {};
+        knownNamesCount = 1;
+        known = knownNames;
     }
     var h = hash(key);
     var warnStart = m.blockNames + m.blockIds;
@@ -306,6 +321,10 @@ export function aiAction(why: AiWhy): string {
 /** A video hidden for being made with AI (counted once a run, for Settings) */
 export function countHidden(video: string): void {
     if (!hiddenNow[video]) {
+        if (++hiddenNowCount > CACHE_MAX) {
+            hiddenNow = {};
+            hiddenNowCount = 1;
+        }
         hiddenNow[video] = true;
         hiddenCount++;
     }
@@ -460,6 +479,8 @@ export function checkList(now: number): Promise<boolean> {
                 meta = got.meta;
                 knownNames = {};
                 knownIds = {};
+                knownNamesCount = 0;
+                knownIdsCount = 0;
                 version++;
                 return true;
             });

@@ -173,7 +173,7 @@
 .by-settings-body--code .by-settings-code { display: block; }
 /* (a group's settings on the right are rows as the middle's: left-aligned there too) */
 .by-settings-link, .by-settings-button, .by-settings-buttons .by-settings-item { text-align: left; }
-.by-settings-button { position: relative; }
+.by-settings-button { position: relative; contain: layout style; }
 /* The choices and their note: for a grid of tiles they alone scroll (by-settings-scroll, views/settings.ts
    scrollPanel) under the setting's name and description, which stay, their box clipping them there; other settings
    scroll whole */
@@ -422,7 +422,7 @@
 /* Settings' preview of the song screen (views/song-preview.ts): the TV's screen made smaller (one transform, so its
    moving parts are drawn small) in a window between the sidebar and Settings' narrowed choices, over the app */
 .by-song-preview { display: none; position: absolute; left: 84px; top: 162px; width: 704px; height: 396px; overflow: hidden; border-radius: 12px;
-    z-index: 4; box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 16px 48px rgba(0, 0, 0, .6); }
+    z-index: 4; box-shadow: 0 0 0 1px rgba(255, 255, 255, .16); }
 .by-song-preview.by-song-preview--on { display: block; }
 /* (the choice's note under the window: what its look does, which Settings' own note shows only below its choices) */
 .by-song-preview-note { display: none; position: absolute; left: 84px; top: 574px; width: 672px; padding: 10px 16px; border-radius: 10px; z-index: 4;
@@ -569,7 +569,7 @@
 .by-comments-panel, .by-comments-head, .by-comments-body, .by-comments-list { position: absolute; }
 .by-comments-panel, .by-comments-body { overflow: hidden; }
 .by-comments-list { left: 0; top: 0; width: 100%; -webkit-transition: -webkit-transform .2s ease-out; }
-.by-comment { position: relative; }
+.by-comment { position: relative; contain: layout style; }
 .by-comment-head, .by-comment--handoff { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
 .by-comment-by, .by-comment-handoff { -webkit-flex: 1; flex: 1; overflow: hidden; }
 .by-comment-by { white-space: nowrap; text-overflow: ellipsis; }

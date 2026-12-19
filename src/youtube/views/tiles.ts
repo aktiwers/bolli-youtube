@@ -55,15 +55,28 @@ export function withoutVideo(rows: Rows, id: string): Rows {
 /** Progress and stop time of videos watched in the app's player (History on): shown on their tiles everywhere
  * (YouTube's rows only reflect it when refetched), and OK resumes from there */
 var watched: { [id: string]: { progress: number; t: number } } = {};
+var watchedOrder: string[] = [];
+/** Cap in-memory watch progress entries across long sessions (prevents unbounded heap growth) */
+var WATCHED_MAX = 400;
 /** Watched this far: restart from the beginning (as YouTube does) */
 var WATCHED_ALL = 0.95;
 
 /** Another account came: what was watched is no longer its own to show */
 export function forgetWatched(): void {
     watched = {};
+    watchedOrder = [];
+    lengths = {};
+    lengthOrder = [];
 }
 
 export function noteWatched(id: string, progress: number, t: number): void {
+    var existing = watchedOrder.indexOf(id);
+    if (existing >= 0) {
+        watchedOrder.splice(existing, 1);
+    } else if (watchedOrder.length >= WATCHED_MAX) {
+        delete watched[watchedOrder.shift()!];
+    }
+    watchedOrder.push(id);
     watched[id] = { progress: progress, t: t };
 }
 
@@ -364,7 +377,9 @@ export function startPicture(v: Video): string {
 }
 
 /** Lengths looked up from videos' streams (also the previews' start), for the session: 'LIVE', '' (none known) */
+var LENGTHS_MAX = 250;
 var lengths: { [id: string]: Promise<string> } = {};
+var lengthOrder: string[] = [];
 var looking = 0;
 var waiting: (() => void)[] = [];
 
@@ -383,11 +398,19 @@ function lengthOf(id: string): Promise<string> {
         return Promise.resolve('');
     }
     if (!lengths[id]) {
+        if (lengthOrder.length >= LENGTHS_MAX) {
+            delete lengths[lengthOrder.shift()!];
+        }
+        lengthOrder.push(id);
         lengths[id] = new Promise<string>(function (resolve) {
             var ask = function (): void {
                 // (the bot check met again while this one stood in line: a request for a refusal, for each of them)
                 if (botOn()) {
                     delete lengths[id];
+                    var bi = lengthOrder.indexOf(id);
+                    if (bi >= 0) {
+                        lengthOrder.splice(bi, 1);
+                    }
                     resolve('');
                     nextLookup();
                     return;
@@ -403,6 +426,10 @@ function lengthOf(id: string): Promise<string> {
                     // (refused by the bot check, known to be on from this refusal: no length of the video's to keep)
                     if (botOn()) {
                         delete lengths[id];
+                        var ei = lengthOrder.indexOf(id);
+                        if (ei >= 0) {
+                            lengthOrder.splice(ei, 1);
+                        }
                     }
                     resolve(e.length ? clock(e.length) : '');
                 }).then(function () {
@@ -571,6 +598,7 @@ export class VideoTiles {
 
     /** Forgets the videos of the previous tiles (all are made anew) */
     reset(): void {
+        this.stop();
         this.videos = {};
         this.brandedAs = dearrowSettings();
     }
@@ -578,7 +606,7 @@ export class VideoTiles {
     /** Tiles for videos (duplicates skipped), with DeArrow's titles and pictures where it has them (YouTube's
      * thumbnail stays the fallback); px: the tiles' width, for their pictures' size (api/feed.ts thumbnail; omitted:
      * YouTube's 352) */
-    items(videos: Video[], px?: number, names?: boolean): TileItem[] {
+    items(videos: Video[], px?: number, names?: boolean, quiet?: boolean): TileItem[] {
         var self = this;
         var seen: { [id: string]: boolean } = {};
         var items: TileItem[] = [];
@@ -605,13 +633,13 @@ export class VideoTiles {
                     // In the theme's wording (e.g. "CC" as YouTube's TV app writes it)
                     chips: aiChip ? [aiChip].concat(v.badges ? v.badges.map(word) : []) : v.badges && v.badges.map(word), offerChip: v.offer && word(v.offer)
                 });
-                // (a Short has no length on its tile, as YouTube's: none is looked up)
-                if (!v.page && !v.poster && !v.live && !v.length && !v.bare && !v.short) {
+                // (a Short has no length on its tile, as YouTube's: none is looked up; quiet callers skip background fetches)
+                if (!quiet && !v.page && !v.poster && !v.live && !v.length && !v.bare && !v.short) {
                     self.measure(v);
                 }
             }
         });
-        if (dearrowOn()) {
+        if (!quiet && dearrowOn()) {
             this.brand(videos);
         }
         return items;
@@ -708,6 +736,21 @@ export class VideoTiles {
     videosOf(row: TileRow): Video[] {
         var self = this;
         return row.items.map(function (item) { return self.videos[item.id]; }).filter(function (v) { return !!v; });
+    }
+
+    /** Updates cached Video metadata (menu, resume start, progress) after an unchanged refresh without rebuilding DOM */
+    refresh(shelves: Shelf[]): void {
+        for (var i = 0; i < shelves.length; i++) {
+            var list = shelves[i].videos;
+            for (var j = 0; j < list.length; j++) {
+                var v = list[j];
+                var had = this.videos[v.id];
+                if (had) {
+                    v.px = had.px;
+                    this.videos[v.id] = v;
+                }
+            }
+        }
     }
 
     /** Sets video id's watched fraction (0-1), also on its tiles in stack */

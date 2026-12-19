@@ -39,7 +39,7 @@ import { clock, progress } from '../core/time.js';
 import { tr } from '../core/i18n.js';
 import { Format, Live, Sabr } from '../api/streams.js';
 import { oneFragment, segmentStart } from './containers.js';
-import { appendRefused, BEHIND_S, fullBy, OLD_FULL, bufferedEnd, Engine, hopHole, KEYFRAME_IN, RETRIES, seekNudged, STILL_AHEAD, TICK_MS, WINDOW_S } from './engine.js';
+import { appendRefused, BEHIND_S, fullBy, OLD_AGAIN_MS, OLD_FULL, OLD_WAITS, oldRested, oldWaits, bufferedEnd, Engine, hopHole, KEYFRAME_IN, RETRIES, seekNudged, STILL_AHEAD, TICK_MS, WINDOW_S } from './engine.js';
 import { Asked, Got, sabrFailure, SabrLive } from './live-sabr.js';
 import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, spoilingFail } from './pipeline.js';
 import { onLost, onNetwork } from './networks.js';
@@ -184,6 +184,10 @@ class LiveTrack {
     /** Taken as full by the old engine's SyntaxError (engine.ts fullBy, OLD_FULL) and no append taken since: refused
      * so again, the engine's failure */
     oldFull = false;
+    oldTries = 0;
+    oldNext = 0;
+    oldRests = 0;
+    retryTimer = 0;
     failures = 0;
     /** Its last made segment's transfer (ms, from its first bytes on; 0: none told yet), and the segments asked while
      * the one before them is on its way, in order from the one after the track's own (LATE_MS, AHEAD_MAX) */
@@ -478,6 +482,10 @@ export class LiveEngine implements Engine {
             if (t.xhr) {
                 t.xhr.abort();
             }
+            if (t.retryTimer) {
+                clearTimeout(t.retryTimer);
+                t.retryTimer = 0;
+            }
             self.dropAhead(t);
         });
         this.tracks = [];
@@ -593,8 +601,13 @@ export class LiveEngine implements Engine {
             self.keepUp();
         });
         // Played after a pause: the viewer's resume (a stall's end fires 'playing' only), or a start (following again
-        // once near the head)
-        this.on('play', function () { self.following = false; });
+        // once near the head); also resumes any old-engine append that rested while paused
+        this.on('play', function () {
+            self.following = false;
+            if (!self.closed()) {
+                self.feedAll();
+            }
+        });
         // (Also what an update did not take: a full buffer is trimmed and appended to again; a landing missed)
         this.timer = setInterval(function () {
             if (self.closed()) {
@@ -826,8 +839,13 @@ export class LiveEngine implements Engine {
         }
         this.starts[sq] = own + this.shift;
         this.latest = Math.max(this.latest, sq);
-        // Out of the window: forgotten
-        delete this.starts[sq - Math.ceil(this.live.dvr / this.live.segment) - 1];
+        // Out of the window: prune all older keys (including across DVR jumps or catch-ups)
+        var cutoff = sq - Math.ceil(this.live.dvr / this.live.segment) - 1;
+        for (var k in this.starts) {
+            if (+k <= cutoff) {
+                delete this.starts[+k];
+            }
+        }
     }
 
     private feedAll(): void {
@@ -842,6 +860,9 @@ export class LiveEngine implements Engine {
         if (!t.sb || t.sb.updating || !t.waiting.length || isNaN(this.shift) || this.windowSq >= 0 && t.sq - t.waiting.length >= this.windowSq) {
             return;
         }
+        if (t.oldNext && Date.now() < t.oldNext || oldRested(t, this.video.paused)) {
+            return;
+        }
         try {
             if (t.sb.timestampOffset !== this.shift) {
                 t.sb.timestampOffset = this.shift;
@@ -849,19 +870,39 @@ export class LiveEngine implements Engine {
             t.sb.appendBuffer(t.waiting[0]);
             t.waiting.shift();
             t.oldFull = false;
+            t.oldTries = 0;
+            t.oldNext = 0;
+            t.oldRests = 0;
+            if (t.retryTimer) {
+                clearTimeout(t.retryTimer);
+                t.retryTimer = 0;
+            }
         } catch (e) {
-            // Full: the trim after the next update makes room. The old engine's SyntaxError (issue #19, webOS 1-2),
-            // once: what lies behind trimmed on each track now (a stream loads AHEAD_S at the most: nothing lies far
-            // ahead), the piece tried again at the next feed; refused so again, the failure
-            var how = fullBy(e as Error, t.oldFull);
+            // Full: the trim after the next update makes room. The old engine's SyntaxError (issue #19, webOS 1-2):
+            // trim behind on each track, then retry up to OLD_FULL_TRIES with OLD_AGAIN_MS spacing (as dash.ts)
+            var how = fullBy(e as Error, t.oldFull, t.oldTries);
             if (!how) {
                 appendRefused(t === this.tracks[0], e as Error, t.waiting[0].byteLength);
                 this.onFail('media');
             } else if (how === OLD_FULL) {
                 t.oldFull = true;
+                t.oldTries = 0;
+                t.oldNext = 0;
+                t.oldRests = 0;
                 note('live', (t === this.tracks[0] ? 'video' : 'audio') + ', ' + t.waiting[0].byteLength + ' B: SyntaxError taken as full');
                 for (var i = 0; i < this.tracks.length; i++) {
                     this.trim(this.tracks[i]);
+                }
+            } else if (how === OLD_WAITS) {
+                var self = this;
+                if (oldWaits(t, this.video.paused, 'live', t === this.tracks[0] ? 'video' : 'audio', t.waiting[0].byteLength)) {
+                    clearTimeout(t.retryTimer);
+                    t.retryTimer = setTimeout(function () {
+                        t.retryTimer = 0;
+                        if (!self.closed()) {
+                            self.feed(t);
+                        }
+                    }, OLD_AGAIN_MS) as unknown as number;
                 }
             }
         }
@@ -1081,6 +1122,14 @@ export class LiveEngine implements Engine {
         }
         t.busy = false;
         t.waiting = [];
+        t.oldFull = false;
+        t.oldTries = 0;
+        t.oldNext = 0;
+        t.oldRests = 0;
+        if (t.retryTimer) {
+            clearTimeout(t.retryTimer);
+            t.retryTimer = 0;
+        }
         t.failures = 0;
         this.dropAhead(t);
     }

@@ -94,23 +94,24 @@ export class MediaClock {
     private sorted: number[] = [];
     private apart: number[] = [];
 
-    /** A reading: the element's media time at the fine clock's time now (s) */
-    see(media: number, now: number): void {
+    /** A reading: the element's media time at the fine clock's time now (s), optionally scaled by playback rate */
+    see(media: number, now: number, rate?: number): void {
+        var scale = rate && rate > 1 ? rate : 1;
         if (this.firstAt !== this.firstAt) {
             this.firstAt = now;
         }
         if (media !== this.last) {
-            // (a forward step after a reading less than SHORT_S before: its moment lies between the two; the first
-            // after a reset has no reading before it)
-            if (this.last === this.last && media > this.last && now > this.lastAt && now - this.lastAt < SHORT_S &&
-                now - this.firstAt >= WARM_S) {
+            // (a forward step after a reading less than SHORT_S wall-seconds before: its moment lies between the two)
+            if (this.last === this.last && media > this.last && now > this.lastAt && now - this.lastAt < SHORT_S * scale &&
+                now - this.firstAt >= WARM_S * scale) {
                 this.add((this.lastAt + now) / 2, media);
             }
             this.last = media;
         }
         this.lastAt = now;
         var gone = false;
-        while (this.at.length && this.at[0] < now - SPAN_S) {
+        var span = SPAN_S * scale;
+        while (this.at.length && this.at[0] < now - span) {
             this.at.shift();
             this.value.shift();
             gone = true;
@@ -273,10 +274,12 @@ export class EvenTime {
     private changedAt = 0;
     /** The element's time moves on by itself (EVEN_STEPS), found once: never read again */
     private smooth = false;
+    /** Last playback rate fitted against */
+    private lastRate = 1;
 
     /** read: the element's time now (s); wanted: whether it is still read by (asked before each reading: one that
-     * nobody turned off ends by itself) */
-    constructor(private read: () => number, private wanted: () => boolean) {
+     * nobody turned off ends by itself); rate: optional current playback rate (defaults to 1) */
+    constructor(private read: () => number, private wanted: () => boolean, private rate?: () => number) {
         var self = this;
         this.readNext = function (): void {
             self.timer = 0;
@@ -313,22 +316,38 @@ export class EvenTime {
         this.last = NaN;
     }
 
+    private rateNow(): number {
+        var r = this.rate ? this.rate() : 1;
+        return r > 0 ? r : 1;
+    }
+
     /** The video's time now (s). NaN: not reading, no fit yet (about a second after a start), the element's time
      * stands (see) or lies far from the fit, or it moves on by itself (EVEN_STEPS): then the element's own is the one.
      * That it stands is known from the readings alone, not from how long ago the last one was: a page held up while
      * the video played on (the TV's own collections, 0.3-0.4 s) still has its fit after */
     time(): number {
+        var r = this.rateNow();
+        if (r !== this.lastRate) {
+            this.reset();
+            this.lastRate = r;
+            return NaN;
+        }
         var fit = this.clock.offset();
         if (!this.on || fit !== fit || this.same * EVEN_STEPS < this.readings) {
             return NaN;
         }
-        var t = fine() + fit;
-        return Math.abs(t - this.read()) < EVEN_FAR_S ? t : NaN;
+        var t = fine() * r + fit;
+        return Math.abs(t - this.read()) < EVEN_FAR_S * Math.max(1, r) ? t : NaN;
     }
 
     /** A reading. false: the last one (the element's time stands for long, or moves on by itself) */
     private see(): boolean {
         var now = fine();
+        var r = this.rateNow();
+        if (r !== this.lastRate) {
+            this.reset();
+            this.lastRate = r;
+        }
         var media = this.read();
         this.readings++;
         if (media === this.last) {
@@ -352,7 +371,7 @@ export class EvenTime {
             this.smooth = true;
             return false;
         }
-        this.clock.see(media, now);
+        this.clock.see(media, now * r, r);
         return true;
     }
 

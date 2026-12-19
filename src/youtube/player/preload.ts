@@ -22,6 +22,7 @@ export { firstStreams };
 import { channelPicture } from '../api/watch.js';
 import { prefetchHeads } from './dash.js';
 import { prefetchDrm } from './drm-engine.js';
+import { nativeHook } from './engine.js';
 import { prefetchLive } from './live-engine.js';
 import { nativePlays, startOf, startsPaced } from './own-player.js';
 
@@ -54,7 +55,17 @@ export function preloadVideo(id: string, t: number, channel: string, kept?: bool
         // (none of a stream that has ended: it starts at its beginning, not behind its head). None where the Android
         // app's own video layer plays them: it fetches its own; nor for a start at a pace of its own on webOS (its speed
         // kept or Settings'): f are the pace in force's formats, not those it plays (startsPaced)
-        if (!f || !(kept || asked === latest) || nativePlays(s) || !startsPaced(id, s, signless)) {
+        if (!f || !(kept || asked === latest)) {
+            return;
+        }
+        if (nativePlays(s)) {
+            var hook = nativeHook();
+            if (hook && hook.warm) {
+                hook.warm(s.sabr ? s.sabr.url : f.video.url);
+            }
+            return;
+        }
+        if (!startsPaced(id, s, signless)) {
             return;
         }
         if (s.live) {

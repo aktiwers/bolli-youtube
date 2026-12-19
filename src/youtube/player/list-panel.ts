@@ -102,8 +102,9 @@ export class ListPanel {
         this.list = list;
         var self = this;
         this.unlisten = list.listen ? list.listen(function () { self.redraw(); }) : function (): void { return undefined; };
+        this.tiles.stop();
         this.tiles = new VideoTiles();
-        this.items = this.tiles.items(list.videos);
+        this.items = this.tiles.items(list.videos, undefined, undefined, true);
         this.at = this.items.map(function (item) { return item.id; }).indexOf(playing);
         this.focus = Math.max(0, this.at);
         this.beside = mode === 'side' && prefs().listSide === 'beside';
@@ -127,6 +128,7 @@ export class ListPanel {
         clearTimeout(this.restTimer);
         clearTimeout(this.titlesTimer);
         this.unlisten();
+        this.tiles.stop();
         this.list = null;
         if (this.beside) {
             this.act.room(0);
@@ -244,8 +246,9 @@ export class ListPanel {
             return;
         }
         var was = this.items;
+        this.tiles.stop();
         this.tiles = new VideoTiles();
-        this.items = this.tiles.items(this.list.videos);
+        this.items = this.tiles.items(this.list.videos, undefined, undefined, true);
         var strip = this.mode === 'strip';
         setText(this.name, this.list.title);
         if (was.length !== this.items.length) {

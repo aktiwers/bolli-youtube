@@ -40,9 +40,12 @@ import java.util.TreeSet;
  * of the server by its own id from then on, the segments held told under it (a video's formats share their segments'
  * numbers and times), the answer of the format before let go. */
 final class Sabr {
-    /** More is asked for while less than this is loaded ahead of the picture (us; the page's READAHEAD_S): the server
-     * answers a request for more than it means to send ahead with nothing */
-    static final long READAHEAD_US = 10000000;
+    /** More is asked for while less than this is loaded ahead of the picture (us; matched to JS sabr-engine.ts
+     * READAHEAD_S = 20 s, scaled by playback speed and bounded by the server's NextRequestPolicy readaheadMs) */
+    static final long READAHEAD_US = 20000000L;
+    private static final long READAHEAD_MIN_US = 10000000L;
+    private static final long SERVER_AHEAD_MS = 15000L;
+    private static final long AHEAD_SLACK_MS = 2000L;
     /** Answers in a row that bring a lane nothing new before it gives up, and those in a row that only name another
      * address followed at once (the page's) */
     private static final int EMPTY_ANSWERS = 5;
@@ -167,6 +170,13 @@ final class Sabr {
     private long posMs;
     private long atMs;
     private float speed;
+    /** Configured playback rate (>0), kept even while buffering so SABR pacing/readahead stay accurate at >1x */
+    private float rate = 1f;
+    /** Session clock, last seek time, server-advertised video readahead (ms), and smoothed video bandwidth (bytes/s) */
+    private final long startedAt;
+    private long soughtAt;
+    private long serverAheadMs;
+    private long estimatedBps;
     /** A video loaded ahead of its start: an answer is let go once it gave a segment (the viewer may never start it) */
     volatile boolean holding;
     private volatile boolean closed;
@@ -182,6 +192,10 @@ final class Sabr {
     private boolean saidOnce;
 
     Sabr(String agent, JSONObject sabr, Sent video, Sent audio, long startMs, Ranged.Table table) throws JSONException {
+        this(agent, sabr, video, audio, startMs, 1f, table);
+    }
+
+    Sabr(String agent, JSONObject sabr, Sent video, Sent audio, long startMs, float playbackRate, Ranged.Table table) throws JSONException {
         this.agent = agent;
         this.table = table;
         url = sabr.getString("url");
@@ -189,7 +203,31 @@ final class Sabr {
         client = sabr.getJSONObject("client");
         this.video = new Lane(true, video);
         this.audio = new Lane(false, audio);
+        this.rate = playbackRate > 0f ? playbackRate : 1f;
+        long now = SystemClock.elapsedRealtime();
+        this.startedAt = now;
+        this.soughtAt = now;
         told(startMs);
+    }
+
+    /** Configured playback rate changed (NativeVideo.Bridge.speed) */
+    synchronized void rate(float playbackRate) {
+        if (playbackRate > 0f) {
+            this.rate = playbackRate;
+            if (this.speed > 0f) {
+                this.speed = playbackRate;
+            }
+            notifyAll();
+        }
+    }
+
+    /** Current target readahead (us): up to READAHEAD_US * max(1, rate), bounded by serverAheadMs - AHEAD_SLACK_MS */
+    synchronized long readaheadUs() {
+        float pace = Math.max(1f, rate);
+        long targetUs = (long) (READAHEAD_US * pace);
+        long serverMs = serverAheadMs > 0 ? serverAheadMs : SERVER_AHEAD_MS;
+        long boundUs = Math.max(READAHEAD_MIN_US, (serverMs - AHEAD_SLACK_MS) * 1000L);
+        return Math.max(READAHEAD_MIN_US, Math.min(targetUs, boundUs));
     }
 
     private synchronized void told(long ms) {
@@ -216,6 +254,9 @@ final class Sabr {
     synchronized void at(long ms, float speed, long behindUs) {
         told(ms);
         this.speed = speed;
+        if (speed > 0f) {
+            this.rate = speed;
+        }
         video.trim(ms * 1000 - behindUs);
         audio.trim(ms * 1000 - behindUs);
         notifyAll();
@@ -273,7 +314,11 @@ final class Sabr {
     /** A jump to ms: a lane that does not hold it lets its answer go (the player asks anew from there, and would
      * else wait for a read of the old answer to return) */
     void seek(long ms) {
-        told(ms);
+        synchronized (this) {
+            told(ms);
+            soughtAt = SystemClock.elapsedRealtime();
+            serverAheadMs = 0;
+        }
         for (Lane lane : new Lane[] { video, audio }) {
             if (!lane.holds(ms * 1000)) {
                 lane.abort(false);
@@ -383,7 +428,7 @@ final class Sabr {
         private int memoryAt;
         /** When the load being run began (elapsed ms) */
         private long openedAt;
-        private final byte[] scratch = new byte[8192];
+        private final byte[] scratch = new byte[32768];
 
         /** (the session's lock held) */
         Lane(boolean video, Sent format) {
@@ -518,7 +563,7 @@ final class Sabr {
                                 throw new Refused("stream", "segment " + a.header.number + " of " + format.itag + " with no init");
                             }
                             id = a.header.id;
-                            got = new ByteArrayOutputStream((int) Math.max(a.header.length, 4096));
+                            got = new ByteArrayOutputStream((int) Math.min(1024 * 1024, Math.max(a.header.length, 4096)));
                         } else if (type == Wire.MEDIA && a.of == id && got != null) {
                             while (a.left > 0) {
                                 int read = a.in.read(scratch, 0, (int) Math.min(a.left, scratch.length));
@@ -728,7 +773,7 @@ final class Sabr {
          * before this load (its line may have gone quiet meanwhile, over a viewer's pause or at a router, which is no
          * network's failing) */
         private IOException stalled(Answer a, IOException e) {
-            boolean rested = openedAt - Math.max(a.askedAt, a.takenAt) > Net.STALL_MS;
+            boolean rested = openedAt - Math.max(a.askedAt, a.takenAt) > Net.READ_MS;
             return closed || cut || rested || e instanceof Refused || e instanceof Wire.Ended ? e : Net.failed(a.url, e, true);
         }
 
@@ -736,13 +781,22 @@ final class Sabr {
         private void done(Answer a) {
             given = true;
             if (a != null) {
+                long prevAt = a.takenAt;
                 a.taken++;
                 a.takenAt = SystemClock.elapsedRealtime();
                 expect = giving.number + 1;
-                // (the download as Auto quality judges the line by: the segment a request was made for, from when it
-                // was sent, as the page's engines time theirs; one an answer brought before it was wanted tells nothing)
-                if (isVideo && a.taken == 1 && a.askedAt >= openedAt) {
-                    table.loaded(giving.length, a.takenAt - a.askedAt);
+                // Report video download throughput to AutoQuality and Wire.Ask bandwidth_estimate:
+                // only time the first segment of a fresh reply (segments 2+ are often already buffered in kernel TCP
+                // receive buffers and would produce artificially inflated 200-600 Mbps spikes).
+                if (isVideo && a.taken == 1 && a.askedAt >= openedAt && giving.length > 0) {
+                    long dt = a.takenAt - a.askedAt;
+                    if (dt > 0) {
+                        table.loaded(giving.length, dt);
+                        long bps = giving.length * 1000L / dt;
+                        synchronized (Sabr.this) {
+                            estimatedBps = estimatedBps == 0 ? bps : (estimatedBps * 3 + bps) / 4;
+                        }
+                    }
                 }
             } else if (expect == k + 1) {
                 // (given from memory: an answer still open brings it too, and is read past it)
@@ -803,6 +857,11 @@ final class Sabr {
                 throw new Wire.Ended("sabr answer cut in a part's size");
             }
             if (type == Wire.MEDIA) {
+                if (size < 1) {
+                    a.of = -1;
+                    a.left = 0;
+                    return Wire.MEDIA;
+                }
                 a.of = a.in.read();
                 if (a.of < 0) {
                     throw new Wire.Ended("sabr answer cut in a media part");
@@ -818,7 +877,8 @@ final class Sabr {
             switch ((int) type) {
                 case Wire.MEDIA_HEADER:
                     a.header = new Wire.Header(p);
-                    if (isVideo && !a.header.init && a.soundFormat == audio.format && a.header.itag == a.soundFormat.itag && a.header.length > 0
+                    if (isVideo && !a.header.init && a.soundFormat == audio.format && a.header.itag == a.soundFormat.itag
+                            && a.header.length > 0 && a.header.length <= 16 * 1024 * 1024
                             && a.sound == null && wanted(a.header.number)) {
                         a.soundHeader = a.header;
                         a.sound = new byte[(int) a.header.length];
@@ -837,9 +897,14 @@ final class Sabr {
                 case Wire.NEXT_REQUEST_POLICY:
                     Wire.Policy policy = new Wire.Policy(p);
                     a.backoffMs = policy.backoffMs;
-                    if (policy.cookie != null) {
+                    if (policy.cookie != null || isVideo && policy.readaheadMs > 0) {
                         synchronized (Sabr.this) {
-                            cookie = policy.cookie;
+                            if (policy.cookie != null) {
+                                cookie = policy.cookie;
+                            }
+                            if (isVideo && policy.readaheadMs > 0) {
+                                serverAheadMs = policy.readaheadMs;
+                            }
                         }
                     }
                     break;
@@ -931,10 +996,19 @@ final class Sabr {
         private byte[] waited() throws IOException {
             synchronized (Sabr.this) {
                 Index x = index;
-                while (!closed && !cut && x != null && last >= 0 && k == last + 1 && x.endUs(last) - playhead() * 1000 >= READAHEAD_US) {
+                while (!closed && !cut && x != null && last >= 0 && k == last + 1) {
+                    long excessUs = x.endUs(last) - playhead() * 1000L - readaheadUs();
+                    if (excessUs < 0) {
+                        break;
+                    }
                     waiting++;
                     try {
-                        Sabr.this.wait();
+                        if (speed > 0f) {
+                            long sleepMs = Math.max(20L, Math.min(1000L, (long) (excessUs / (1000.0 * speed))));
+                            Sabr.this.wait(sleepMs);
+                        } else {
+                            Sabr.this.wait();
+                        }
                     } catch (InterruptedException e) {
                         throw new InterruptedIOException("sabr wait cut");
                     } finally {
@@ -950,12 +1024,20 @@ final class Sabr {
 
         /** A request for segment k on (-1: the format's init segment, then on from the playhead) */
         private void ask(int k) throws IOException {
-            long wait = waitUntil - SystemClock.elapsedRealtime();
-            if (wait > 0) {
-                try {
-                    Thread.sleep(wait);
-                } catch (InterruptedException e) {
-                    throw new InterruptedIOException("sabr wait cut");
+            synchronized (Sabr.this) {
+                for (;;) {
+                    if (closed || cut) {
+                        throw new InterruptedIOException("sabr let go");
+                    }
+                    long wait = waitUntil - SystemClock.elapsedRealtime();
+                    if (wait <= 0) {
+                        break;
+                    }
+                    try {
+                        Sabr.this.wait(wait);
+                    } catch (InterruptedException e) {
+                        throw new InterruptedIOException("sabr wait cut");
+                    }
                 }
             }
             byte[] body;
@@ -963,8 +1045,13 @@ final class Sabr {
             Sent soundAsked;
             synchronized (Sabr.this) {
                 soundAsked = audio.format;
+                long now = SystemClock.elapsedRealtime();
                 Wire.Ask ask = new Wire.Ask();
                 ask.playerMs = playerMs(k);
+                ask.bandwidth = estimatedBps;
+                ask.elapsedMs = Math.max(0L, now - startedAt);
+                ask.sinceSeekMs = Math.max(0L, now - soughtAt);
+                ask.rate = rate > 0f ? rate : 1f;
                 ask.tracks = isVideo ? 2 : 1;
                 ask.video = id(video.format);
                 ask.audio = id(audio.format);
@@ -1017,7 +1104,7 @@ final class Sabr {
                 if (status < 200 || status >= 300) {
                     throw new IOException("sabr answer " + status);
                 }
-                Answer made = new Answer(http, new BufferedInputStream(http.body(), 16384), to);
+                Answer made = new Answer(http, new BufferedInputStream(http.body(), 65536), to);
                 made.askedAt = askedAt;
                 made.soundFormat = soundAsked;
                 answer = made;
