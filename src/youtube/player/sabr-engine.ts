@@ -4,7 +4,10 @@
 // segments (so nothing is sent twice) and the last answer's cookie; the answer brings the init
 // segment once, then whole segments from the playhead up to the server's readahead (~15 s).
 // Each track requests on its own, one request at a time: in a combined answer the audio came
-// after all video segments (9-22 MB in 4K), delaying the start.
+// after all video segments (9-22 MB in 4K), delaying the start. Measured again on the TV 2026-12-19 against YouTube's
+// web player's way (both tracks named in the picture's requests, the sound asking none): each answer brought the sound
+// after its picture segments, and from the player time, not the keyframe a resume start lands on; such a start's
+// picture moved after 2.2-6.8 s against 1.0-2.7 s.
 // The video track's first answer after a start or seek is read as it arrives: by a worker of
 // youtube.com's page where one can be had (api/sabr-stream.ts), each segment after the first
 // into the buffer as it is whole; else as text (Chrome 38's XMLHttpRequest has no
@@ -42,12 +45,13 @@
 // the length told; it lifts once the picture moves (land). The audio segment across its end, sent again, goes in from
 // the cut on only (resume).
 
-import { fakedRequest } from '../core/fake-net.js';
+import { prefs } from '../api/prefs.js';
+import { fakedNet, fakedRequest } from '../core/fake-net.js';
 import { base64Bytes, BufferedRange, FormatId, SabrAnswer, sabrFault, SabrKept, SabrReader, sabrRequest, SabrSegment, sabrTried } from '../api/sabr.js';
-import { streamRequest } from '../api/sabr-stream.js';
+import { StreamRequest, streamRequest } from '../api/sabr-stream.js';
 import { Format, Sabr } from '../api/streams.js';
 import { youtubePage } from '../api/youtube.js';
-import { aheadPace, anyUpdating, appendRefused, endTogether, BEHIND_S, fullBy, OLD_FULL, OLD_FULL_WHY, OLD_WAITS, oldRested, oldWaits, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, HandedPiece, Handover, hopStalled, jumpTarget, sameFormat, KEYFRAME_IN, landingBetween, LET_GO_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, medianSpeed, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, seekTold, SPEED_BYTES, STILL_AHEAD, SWITCH_MIN_S, TICK_MS, TIMEOUT_MS, windowFrom } from './engine.js';
+import { aheadPace, anyUpdating, appendRefused, endTogether, BEHIND_S, SABR_AHEAD_MB, fullBy, OLD_FULL, OLD_FULL_WHY, OLD_WAITS, oldRested, oldWaits, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, HandedPiece, Handover, hopStalled, jumpTarget, sameFormat, KEYFRAME_IN, landingBetween, LET_GO_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, medianSpeed, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, seekTold, SPEED_BYTES, STILL_AHEAD, SWITCH_MIN_S, TICK_MS, TIMEOUT_MS, windowFrom } from './engine.js';
 import { bufferedOf, durationOf, pace, timeOf, toContent } from './pace.js';
 import { framesFrom, trackScale, wholeFrames } from './containers.js';
 import { lineAnswered, networkFailed, onNetwork, stallWatch } from './networks.js';
@@ -70,7 +74,6 @@ import { aheadMb, behindMb, bufferedMb, learnRoom, learnRoomForRun, memoryTried,
  * segment's end is passed, and with 40 MB a 22.6 Mbit/s video's asks came with 10-11 s ahead, each read by the worker
  * (CUT_S) */
 var READAHEAD_S = 20;
-var SABR_AHEAD_MB = 48;
 /** Before a seek whose landing does not fit into the video's buffer with what it holds, that is brought down to this
  * (megabytes; makeRoom): room for the landing and what follows it until the picture moves and trim does its work; on
  * a TV with a smaller room its share of it (room.ts roomShare) */
@@ -156,6 +159,10 @@ var FROM_START_S = 2;
 /** An init goes into the buffer with the segment behind it as one append where that segment is at most this large
  * (joining them copies it once) */
 var JOIN_BYTES = 1024 * 1024;
+/** Refused (HTTP 403, or the server asking for a new /player reply: 'expired'), neither track is asked again for this
+ * long (ms): the refusal is the address's, which both ask, and it is not asked at every tick (nor at a seek) while the
+ * ladder's renewal in place is on its way (renew asks at once); one that comes later than this is asked again, once */
+var EXPIRED_WAIT_MS = 5000;
 /** Where a start's first piece is whole in an answer is told to the worker this many bytes on: its parts' own headers */
 var PIECE_SLACK = 1024;
 /** A start's or a seek's first video segment goes into the buffer as it comes: first once about FIRST_S of the format
@@ -447,6 +454,239 @@ function idOf(format: Format): FormatId {
     return { itag: format.itag, lmt: format.lmt, xtags: format.xtags };
 }
 
+/** A Short's first video answer fetched while the Short before it plays (aheadFirst), as YouTube's web player loads
+ * the next Short: its /player and first answer about a second into a Short; on the TV, 2026-12-18, it played 30-60 ms
+ * after Down, Bolli's 0.46-0.96 s, which asked at Down. Also the next video's where a video's end plays it at once
+ * (own-player.ts FIRST_AHEAD_S). One at a time */
+interface Ahead {
+    /** The request it answers (aheadKey) */
+    key: string;
+    /** Its bytes as they came, up to where its first video and its first sound segment are whole (a start's first
+     * answer brings the sound's around the video's, and is cut about there: the rest comes with the next request) */
+    chunks: Uint8Array[];
+    /** When it was whole (-1: still coming), its request while it comes, and the timer that lets it go */
+    at: number;
+    xhr: { abort(): void } | null;
+    timer: number;
+}
+var ahead: Ahead | null = null;
+/** A first answer fetched ahead is kept for this long after it came (ms; sabrTried.aheadKeep: s): its server's state
+ * for the next request (the answer's cookie) is not known to keep longer; a Short watched longer asks at Down, as
+ * ever */
+var AHEAD_KEEP_MS = 60000;
+/** One that brought this much (bytes) without both is let go (one with its video segment kept); one whose first video
+ * segment ends past it (its header tells its length: a 4K video at 60 frames, ~10 MB and more), at that header */
+var AHEAD_MOST = 8 * MB;
+
+/** What a start's first video request asks, as far as its answer depends on it: the address, both formats (a sound's
+ * stable-volume or boosted copy has its own xtags), the sound track and its volume */
+function aheadKey(url: string, video: Format, audio: Format): string {
+    return [url, video.itag, video.lmt, video.xtags, audio.itag, audio.lmt, audio.xtags, audio.track || '', audio.drc ? 1 : 0].join(' ');
+}
+
+/** Bytes of a text read as x-user-defined, from `from` to `to` */
+function textBytes(text: string, from: number, to: number): Uint8Array {
+    var b = new Uint8Array(to - from);
+    for (var i = 0; i < b.length; i++) {
+        b[i] = text.charCodeAt(from + i) & 0xff;
+    }
+    return b;
+}
+
+/** Fetches the first video answer of a start from startAt (s) with these formats ahead (a Short's, while the one before
+ * it plays; the next video's, near the end of one that plays it at once): the request the engine's start makes first
+ * (SabrEngine.ask: video, from 0, nothing held), its answer read up to its first whole video and sound segments and
+ * kept for that start (takeAhead). Not for a start past FROM_START_S (it snaps by its answer), nor while a test fakes
+ * the network. Cost: one SABR request (a segment of video and one of sound, ~1-2 MB in 1080p, up to AHEAD_MOST in 4K;
+ * where the video segment is bigger, only what came before its header)
+ * per Short seen long enough, or per video played to such an end, in place of the start's own first request where it
+ * is taken */
+export function aheadFirst(sabr: Sabr, video: Format, audio: Format, startAt: number): void {
+    var key = aheadKey(sabr.url, video, audio);
+    if (startAt >= FROM_START_S || fakedNet() || sabrTried.noAhead || ahead && ahead.key === key) {
+        return;
+    }
+    dropFirstAhead();
+    var mine: Ahead = { key: key, chunks: [], at: -1, xhr: null, timer: 0 };
+    ahead = mine;
+    var body = sabrRequest({
+        playerMs: 0, rate: pace(), tracks: PICTURE, video: idOf(video), audio: idOf(audio), height: video.height, elapsedMs: 0,
+        sinceSeekMs: 0, bandwidth: 0, audioTrack: audio.track || '', drc: !!audio.drc, initialized: [], buffered: [],
+        config: base64Bytes(sabr.config), client: sabr.client, cookie: null, contexts: [], unsent: []
+    });
+    var url = onNetwork(sabr.url) + '&rn=1';
+    youtubePage().then(function (w) {
+        if (ahead !== mine) {
+            return;
+        }
+        // (by a worker of youtube.com's page, as the engine reads a start's first answer; else as text)
+        var stream = streamRequest(w);
+        // (shaped as the engine shapes it: StreamRequest has what is used here)
+        var xhr = stream as unknown as XMLHttpRequest || new (w as unknown as { XMLHttpRequest: typeof XMLHttpRequest }).XMLHttpRequest();
+        mine.xhr = xhr;
+        var read = 0;
+        var picture = false;
+        var sound = false;
+        // (the first video segment's end in the answer, as its header tells it: bytes)
+        var big = 0;
+        // (its segments told without their data copied: the bytes are kept as they came, for the start's own reader)
+        var reader = new SabrReader(function (seg) {
+            picture = picture || !seg.init && seg.itag === video.itag;
+            sound = sound || !seg.init && seg.itag === audio.itag;
+        }, function (seg) {
+            var end = !picture && !seg.init && seg.itag === video.itag ? reader.segmentEnd() : 0;
+            if (end > AHEAD_MOST) {
+                big = end;
+            }
+        }, function () { return true; });
+        // (whole: both in, or its video segment where no more is to come of it)
+        var keep = function (): void {
+            mine.at = Date.now();
+            mine.xhr = null;
+            xhr.abort();
+            note('sabr ahead', 'a first answer fetched ahead: ' + Math.round(read / 1024) + ' KB');
+            mine.timer = setTimeout(function () {
+                if (ahead === mine) {
+                    dropFirstAhead();
+                }
+            }, sabrTried.aheadKeep ? sabrTried.aheadKeep * 1000 : AHEAD_KEEP_MS) as unknown as number;
+        };
+        var take = function (end: boolean): void {
+            var text = stream ? '' : xhr.responseText;
+            var got = stream ? stream.take() : text.length > read ? [textBytes(text, read, text.length)] : [];
+            for (var c = 0; c < got.length && !(picture && sound) && !big; c++) {
+                read += got[c].length;
+                mine.chunks.push(got[c]);
+                reader.push(got[c]);
+            }
+            if (big) {
+                note('sabr ahead', 'none fetched ahead: its first video segment ends ' + Math.round(big / MB) + ' MB into the answer, let go after ' + Math.round(read / 1024) + ' KB');
+                dropFirstAhead();
+            } else if (picture && (sound || end || read > AHEAD_MOST)) {
+                keep();
+            } else if (end || read > AHEAD_MOST) {
+                dropFirstAhead();
+            }
+        };
+        var lost = function (): void {
+            if (ahead === mine && mine.at < 0) {
+                dropFirstAhead();
+            }
+        };
+        try {
+            xhr.open('POST', url, true);
+            if (stream) {
+                stream.reads = { early: 0, first: 0, most: READ_EVERY };
+            }
+            xhr.overrideMimeType('text/plain; charset=x-user-defined');
+            xhr.timeout = TIMEOUT_MS;
+            xhr.onprogress = function () {
+                if (ahead === mine && mine.at < 0 && xhr.status >= 200 && xhr.status < 300) {
+                    take(false);
+                }
+            };
+            xhr.onload = function () {
+                if (ahead === mine && mine.at < 0 && xhr.status >= 200 && xhr.status < 300) {
+                    take(true);
+                }
+                lost();
+            };
+            xhr.onerror = xhr.ontimeout = lost;
+            xhr.send(body);
+        } catch (e) {
+            lost();
+        }
+    }, function () {
+        if (ahead === mine) {
+            dropFirstAhead();
+        }
+    });
+}
+
+/** The first answer fetched ahead let go (one still coming: its request ended): the Shorts screen left, another
+ * fetched in its place, its keep time over */
+export function dropFirstAhead(): void {
+    var was = ahead;
+    ahead = null;
+    if (was) {
+        clearTimeout(was.timer);
+        was.chunks = [];
+        if (was.xhr) {
+            was.xhr.abort();
+        }
+    }
+}
+
+/** The first answer fetched ahead for a start's first video request (key: aheadKey), as the request the engine would
+ * have sent (replayed): its bytes given at once, as a worker gives them; null: none whole for it (one for another
+ * start, or still coming, is let go: the start asks itself) */
+function takeAhead(key: string): StreamRequest | null {
+    var a = ahead;
+    if (!a || a.key !== key || a.at < 0) {
+        dropFirstAhead();
+        return null;
+    }
+    var chunks = a.chunks;
+    // (its bytes the replay's alone from here)
+    a.chunks = [];
+    dropFirstAhead();
+    note('sabr ahead', 'the first answer fetched ahead taken, ' + (Date.now() - a.at) + ' ms after it came');
+    return replayed(chunks);
+}
+
+/** A request whose answer is these bytes, given at once (shaped as a worker's: StreamRequest) */
+function replayed(chunks: Uint8Array[]): StreamRequest {
+    var size = 0;
+    chunks.forEach(function (c) { size += c.length; });
+    // (stallWatch's: its timer cleared at the end)
+    var ended: (() => void) | null = null;
+    var over = false;
+    var end = function (): void {
+        over = true;
+        if (ended) {
+            ended();
+            ended = null;
+        }
+    };
+    var r: StreamRequest = {
+        status: 200, timeout: 0, reads: { early: 0, first: 0, most: 0 }, keep: false, first: -1, firstPage: -1,
+        onprogress: null, onload: null, onerror: null, ontimeout: null,
+        open: function () { return undefined; },
+        overrideMimeType: function () { return undefined; },
+        readAt: function () { return undefined; },
+        addEventListener: function (type: string, listener: () => void) {
+            if (type === 'loadend') {
+                ended = listener;
+            }
+        },
+        abort: function () {
+            if (!over) {
+                end();
+            }
+        },
+        // (once the engine's sending is over: no timer's wait)
+        send: function () {
+            Promise.resolve().then(function () {
+                if (!over && r.onprogress) {
+                    r.onprogress({ loaded: size });
+                }
+                if (!over && r.onload) {
+                    r.onload();
+                }
+                if (!over) {
+                    end();
+                }
+            });
+        },
+        take: function () {
+            var all = chunks;
+            chunks = [];
+            return all;
+        }
+    };
+    return r;
+}
+
 /** A segment a track taken over is sent may lie this far from where the segments handed over say (ms): their times
  * are the index's or the server's, a frame apart at most; one numbered as they are not is a segment or more away */
 var ALIGN_MS = 100;
@@ -513,6 +753,13 @@ var PAST_LOAD_MAX = 0.5;
 /** A video segment that ends this near the format's length (s) is its last one: told so at a start's first header,
  * before the answer has said how many there are (Track.last), so that no landing is put on a keyframe after it */
 var LAST_END_S = 0.5;
+
+/** Whether the video segment num, ending at endMs, is the track's last: so said by the server (Track.last), or ending
+ * within LAST_END_S of the format's length (no keyframe after it to land on) */
+function isLast(track: Track, num: number, endMs: number): boolean {
+    var length = track.format.duration;
+    return track.last > 0 && num >= track.last || length > 0 && endMs / 1000 >= length - LAST_END_S;
+}
 
 /** Parts as one array (one part: itself) */
 function joined(parts: Uint8Array[]): Uint8Array {
@@ -665,6 +912,11 @@ export class SabrEngine implements Engine {
     private config: Uint8Array;
     /** The last answer's cookie, and the contexts the server gave and wants sent */
     private kept = new SabrKept();
+    /** Refused: no request before this (expired) */
+    private heldUntil = 0;
+    /** The address refused, no answer since (expired): nothing asked while paused; '403' asked again after the hold
+     * (asksAgain), 'reload' (the server asking for a new /player reply) only with new streams */
+    private turnedAway: '' | '403' | 'reload' = '';
     private rn = 0;
     /** A seek waiting for the metadata, idle buffers and both tracks covering it (-1: none); snap: a resume start or a
      * jump to where no segment is known, moved to the video keyframe there once its first segment header arrives (the
@@ -895,9 +1147,7 @@ export class SabrEngine implements Engine {
             track.last = same ? given.last : 0;
             track.torn = true;
             track.expect = expected(track, self.startAt);
-            if (track.expect) {
-                self.taking++;
-            }
+            self.taking++;
         });
         note('sabr takes over', this.tracks.map(function (track, i) {
             var run = track.ahead(self.startAt);
@@ -1007,14 +1257,18 @@ export class SabrEngine implements Engine {
             var piece = this.quick ? video.pieces[video.at(to)] : null;
             // (snapped only where an answer is to come: not past all there is)
             var snap = this.quick && !piece && !video.covers(to);
-            this.go(piece ? startFrom(piece.startMs, piece.endMs, video.last > 0 && piece.num >= video.last, to, heavy(video.format), from) : to, snap ? from : -1, snap);
+            this.go(piece ? startFrom(piece.startMs, piece.endMs, isLast(video, piece.num, piece.endMs), to, heavy(video.format), from) : to, snap ? from : -1, snap);
             return;
         }
         // In a segment known: on the nearer of its keyframe and the next one's (keyframes); else where the first answer
         // says (header)
         var at = video.pieces[video.at(to)];
-        var target = at ? jumpTarget(keyframes(at.startMs, video.last > 0 && at.num >= video.last ? -1 : at.endMs), to, from) : to;
-        this.go(target, video.covers(target) ? -1 : from);
+        // (the video's end is no keyframe)
+        var target = at ? jumpTarget(keyframes(at.startMs, isLast(video, at.num, at.endMs) ? -1 : at.endMs), to, from) : to;
+        // (a jump to where it is, onto a keyframe of the segment known there: no snap to the first answer's, whose rule
+        // for a jump on, past a second from its origin, would take the keyframe after the one just ahead: engine.ts
+        // NEAR_AHEAD_S)
+        this.go(target, video.covers(target) || at && to === from ? -1 : from);
     }
 
     seekTarget(): number {
@@ -1278,10 +1532,11 @@ export class SabrEngine implements Engine {
             // (not one the server had nothing new for, time after time, while the playhead stays where it was: a
             // paused video's server is not asked every few seconds for as long as the pause lasts; nor one failing
             // RETRIES times while paused, as the guest's and the live engine's: its tries end where the buffer runs
-            // low, which a pause never does; once it plays the tick's pump asks again)
-            if (!track.doneFrom(t) && roomAhead(ahead.end - t, ahead.bytes, self.most || self.loadAhead(), undefined, aheadMb(sabrTried.aheadMb || SABR_AHEAD_MB)) && !track.xhr && now >= track.waitUntil &&
+            // low, which a pause never does; nor the address refused while paused (the ladder's hold on the buffer,
+            // ladder.ts holds, asks again only as it plays); once it plays the tick's pump asks again)
+            if (!track.doneFrom(t) && roomAhead(ahead.end - t, ahead.bytes, self.most || self.loadAhead(), undefined, aheadMb(sabrTried.aheadMb || SABR_AHEAD_MB)) && !track.xhr && now >= Math.max(track.waitUntil, self.heldUntil) &&
                 !(self.snap && track.kind === SOUND) && !(track.stillAt >= 0 && Math.abs(t - track.stillAt) < STILL_MOVED_S) &&
-                !(track.failures > RETRIES && self.video.paused)) {
+                !((track.failures > RETRIES || self.turnedAway) && self.video.paused)) {
                 self.ask(track);
             }
         });
@@ -1290,6 +1545,49 @@ export class SabrEngine implements Engine {
     hold(s: number): void {
         this.most = s;
         this.pump();
+    }
+
+    /** The address refused (HTTP 403, or the server's reload ask): told, neither track asked until the renewal
+     * (EXPIRED_WAIT_MS at most) */
+    private expired(how: '403' | 'reload'): void {
+        this.heldUntil = Date.now() + EXPIRED_WAIT_MS;
+        this.turnedAway = how;
+        this.onFail('expired');
+    }
+
+    asksAgain(): boolean {
+        // (nor a 403 after the server's reload ask on these streams, from a request already out: its token stays on
+        // them until the renewal replaces them)
+        return this.turnedAway === '403' && !this.sabr.reloadToken;
+    }
+
+    /** Takes a renewal's streams for the same formats (the ladder's new address in place: own-player.ts renewInPlace,
+     * after an HTTP 403 or the server's asking for a new /player reply) and goes on where it was, all it holds kept,
+     * each track's request in flight asked again of the new address: as YouTube's web player keeps its buffer
+     * through refused requests (the big run's F1, 2026-12-18: 403 to every request for 25 s, nothing let go, played
+     * on from the buffer); a start anew emptied the pipeline and fetched all again. The last answer's cookie is the
+     * old reply's: none sent (as at a start; the requests tell what is held) */
+    renew(video: Format, audio: Format, sabr?: Sabr | null): boolean {
+        var tracks = this.tracks;
+        if (this.stopped || !sabr || !tracks[0] || !sameFormat(tracks[0].format, video) || !sameFormat(tracks[1].format, audio)) {
+            return false;
+        }
+        this.sabr = sabr;
+        this.url = sabr.url;
+        this.config = base64Bytes(sabr.config);
+        this.kept = new SabrKept();
+        this.heldUntil = 0;
+        this.turnedAway = '';
+        [video, audio].forEach(function (f, i) {
+            var t = tracks[i];
+            t.format = f;
+            t.unask();
+            t.unstream();
+            t.failures = 0;
+            t.redirects = 0;
+        });
+        this.pump();
+        return true;
     }
 
     /** Whether enough of track is loaded for its answers to be taken whole, as bytes (one the worker reads as it
@@ -1329,12 +1627,13 @@ export class SabrEngine implements Engine {
         return this.most || READAHEAD_MIN_S * aheadPace();
     }
 
-    /** How far ahead of the playhead the tracks load (s): READAHEAD_S (of the clock: more of a video played faster),
-     * and no further than the server means to send (its last answer's word, which grows with the time the requests
+    /** How far ahead of the playhead the tracks load (s): READAHEAD_S, or more where Settings › Speed › Video buffer
+     * says (prefs readAhead; of the clock: more of a video played faster), and no further than the server means to
+     * send (its last answer's word, which grows with the time the requests
      * tell it of: 15 s at a start, 20 s a few seconds in; whatever the speed: asked with more ahead it sends nothing),
      * never less than READAHEAD_MIN_S */
     private loadAhead(): number {
-        var most = sabrTried.ahead || READAHEAD_S;
+        var most = sabrTried.ahead || Math.max(READAHEAD_S, prefs().readAhead);
         return Math.max(READAHEAD_MIN_S, Math.min(most * aheadPace(), (this.serverAheadMs || SERVER_AHEAD_MS) / 1000 - AHEAD_SLACK_S));
     }
 
@@ -1353,16 +1652,23 @@ export class SabrEngine implements Engine {
         if (this.lineWait) {
             return;
         }
-        if (this.told < TOLD) {
+        // (a start's; every one while a test watches: what share of them the server answers with nothing, 'sabr nothing')
+        if (this.told < TOLD || sabrTried.watch) {
             note('sabr asks', track.kind === PICTURE ? 'video' : 'audio');
         }
         var self = this;
         var askedAt = Date.now();
         var gen = track.gen;
-        var sent = this.kept.sent();
         var video = this.tracks[0];
         var audio = this.tracks[1];
-        var body = sabrRequest({
+        var url = onNetwork(this.url) + '&rn=' + (++this.rn);
+        track.rn = this.rn;
+        // (a start's first video request from 0, nothing held (no preview taken over), whose answer was fetched ahead,
+        // a Short's: that answer, at once, its request not sent)
+        var replay = this.rn === 1 && track.kind === PICTURE && this.startAt === 0 && !track.inited && !track.pieces.length ?
+            takeAhead(aheadKey(this.url, video.format, audio.format)) : null;
+        var sent = this.kept.sent();
+        var body = replay ? null : sabrRequest({
             playerMs: this.playhead * 1000,
             rate: pace(),
             tracks: track.kind,
@@ -1382,8 +1688,6 @@ export class SabrEngine implements Engine {
             contexts: sent.contexts,
             unsent: sent.unsent
         });
-        var url = onNetwork(this.url) + '&rn=' + (++this.rn);
-        track.rn = this.rn;
         // The video track's first answer after a start or seek is read as it arrives (first; by the page itself where
         // no worker is to be had, until its first new segment is complete); so is, by a worker alone, one asked with
         // little loaded ahead where that is needed (thin)
@@ -1435,8 +1739,8 @@ export class SabrEngine implements Engine {
                 // page where one can be had (api/sabr-stream.ts: the page's thread stays free for the appends and the
                 // picture), else by the page itself, as text. A video answer taken whole is read by a worker too, as
                 // bytes, its segments joined there; not under a test's slow server (pacer: it holds the bytes)
-                var faked = fakedRequest();
-                var stream = !faked && track.kind === PICTURE && (thin || !sabrTried.slow) ? streamRequest(w, !thin) : null;
+                var faked = replay ? null : fakedRequest();
+                var stream = replay || (!faked && track.kind === PICTURE && (thin || !sabrTried.slow) ? streamRequest(w, !thin) : null);
                 // (one asked with little ahead: read as it comes only where a worker does the reading)
                 streaming = first || !!stream && thin;
                 if (stream && streaming) {
@@ -1460,7 +1764,7 @@ export class SabrEngine implements Engine {
                 var untold = 0;
                 var readMs = 0;
                 // (a test on a TV: the answer held as a slow server sends it, pacer)
-                var pace = sabrTried.slow && track.kind === PICTURE ? pacer(track.format.bitrate, self.born, asked, function () {
+                var pace = sabrTried.slow && track.kind === PICTURE && !replay ? pacer(track.format.bitrate, self.born, asked, function () {
                     if (gen === track.gen && track.xhr === xhr && xhr.onprogress) {
                         xhr.onprogress({ loaded: 0 } as ProgressEvent);
                     }
@@ -1488,10 +1792,7 @@ export class SabrEngine implements Engine {
                     reads++;
                     var to = most ? Math.min(got.length, read + most) : got.length;
                     if (to > read) {
-                        var b = new Uint8Array(to - read);
-                        for (var i = 0; i < b.length; i++) {
-                            b[i] = got.charCodeAt(read + i) & 0xff;
-                        }
+                        var b = textBytes(got, read, to);
                         read = to;
                         self.read(reader, [b]);
                     }
@@ -1513,12 +1814,14 @@ export class SabrEngine implements Engine {
                 };
                 var done = function (): void {
                     track.failures = 0;
+                    self.turnedAway = '';
                     // (the answer ended with its segment not whole: asked for again)
                     track.unstream();
                     // (taken whole: read counts it too, whole)
                     var bytes = read;
                     var ms = Date.now() - asked;
-                    if (track.kind === PICTURE && bytes >= SPEED_BYTES && ms > 0) {
+                    // (not one fetched ahead: given at once, it tells nothing of the line)
+                    if (!replay && track.kind === PICTURE && bytes >= SPEED_BYTES && ms > 0) {
                         self.speeds.push(bytes * 8000 / ms);
                         if (self.speeds.length > SPEEDS) {
                             self.speeds.shift();
@@ -1530,13 +1833,13 @@ export class SabrEngine implements Engine {
                         }
                     }
                     // (the connection's speed for the player's Auto quality, as the guest's engine tells it)
-                    if (track.kind === PICTURE && self.loaded) {
+                    if (!replay && track.kind === PICTURE && self.loaded) {
                         self.loaded(bytes, ms);
                     }
                     // (a start's or a seek's; those asked with little ahead only while a test watches: one every few
                     // seconds for as long as a server paces its answers)
                     if (first || streaming && sabrTried.watch) {
-                        note('sabr streamed', Math.round(read / 1024) + ' KB, ' + reads + ' reads (' + untold + ' no end known) ' + readMs + ' ms' + (stream ? ' (read by the worker, first bytes after ' + stream.first + ' ms, on the page ' + stream.firstPage + ' ms after it was sent, ' + (asked - askedAt) + ' ms after it was asked)' : '') +
+                        note('sabr streamed', Math.round(read / 1024) + ' KB, ' + reads + ' reads (' + untold + ' no end known) ' + readMs + ' ms' + (replay ? ' (fetched ahead)' : stream ? ' (read by the worker, first bytes after ' + stream.first + ' ms, on the page ' + stream.firstPage + ' ms after it was sent, ' + (asked - askedAt) + ' ms after it was asked)' : '') +
                             (parts ? ', in as it came: ' + parts + ' parts, the largest ' + Math.round(largest / 1024) + ' KB' : ''));
                     }
                     if (!taken) {
@@ -1583,7 +1886,7 @@ export class SabrEngine implements Engine {
                         }
                         // (what has come: as the worker tells; under a test's slow server, what that has let through)
                         var loaded = pace ? read : e.loaded;
-                        if (stream && loaded > paceLoaded && now - paceAt >= NEAR_RATE_MS) {
+                        if (stream && !replay && loaded > paceLoaded && now - paceAt >= NEAR_RATE_MS) {
                             slow = (loaded - paceLoaded) * 8000 < (now - paceAt) * track.format.bitrate * NEAR_PACE;
                             paceAt = now;
                             paceLoaded = loaded;
@@ -1643,14 +1946,16 @@ export class SabrEngine implements Engine {
                 }
                 xhr.timeout = TIMEOUT_MS;
                 xhr.onload = function () {
-                    // (any answer: the line is up)
-                    lineAnswered();
+                    // (any answer: the line is up; not one fetched ahead, given now)
+                    if (!replay) {
+                        lineAnswered();
+                    }
                     if (gen !== track.gen || track.xhr !== xhr) {
                         return;
                     }
                     if (xhr.status === 403) {
                         track.ended();
-                        self.onFail('expired');
+                        self.expired('403');
                     } else if (xhr.status < 200 || xhr.status >= 300) {
                         track.ended();
                         self.retry(track);
@@ -1732,6 +2037,10 @@ export class SabrEngine implements Engine {
         // (the server's error; new streams wanted, which the ladder fetches as for expired URLs, its /player request
         // with the server's token; the attestation refused)
         var fault = sabrFault(a, this.sabr);
+        if (fault === 'expired') {
+            this.expired('reload');
+            return;
+        }
         if (fault) {
             this.onFail(fault);
             return;
@@ -1832,15 +2141,18 @@ export class SabrEngine implements Engine {
         if (snapped) {
             var start = h.startMs / 1000;
             var end = (h.startMs + h.durationMs) / 1000;
-            var length = track.format.duration;
-            var last = track.last > 0 && h.num >= track.last || length > 0 && end >= length - LAST_END_S;
+            var last = isLast(track, h.num, h.startMs + h.durationMs);
             if (this.snapPast && this.pending >= 0) {
                 // (a start past a part, not a jump made later in a video that began as one: its lead-in is the
                 // player's to hide, and its first answer's segment is of no use where it lands in the next one, a
                 // whole segment to load before its picture, 25 MB of a 4K one)
                 var pastStart = this.past && this.snapFrom < 0;
                 this.pending = startFrom(h.startMs, h.startMs + h.durationMs, last, this.pending, heavy(track.format), this.snapFrom, pastStart);
-                if (pastStart && this.pending >= end && this.beyond(track, this.pending)) {
+                // (so a start in the middle of a video that was playing (near) landing on the next segment's keyframe:
+                // the one its answer brought let go, the next one asked for. Not so, on the TV 2026-12-18, a codec
+                // picked 0.05 s before a segment's end of a 4K video waited for that whole segment it would not show,
+                // 27 MB, before the one it lands in: the picture 5.1 s later)
+                if (this.snapFrom < 0 && this.pending >= end && this.beyond(track, this.pending)) {
                     return;
                 }
             } else if (this.snapFrom >= 0 && this.pending >= 0 && start <= this.pending && this.pending < end) {
@@ -2599,11 +2911,24 @@ export class SabrEngine implements Engine {
         track.queue = track.queue.filter(function (q) { return q.init || !gone[q.num]; });
     }
 
-    /** Restarts each track that lacks t (s), dropping its data in flight (the others continue) */
+    /** Restarts each track that lacks t (s), dropping its data in flight (the others continue). A track taken over
+     * (takeOver) and sent nothing yet is held from here on to what follows from t, not from where it was taken over
+     * (expect): lacking t, to nothing, what it is sent next being t's; holding t, to go on where its run at t ends
+     * (the buffer handed over may hold two runs: the guest jumped ahead and back). Held to the first place still, a
+     * jump out of the guest's run before the account's server had sent anything (it asks nothing while the guest's
+     * 30 s lie ahead) failed the engine as 'handover', and the player started the video anew there in place of the
+     * jump (the TV, 2026-12-17: a jump 1.5 s after a start) */
     private restart(t: number): void {
+        var self = this;
         this.tracks.forEach(function (track) {
             if (!track.covers(t)) {
                 track.restart();
+                if (track.expect) {
+                    track.expect = null;
+                    self.taking--;
+                }
+            } else if (track.expect) {
+                track.expect = expected(track, t);
             }
         });
         this.ease();

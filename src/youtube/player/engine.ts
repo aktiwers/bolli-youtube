@@ -43,6 +43,10 @@ export interface Engine {
      * false if the formats differ (or the engine does not support it). sabr: the account's streams' new address, for
      * a live stream played by them (live-engine.ts) */
     renew?(video: Format, audio: Format, sabr?: Sabr | null): boolean;
+    /** Its last failure ('expired': its address refused) is asked again by itself after a timed hold, with no new
+     * streams (the ladder's hold on the buffer, ladder.ts holds): SABR's HTTP 403, not its server's asking for a new
+     * /player reply, which the same address only answers alike */
+    asksAgain?(): boolean;
     /** Switches a format in place, about ahead s ahead of the playhead (an engine without: the player restarts);
      * soon: the video as near as the TV allows, the new format's first part fetched before the old one goes; after:
      * the video where what is loaded ends, nothing more of the old format fetched than the segment it is in */
@@ -227,6 +231,9 @@ export interface Skip {
 /** Up to this much is kept ahead of the playhead and behind it (MB per track); behind, also BEHIND_S at most */
 export var AHEAD_MB = 32;
 export var BEHIND_MB = 16;
+/** The signed-in engine's megabytes ahead per track instead of AHEAD_MB (its reasons at sabr-engine.ts READAHEAD_S);
+ * Settings › Speed › Video buffer says by it how much more each choice may hold */
+export var SABR_AHEAD_MB = 48;
 export var BEHIND_S = 20;
 export var MB = 1024 * 1024;
 /** A segment let go half in (its buffer full) has its first part removed from the buffer too where the playhead is
@@ -321,9 +328,30 @@ export var SWITCH_MIN_S = 5.5;
  * 2026-11-25): a start that may pick its keyframe (Engine.near) aims that far on */
 export var SWAP_S = 0.7;
 
+/** A jump to where the picture stands (the line back after a drop: own-player.ts goOnForLine) lands on the keyframe
+ * this little ahead (s) rather than on the one before: on the TV 2026-12-18 a 4K picture stood at 41.1 in a segment of
+ * 34.43-41.2 and went on from 34.48, 6.6 s played twice at each drop (5.3 s in the big run's), where YouTube's web
+ * player goes on where it stood */
+export var NEAR_AHEAD_S = 0.5;
+
 /** Where a jump from from towards to lands: the start (a keyframe, s) nearest to, beyond a second from from on that
- * side, KEYFRAME_IN into it; to itself without one */
+ * side, KEYFRAME_IN into it; to itself without one. A jump to where it is (to === from): the keyframe at most
+ * NEAR_AHEAD_S ahead, else the one at or before it */
 export function jumpTarget(starts: number[], to: number, from: number): number {
+    if (to === from) {
+        var before = -1;
+        var ahead = -1;
+        for (var k = 0; k < starts.length; k++) {
+            var at = starts[k];
+            if (at <= to && at > before) {
+                before = at;
+            } else if (at > to && at - to <= NEAR_AHEAD_S && (ahead < 0 || at < ahead)) {
+                ahead = at;
+            }
+        }
+        var on = ahead >= 0 ? ahead : before;
+        return on < 0 ? to : on + KEYFRAME_IN;
+    }
     var best = -1;
     for (var i = 0; i < starts.length; i++) {
         var s = starts[i];
@@ -651,9 +679,20 @@ export function seekTold(v: HTMLVideoElement, pipe: Pipeline, t: number, length:
     return timer;
 }
 
-/** Seeks v to t (content seconds); returns the timer that nudges the seek on if it is not done after SEEK_STUCK_MS */
+/** Seeks v to t (content seconds); returns the timer that nudges the seek on if it is not done after SEEK_STUCK_MS.
+ * A seek the element did not take (right after it tells another place, and not its length, where a seek past the
+ * length is cut) is made a hair past t. This TV drops a seek to the place its media pipeline was last sent to, also
+ * while the element tells another one (a seek made after that one, still under way): seen 2026-12-17, a video
+ * started anew by the account's streams where the guest's own seek had not landed (its media refused there), the
+ * kept pipeline's seek back to the start between the two: the account's seek to that very place was dropped, the
+ * element stayed at 0 and the start stood 15 s, five of five; written 0.02 s on it was taken at once */
 export function seekNudged(v: HTMLVideoElement, t: number): number {
     seekVideo(v, t);
+    var told = timeOf(v);
+    if (Math.abs(told - t) > OFF_START_S / 2 && !(told >= durationOf(v))) {
+        note('seek', 'to ' + t.toFixed(3) + ' not taken, the element tells ' + told.toFixed(3) + ': made a hair past it');
+        seekVideo(v, t + OFF_START_S);
+    }
     return setTimeout(function () {
         if (v.seeking) {
             seekVideo(v, timeOf(v) + NUDGE_S);

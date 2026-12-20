@@ -17,17 +17,18 @@
 // moves there.
 
 import { fakedCut, fakedRequest } from '../core/fake-net.js';
+import { prefs } from '../api/prefs.js';
 import { Format } from '../api/streams.js';
 import { framesFrom, parseCues, parseSidx, Segment, trackScale } from './containers.js';
-import { AHEAD_MB, aheadPace, anyUpdating, appendRefused, endTogether, BEHIND_S, fullBy, OLD_AGAIN_MS, OLD_FULL, OLD_FULL_WHY, OLD_WAITS, oldWaits, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, HandedPiece, Handover, hopStalled, jumpTarget, KEYFRAME_IN, LET_GO_S, medianSpeed, SWAP_S, SWITCH_MIN_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, seekTold, Skip, skipLanding, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, wholeIn, WINDOW_S, windowFrom } from './engine.js';
+import { AHEAD_MB, aheadPace, anyUpdating, appendRefused, endTogether, BEHIND_S, fullBy, OLD_AGAIN_MS, OLD_FULL, OLD_FULL_WHY, OLD_WAITS, oldWaits, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, HandedPiece, Handover, hopStalled, jumpTarget, KEYFRAME_IN, LET_GO_S, medianSpeed, SWAP_S, SWITCH_MIN_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, seekTold, Skip, skipLanding, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, wholeIn, WINDOW_S, windowFrom, sameFormat } from './engine.js';
 import { bufferedOf, durationOf, pace, rateOf, timeOf, toContent } from './pace.js';
 import { onLost, onNetwork } from './networks.js';
 import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, spoilingFail } from './pipeline.js';
 import { note, ranges } from './play-log.js';
 import { aheadMb, behindMb, bufferedMb, learnRoom, learnRoomForRun, memoryTried, roomGone, triedAppend } from './room.js';
 
-/** Buffer up to this far ahead of the playhead (s; and up to AHEAD_MB per track); BEHIND_S, BEHIND_MB are kept behind
- * it, so a jump back stays buffered */
+/** Buffer up to this far ahead of the playhead (s; and up to AHEAD_MB per track), or further where Settings › Speed ›
+ * Video buffer says (prefs readAhead); BEHIND_S, BEHIND_MB are kept behind it, so a jump back stays buffered */
 var AHEAD = 30;
 /** A buffer full while a seek is on its way, what it lands on refused: what lies behind is removed after this long
  * (ms; trim), as the signed-in engine's (sabr-engine.ts). Nothing else would end the seek: on the TV it stood 23.8 s,
@@ -521,8 +522,10 @@ export class DashEngine implements Engine {
 
     renew(video: Format, audio: Format): boolean {
         var tracks = this.tracks;
+        // (the same file: itag, last change and copy, engine.ts sameFormat; another copy of a sound, Stable volume's or a
+        // dub's, has byte ranges of its own)
         var same = function (track: Track | undefined, f: Format): boolean {
-            return !!track && track.format.itag === f.itag && track.format.lmt === f.lmt;
+            return !!track && sameFormat(track.format, f);
         };
         // Not open yet: the caller starts anew
         if (this.stopped || !same(tracks[0], video) || !same(tracks[1], audio) || !tracks[0].sb) {
@@ -1722,7 +1725,7 @@ export class DashEngine implements Engine {
             return;
         }
         // (how far ahead its loading is: a hole at the playhead does not lift the byte limit)
-        if (!roomAhead(aheadOf(b, now, skips), this.bytesAhead(track, now, skips), this.most || AHEAD * aheadPace(), track.timeNear(track.pos) - now, aheadMb(AHEAD_MB))) {
+        if (!roomAhead(aheadOf(b, now, skips), this.bytesAhead(track, now, skips), this.most || Math.max(AHEAD, prefs().readAhead) * aheadPace(), track.timeNear(track.pos) - now, aheadMb(AHEAD_MB))) {
             return;
         }
         var segment = segments[track.next];

@@ -398,6 +398,8 @@ export interface FeedTexts {
     /** No account to fetch for (the last YouTube session was a guest) */
     noAccount: string;
     failed: string;
+    /** The screen's name, named in the Error log's line of a load that failed (which screen it was) */
+    name?: string;
 }
 
 export class FeedView implements View {
@@ -1694,7 +1696,8 @@ export class FeedView implements View {
             // What the viewer meets: a screen that did not load (an error, kept over a start of the app: someone
             // whose every screen stays empty starts it anew before they look). Rows shown from before that were
             // only not renewed are what the app works around. A mistake of the code's own is told as that
-            dropped('rows', self.stale ? 'a screen\'s rows were not renewed (those shown stay)' : 'a screen did not load', e, self.stale ? 'warn' : 'err');
+            var which = self.texts.name ? ' (' + self.texts.name + ')' : '';
+            dropped('rows', (self.stale ? 'a screen\'s rows were not renewed (those shown stay)' : 'a screen did not load') + which, e, self.stale ? 'warn' : 'err');
             self.loading = false;
             self.settled = true;
             if (self.loader) {

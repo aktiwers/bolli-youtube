@@ -11,10 +11,13 @@
  * for real), media and streams requests with HTTP 503 (YouTube's trouble); '403': the same with HTTP 403 (YouTube
  * refusing this player); 'refuse': YouTube refuses the video's streams to this player, by both methods, as it does
  * for a video only its own player plays; 'bot': YouTube's bot check refuses the guest's streams requests (their
- * /player reply, so the app meets it as it meets the real one: fakedPlayer), the account's and all media real */
-export type FakeMode = '' | 'offline' | 'youtube' | '403' | 'refuse' | 'bot';
+ * /player reply, so the app meets it as it meets the real one: fakedPlayer), the account's and all media real;
+ * 'media403': media requests alone answered HTTP 403, the streams requests real (a media address refused while
+ * /player answers: the renewal in place, own-player.ts renewInPlace, gets new addresses; YouTube's media server
+ * refusing a while, as the big run's F1 did to its web player) */
+export type FakeMode = '' | 'offline' | 'youtube' | '403' | 'refuse' | 'bot' | 'media403';
 
-var MODES = ['offline', 'youtube', '403', 'refuse', 'bot'];
+var MODES = ['offline', 'youtube', '403', 'refuse', 'bot', 'media403'];
 /** A faked request is answered this long after it is sent (ms), as one that fails fast is */
 var FAKE_MS = 300;
 var mode: FakeMode = '';
@@ -45,14 +48,15 @@ export function fakedCut(t: number): XMLHttpRequest | null {
 }
 
 /** A media request in place of a real one (null: none faked, the caller makes its own): it goes nowhere, and FAKE_MS
- * after it is sent gets no answer ('offline': its error) or HTTP 503 or 403 ('youtube', '403': its load), told to its
- * handlers and listeners as an XMLHttpRequest tells them; aborted before, its abort */
+ * after it is sent gets no answer ('offline': its error) or HTTP 503 or 403 ('youtube', '403', 'media403': its load),
+ * told to its handlers and listeners as an XMLHttpRequest tells them; aborted before, its abort */
 export function fakedRequest(): XMLHttpRequest | null {
-    if (mode !== 'offline' && mode !== 'youtube' && mode !== '403') {
-        return null;
-    }
-    return fakeRequest(mode === 'youtube' ? 503 : mode === '403' ? 403 : 0);
+    var status = MEDIA[mode];
+    return status === undefined ? null : fakeRequest(status);
 }
+
+/** What a media request gets in each mode that fakes it (0: no answer) */
+var MEDIA: { [mode: string]: number } = { offline: 0, youtube: 503, '403': 403, media403: 403 };
 
 /** A request that goes nowhere and FAKE_MS after it is sent gets HTTP status (0: no answer, its error) */
 function fakeRequest(status: number): XMLHttpRequest {

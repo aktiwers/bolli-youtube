@@ -518,12 +518,17 @@ html, body { background: #0f0f0f; }
 .by-settings--split > .by-settings-line--middle { left: 818px; }
 /* (beside the middle the right side starts at the columns' top too, so its scrolled choices stop there) */
 .by-settings--split > .by-settings-panel--narrow { left: 819px; top: 128px; height: 592px; }
-.by-settings-item--two { height: 64px; padding-top: 9px; box-sizing: border-box; line-height: normal; }
+/* (as tall as its two lines: a larger text size's rule for .by-settings-item, written later with a height of its own,
+   took this row's height and cut its second line, issue #25; named twice so that rule cannot) */
+.by-settings-item.by-settings-item--two { height: auto; min-height: 64px; padding: 9px 12px; box-sizing: border-box; line-height: normal; }
 .by-settings-name { font-size: 20px; line-height: 26px; }
 .by-settings-value { font-size: 15px; line-height: 20px; color: #aaa; }
-/* (its name alone, set nowhere: in the middle of its row) */
-.by-settings-item--one { padding-top: 19px; }
-.by-settings-middle .by-settings-group { height: 32px; padding: 10px 12px 0; box-sizing: border-box; font-size: 14px; line-height: 22px;
+/* (its name alone, set nowhere: in the middle of its row, which keeps the height of the rows around it: its empty
+   second line still takes its place, the name half that line lower) */
+.by-settings-item--one .by-settings-name { position: relative; top: .5em; }
+.by-settings-item--one .by-settings-value:before { content: "\00a0"; }
+/* (as tall as its line: at a larger text size its line outgrew a height of 32 and its letters' feet were cut) */
+.by-settings-middle .by-settings-group { height: auto; min-height: 32px; padding: 10px 12px 0; box-sizing: border-box; font-size: 14px; line-height: 22px;
                                         letter-spacing: .04em; color: #8a8a8a; }
 .by-settings-panel--narrow .by-settings-body { width: 420px; padding-top: 0; }
 .by-settings-panel--narrow .by-settings-picture { width: 120px; height: 120px; margin-bottom: 14px; }

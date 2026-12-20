@@ -57,7 +57,8 @@ export interface KeyHandler {
 
 var active: KeyHandler | null = null;
 // A held arrow repeats faster than the TV can draw; drop repeats that arrive
-// sooner than this after the last handled one so no backlog builds up.
+// sooner than this after the last handled one so no backlog builds up (a held
+// key's only: a press let go since is the viewer's, however soon after).
 var REPEAT_MS = 80;
 var lastCode = -1;
 var lastTime = 0;
@@ -77,7 +78,11 @@ var keyAt = Date.now();
  * without keyups (its first repeat ~0.4-0.5 s after the press, then ~0.12 s apart on the TV), so a time between them
  * alone cannot tell the first repeat from a press; quick taps pass by what they land on, as a held key does */
 var own = true;
-var OWN_STEP_MS = 250;
+export var OWN_STEP_MS = 250;
+/** Whether it was one of quick taps: let go since the key before (or another key), but within OWN_STEP_MS of it (not a
+ * press of its own then, nor a held key's repeat); the next tap may come up to OWN_STEP_MS on, where a held key's
+ * repeats come ~0.12 s apart (restMs) */
+var tap = false;
 /** What a press of its own lands on is asked for this long after it: right after the frame that moves the focus */
 export var ASK_MS = 40;
 /** The key let go since its last press (a keyup came, or the Android app told a key down as a press) */
@@ -198,6 +203,33 @@ export function ownPress(): boolean {
     return own;
 }
 
+/** Whether the key being handled is a held key's repeat (neither a press of its own nor one of quick taps) */
+export function heldRepeat(): boolean {
+    return !own && !tap;
+}
+
+/** What is left of quick taps' rest after the last of them (ms; 0: the last key was not one of quick taps, or they rest
+ * already): what they stopped on, reached later (a part come), starts once they rest, as it would have */
+export function restLeft(): number {
+    return tap ? Math.max(0, lastTime + OWN_STEP_MS - Date.now()) : 0;
+}
+
+/** How long what the key being handled moved onto waits for the keys to rest before it starts (ms): 0 for a press of
+ * its own (at once), past the gap a next one may come in for one of quick taps (OWN_STEP_MS), held for a held key's
+ * repeat (the screen's own rest) */
+export function restMs(held: number): number {
+    return own ? 0 : tap ? OWN_STEP_MS : held;
+}
+
+/** A key from elsewhere than the remote (a phone's arrows, the pointer's wheel), let go at once: a press of its own or
+ * one of quick taps by its time from the key before, as the remote's, not what the remote's last left */
+export function sendKey(code: number): boolean {
+    released = true;
+    var used = press(code);
+    released = true;
+    return used;
+}
+
 /** When a key last reached the app (ms, as Date.now): screens wait for keys to rest (main.ts), History's reports say
  * how long ago (api/stats.ts, as YouTube's TV app does) */
 export function lastKeyAt(): number {
@@ -215,6 +247,8 @@ function down(code: number): boolean {
         okTimer = setTimeout(function () {
             okHeld = true;
             if (!press(KEY.HOLD)) {
+                // (the same press as OK: of its own, not a tap after the hold's key)
+                lastTime = 0;
                 press(KEY.OK);
             }
         }, HOLD_MS) as unknown as number;
@@ -241,10 +275,14 @@ function up(code: number): boolean {
 /** True when the key was used (a dropped repeat counts as used) */
 function press(code: number): boolean {
     var now = Date.now();
-    if (code === lastCode && now - lastTime < REPEAT_MS) {
+    // (a press let go since kept: on the TV 2026-12-19 a tap held up 0.18 s behind the page's work came 56 ms before the
+    // next one, which was dropped, a step lost)
+    if (!released && code === lastCode && now - lastTime < REPEAT_MS) {
         return true;
     }
-    own = (released || code !== lastCode) && now - lastTime >= OWN_STEP_MS;
+    var fresh = released || code !== lastCode;
+    own = fresh && now - lastTime >= OWN_STEP_MS;
+    tap = fresh && !own;
     released = false;
     lastCode = code;
     lastTime = now;

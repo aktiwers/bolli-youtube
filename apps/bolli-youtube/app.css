@@ -161,7 +161,6 @@
 .by-settings-middle > .by-settings-list { position: absolute; left: 0; right: 0; top: 0; }
 .by-settings-count { float: right; }
 .by-settings-name, .by-settings-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.by-settings-value:empty { display: none; }
 .by-settings-body { position: relative; text-align: center; }
 /* The right side shows the parts of the focused setting's kind: a picture, the steps to link a phone and the TV code;
    empty texts take no room */

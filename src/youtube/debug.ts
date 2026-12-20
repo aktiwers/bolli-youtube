@@ -74,7 +74,8 @@ export function debugHooks(app: DebugApp): void {
     // 'offline' (no answer for media, streams and the line's probe), 'youtube' (media and streams HTTP 503, the probe
     // asked for real), '403' (the same with HTTP 403), 'refuse' (the streams refused as for a video only YouTube's
     // player plays), 'bot' (the guest's streams refused as YouTube's bot check refuses them, the account's real:
-    // tools/tv-bench/lab/bot_check.mjs); '' (or anything else): all real again. Returns the mode set
+    // tools/tv-bench/lab/bot_check.mjs), 'media403' (media HTTP 403, the streams real: a renewal gets new addresses);
+    // '' (or anything else): all real again. Returns the mode set
     debug.fakeNet = fakeNet;
     // fakeCut(s): the guest's media requests for bytes from s seconds into a video on answered HTTP 403 from now on, as
     // a viewer's line was refused past about a minute (core/fake-net.ts; none or -1: all real again). Returns the point
@@ -161,7 +162,7 @@ export function debugHooks(app: DebugApp): void {
         }, function (e) { debug.reply = { error: String(e) }; });
     };
     // sabrTry({name: value}): the signed-in engine's loading tried otherwise (api/sabr.ts sabrTried: watch, slow,
-    // slowAfter, ahead, aheadMb, cut, whole, keepWorker); sabrTry(null): none again.
+    // slowAfter, ahead, aheadMb, cut, whole, keepWorker, noAhead, aheadKeep); sabrTry(null): none again.
     // sabrPolicies: the answers' policies while watched
     debug.sabrTry = function (tried: { [name: string]: number } | null): { [name: string]: number } {
         for (var gone in sabrTried) {

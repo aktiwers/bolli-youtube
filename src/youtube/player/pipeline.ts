@@ -8,7 +8,7 @@
 // failure, nor on webOS TV 2.x (keepPipeline); released when another player needs the TV's decoder or the app goes
 // to the background (releasePipeline). One player video, so one pipeline.
 
-import { oldEngine } from '../core/platform.js';
+import { android, oldEngine } from '../core/platform.js';
 import { unloadVideo } from './video.js';
 import { kindOf, sourceMime } from '../api/streams.js';
 import { note, ranges } from './play-log.js';
@@ -166,6 +166,15 @@ export function seeksNext(): void {
 
 /** A new pipeline on video, once its Media Source opens */
 function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
+    // One kept paused and emptied for a next start whose formats it does not fit (AC-3 after AAC, a codec change) is
+    // told to play as its source is replaced: this TV then lets it go as a playing one, in 0.14-0.26 s in 8 of 18 starts,
+    // not the paused one's ~0.95 s, which held the page's thread and the start's first request with it (2026-12-19,
+    // old against new in turn: the picture 1.77 s after the start against 2.0 s, the median of 18; none later). The
+    // last video moves 1-5 frames as it goes (/proc/lxvo), and its sound may with them: in three rounds at the TV the
+    // owner heard nothing, and muting it gained nothing. Not one still emptying, nor in Android's web view, whose
+    // pipelines were not measured (own-player.ts playOut, the same for a close in HDR)
+    var asPlaying = !!current && kept && !emptying && video.paused && !android();
+    var had = !!current;
     // A source replaced before it opened is let go with its address (else the browser keeps it)
     if (current) {
         URL.revokeObjectURL(current.url);
@@ -216,9 +225,24 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
             resolve(pipe);
         };
         source.addEventListener('sourceopen', opened);
-        // The previous pipeline goes as its source is replaced
+        if (asPlaying) {
+            play(video);
+        }
+        // The previous pipeline goes as its source is replaced (the new one paused by it: the player plays it)
+        var t = Date.now();
         video.src = url;
+        if (had) {
+            note('pipeline let go', (Date.now() - t) + ' ms' + (asPlaying ? ', played first' : ''));
+        }
     });
+}
+
+/** Whether pipe's Media Source has closed under its engine, as after a media error: its buffers are let go, and reading
+ * one throws (on the TV, 2026-12-06: 16 uncaught from the live engine's trim in 8 s). The error is the element's to
+ * tell; each entry into an engine from outside returns on this. (dash.ts, sabr-engine.ts and live-engine.ts have a
+ * copy of their own each: closed) */
+export function sourceClosed(pipe: Pipeline | null): boolean {
+    return !!pipe && pipe.source.readyState === 'closed';
 }
 
 /** Sets the video's duration (s) for the engine playing on pipe, and keeps it (throws as MediaSource.duration does) */

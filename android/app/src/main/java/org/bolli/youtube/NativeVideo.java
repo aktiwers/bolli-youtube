@@ -254,6 +254,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     @Override
     public synchronized void destroy() {
         gone = true;
+        // (a call of the page's that comes after this, the web view not yet destroyed, finds no load: halt and
+        // every call for the video loaded leave the released player alone; a load is not begun: begin)
+        load = 0;
         main.removeCallbacksAndMessages(null);
         if (player != null) {
             player.release();
@@ -638,6 +641,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
 
     /** A load of the page's (native.ts: VideoShell.load) */
     private void begin(String json) {
+        if (gone) {
+            return;
+        }
         JSONObject o;
         try {
             o = new JSONObject(json);

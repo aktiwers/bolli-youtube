@@ -22,6 +22,7 @@ export { firstStreams };
 import { channelPicture } from '../api/watch.js';
 import { prefetchHeads } from './dash.js';
 import { prefetchDrm } from './drm-engine.js';
+import { aheadFirst } from './sabr-engine.js';
 import { prefetchLive } from './live-engine.js';
 import { nativePlays, startOf, startsPaced } from './own-player.js';
 
@@ -47,7 +48,7 @@ export function preloadVideo(id: string, t: number, channel: string, kept?: bool
         }, function () { return undefined; });
     }
     // With the SponsorBlock segments (kept for the start), so the heads are for where it starts (past an intro)
-    startOf(firstStreams(id), id, t).then(function (start) {
+    startOf(firstStreams(id, t), id, t).then(function (start) {
         var s = start.streams;
         var f = start.formats;
         // SABR streams need no heads: the streams and the player script are ready; a live stream its first segments
@@ -65,14 +66,30 @@ export function preloadVideo(id: string, t: number, channel: string, kept?: bool
             prefetchDrm(f.video, f.audio, s, function () { return kept || asked === latest; }, start.t, start.t !== t);
         } else if (!s.sabr) {
             prefetchHeads(f.video, f.audio, start.t);
+        } else if (signless && kept) {
+            // (a Short next in the Shorts screen, its Short before it playing: its start's first answer, as YouTube's web
+            // player loads the next Short's)
+            aheadFirst(s.sabr, f.video, f.audio, start.t);
         }
     }, function () { return undefined; });
 }
 
-/** OK going down on the video's tile (its release starts it): its streams and skip segments asked now, so the start
- * finds them on their way (both kept for it) */
-export function startSoon(id: string): void {
-    firstStreams(id).then(null, function () { return undefined; });
+/** The first SABR answer alone of video id's start at t (s), preloaded already (preloadVideo), near an end that plays it
+ * at once (own-player.ts nearEnd); not cancelled by a key press. A live, protected or non-SABR start has none */
+export function preloadFirst(id: string, t: number, signless: boolean): void {
+    startOf(firstStreams(id, t), id, t).then(function (start) {
+        var s = start.streams;
+        var f = start.formats;
+        if (f && s.sabr && !s.live && !s.drm && !nativePlays(s) && startsPaced(id, s, signless)) {
+            aheadFirst(s.sabr, f.video, f.audio, start.t);
+        }
+    }, function () { return undefined; });
+}
+
+/** OK going down on the video's tile (its release starts it, at: s): its streams and skip segments asked now, so the
+ * start finds them on their way (both kept for it) */
+export function startSoon(id: string, at: number): void {
+    firstStreams(id, at).then(null, function () { return undefined; });
     segments(id, prefs().skip);
 }
 

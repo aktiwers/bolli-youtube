@@ -290,17 +290,6 @@ export function releaseImages(root: HTMLElement, keep?: Element[]): void {
     }
 }
 
-/** The images under root that are on screen now and have a source */
-export function imagesInSight(root: HTMLElement): Element[] {
-    return [].filter.call(root.getElementsByTagName('img'), function (img: HTMLImageElement) {
-        if (!img.getAttribute('src')) {
-            return false;
-        }
-        var r = layoutBox(img);
-        return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < LAYOUT_WIDTH && r.top < LAYOUT_HEIGHT;
-    });
-}
-
 export function restoreImages(root: HTMLElement): void {
     var imgs = root.querySelectorAll('img[data-src]');
     for (var i = 0; i < imgs.length; i++) {

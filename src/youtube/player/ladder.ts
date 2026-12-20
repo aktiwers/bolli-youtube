@@ -24,6 +24,8 @@ export interface Tries {
     retries: number;
     youtubeAt: number;
     renewing: boolean;
+    /** When a refusal was last left to the engine's hold on the buffer (holds; 0: never) */
+    heldAt: number;
     switched: boolean;
     kinds: { [kind: string]: boolean };
     unstarted: { [kind: string]: boolean };
@@ -47,13 +49,22 @@ export interface Tries {
     handedOver: boolean;
     /** The decoder or the pipeline failed in it ('media'): its pipeline is not handed over (handsOverInPlace) */
     mediaFailed: boolean;
+    /** A guest's live stream's media was refused in it (own-player.ts: api/streams.ts guestLivePlayed) */
+    liveRefused: boolean;
+    /** Its picture moved as a live stream's (own-player.ts liveEnded: a start anew that finds nothing of it is its end) */
+    livePlayed: boolean;
+    /** When a live stream's stand that outlasted its asks was last handed to the ladder in it (ms; 0: never): another
+     * within RENEW_AGAIN_MS, the start it brought not having played a good while first, gives up (own-player.ts failed:
+     * not tries without end, the steady reset of its retries notwithstanding, a live picture counting as moving while
+     * its head stands) */
+    standsHandedAt: number;
     /** It is the player's own try once more before giving up for the decoder on webOS 1-2 (own-player.ts againSoon):
      * none again until the picture has played on a good while */
     again: boolean;
 }
 
 export function noTries(): Tries {
-    return { renewedAt: 0, inPlaceAt: 0, lostRenewals: 0, lostTriedAt: 0, retries: 0, youtubeAt: 0, quickAgain: false, refusedAt: -1, refusedUrls: 0, jumped: false, from: -1, handedOver: false, mediaFailed: false, again: false, renewing: false, switched: false, kinds: {}, unstarted: {}, roomAt: -1, roomTried: false, roomPlayed: 0 };
+    return { heldAt: 0, renewedAt: 0, inPlaceAt: 0, lostRenewals: 0, lostTriedAt: 0, retries: 0, youtubeAt: 0, quickAgain: false, refusedAt: -1, refusedUrls: 0, jumped: false, from: -1, handedOver: false, mediaFailed: false, liveRefused: false, livePlayed: false, standsHandedAt: 0, again: false, renewing: false, switched: false, kinds: {}, unstarted: {}, roomAt: -1, roomTried: false, roomPlayed: 0 };
 }
 
 /** Tries a start may take for a lost line alone (within againMs of the last renewal): beyond them a line that keeps
@@ -241,10 +252,20 @@ export interface Failing {
     /** The guest's media refused where this TV's line is known to be refused (api/streams.ts guestCutAt), on a line
      * that answers: new URLs would be refused there alike */
     cut?: boolean;
+    /** The engine asks a refused address again by itself (SABR's, after its timed hold: sabr-engine.ts
+     * EXPIRED_WAIT_MS), with at least HOLD_AHEAD_S buffered ahead: the picture plays on until it does */
+    holds?: boolean;
 }
 
+/** Buffered ahead (s) for a refusal soon after a renewal to be asked again by the engine itself before the ladder
+ * steps down: the engine's hold (5 s) and its request, with the step down's own start still ahead of a stall */
+export var HOLD_AHEAD_S = 10;
+/** A hold is told in the play log after this long without one (ms): not at each 5 s refusal while it lasts */
+export var HOLD_TOLD_MS = 30000;
+
 /** The fallback ladder for a failure (why): expired URLs are renewed in place, once, else from the same position via
- * the method that played, as is a playback that keeps stalling ('stalled': new streams, a new engine) and a picture
+ * the method that played (refused again before another renewal is due, an engine that asks again by itself with the
+ * buffer playing on is left to (holds)), as is a playback that keeps stalling ('stalled': new streams, a new engine) and a picture
  * frozen with media buffered ('frozen'), again only RENEW_AGAIN_MS after the last or after a lost line (renewal); the
  * network giving no answer after a lost line is renewed the same way (the other method has no line either; the new
  * start waits for it).
@@ -283,6 +304,12 @@ export function nextStep(why: string, f: Failing): Step {
     var renew = (expired || why === 'stalled' || why === 'frozen') && f.renewDue || why === 'network' && f.lostDue;
     if (renew) {
         return expired && f.inPlace ? 'renewInPlace' : 'renew';
+    }
+    // (refused again soon after a renewal, the buffer playing on: asked again by the engine while it lasts, as
+    // YouTube's web player under 403 for 25 s asked the same address again and played on from its buffer, the big
+    // run's F1; the other way only once it runs low)
+    if (expired && f.holds) {
+        return 'wait';
     }
     if (of === 'cannot play') {
         return REFUSED.indexOf(why) < 0 && f.codec ? 'codec' : f.switchable ? 'switch' : 'giveUp';

@@ -14,7 +14,7 @@ import { afterFrame, atLoad, atShown, fadeInImages, h, isStandingBy, LAYOUT_HEIG
 import { lunaAsk } from './core/luna.js';
 import { screenAgain, signedAhead, takeScreenHdr } from './api/streams.js';
 import { language, rightToLeftRules, setLanguage, tr } from './core/i18n.js';
-import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, ownPress, setActive, setHoldOk } from './core/keys.js';
+import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, ownPress, sendKey, setActive, setHoldOk } from './core/keys.js';
 import { initPerf, mark, noteKey } from './core/perf.js';
 import { readRest } from './core/rest.js';
 import { dropped, watchScripts } from './core/problems.js';
@@ -28,7 +28,7 @@ import { PROBLEM, toast, toastDark } from './ui/toast.js';
 import { screenIsOff, screenKey, screenLayer, screenOff, screenWake } from './ui/screen-off.js';
 import { googleOf, keptProfiles, ownChannel, Profile, profiles, signOut } from './api/accounts.js';
 import { saveAvatars } from './api/avatars.js';
-import { Channel, channelAhead, isChannel, isShortsTab, keptChannel } from './api/channel.js';
+import { Channel, channelAhead, channelHandle, isChannel, isShortsTab, keptChannel } from './api/channel.js';
 import { dearrowFetch, dearrowOn, saveDearrow, Wanted } from './api/dearrow.js';
 import { allVideos, first, get, home, keepable, keptPage, listNext, OLD_MS, page, Page, pageAhead as fetchPageAhead, PageButton, PlaylistInfo, Rows, searchAhead as fetchSearchAhead, sized, SubChannel, subscriptions, tabAhead, tapAhead, text, toastOf, Video } from './api/feed.js';
 import { freshGuideNames, guideNames } from './api/guide.js';
@@ -43,18 +43,18 @@ import { forgetRecentSearches } from './api/suggest.js';
 import { canInstall, installAway, installUpdate, offered, onUpdate, updateOut, updateState, updating } from './api/update.js';
 import { checkAgain, checkVersion } from './api/version-check.js';
 import { bindable, passShortcutKeys, PLAYER, releaseKeys, runsOver, SCREENS, shortcutAt } from './api/shortcuts.js';
-import { forgetSaves, run, Subscribe, watchInfo } from './api/watch.js';
+import { forgetSaves, restOn, run, Subscribe, watchInfo } from './api/watch.js';
 import { forgetRows, keepRows, keptFor, keptRows } from './api/kept-rows.js';
 import { account, guestChosen, Identity, isBrand, lastAccount, NO_TOKEN, onAccountChange, useGuest, useIdentity } from './api/youtube.js';
 import { forgetHistorySettings } from './api/account-settings.js';
-import { aiDue, aiWhy, keepCount, setAiChannel, watchList } from './api/aislist.js';
+import { aiDue, aiWhy, keepCount, reportAi, setAiChannel, watchList } from './api/aislist.js';
 import { channelOf, FilterScreen, hidesChannels, manyChannels, toggleFilters, toggleShorts } from './api/filters.js';
-import { ListQueue } from './player/list-queue.js';
+import { ListQueue, mixQueue } from './player/list-queue.js';
 import { OwnPlayer } from './player/own-player.js';
 import { cardOf, cardsLeft, cardsShown, hasHomeCards } from './api/home-cards.js';
 import { addRow, hasHomeRows, homeFrom, isRow, LATER, removeRow, rowPage, rowsAnew, rowsDue } from './api/home-rows.js';
 import { forgetPages, openPages } from './api/page-store.js';
-import { cancelPreload, firstStreams, preloadVideo, startSoon } from './player/preload.js';
+import { cancelPreload, firstStreams, preloadFirst, preloadVideo, startSoon } from './player/preload.js';
 import { TilePreview } from './player/preview.js';
 import { TvApp } from './player/tv-app.js';
 import { apply, askToClear, flipSubscription } from './ui/account.js';
@@ -313,7 +313,7 @@ function feedSection(id: string, load: () => Promise<Rows>, name: string, empty:
 }
 
 function feedTexts(name: string, empty: string): FeedTexts {
-    return { empty: empty, noAccount: NO_ACCOUNT, failed: tr('Could not load {1}. Press OK to try again.', name) };
+    return { empty: empty, noAccount: NO_ACCOUNT, failed: tr('Could not load {1}. Press OK to try again.', name), name: name };
 }
 
 /** Page options: full screen with a back arrow when the theme wants it, page buttons, fade-in as rows arrive. A page
@@ -1272,7 +1272,9 @@ function pageView(p: Page, known?: KnownChannel): Screen {
     var texts = {
         empty: tr('Nothing here yet.'),
         noAccount: NO_ACCOUNT,
-        failed: tr('Could not load this page. Press OK to try again.')
+        failed: tr('Could not load this page. Press OK to try again.'),
+        // (which page, for the Error log: its id is YouTube's public one; with its parameters or not)
+        name: 'page ' + p.browseId + (p.params ? ' with parameters' : '')
     };
     if (isChannel(p)) {
         return new ChannelView(p, texts, openTile, openPage, openSearch, known, function (c: Channel) {
@@ -2130,7 +2132,8 @@ function play(video: Video): void {
     if (bolli) {
         // A video closed a moment ago (e.g. Back by mistake) resumes as it was, with its play list if any (not from the
         // start)
-        var queue = video.list ? new ListQueue(video.list, video.id, video.repeat) : null;
+        // (a Mix tile: its songs as they come, issue #25 bug 7)
+        var queue = video.list ? new ListQueue(video.list, video.id, video.repeat) : video.mix ? mixQueue(video, video.mix) : null;
         if (queue && video.playlist) {
             followList(queue, video.playlist);
         }
@@ -2304,7 +2307,7 @@ function preloadFocused(): void {
         if (p.preload) {
             readyFocused(true);
             if (!own.readyFor(video.id)) {
-                preloadVideo(video.id, aheadAt(video), video.channel);
+                preloadTile(video);
             }
         }
         // A preview, not of the video just closed (OK resumes it), nor of the one a playlist's frame plays on
@@ -2332,7 +2335,14 @@ function firstAhead(): void {
     if (!tile || tile.page || tile.movie || !prefs().preload || own.busy || tv.busy || tv.warming || document.hidden) {
         return;
     }
-    preloadVideo(tile.id, aheadAt(tile), tile.channel);
+    preloadTile(tile);
+}
+
+/** A tile's video loaded ahead (player/preload.ts): a Mix tile's first song's details asked with the mix named, as its
+ * start asks them, not once without it at the rest and again at the start */
+function preloadTile(video: Video): void {
+    restOn(video.id, video.mix || '');
+    preloadVideo(video.id, aheadAt(video), video.channel);
 }
 
 /** A press of its own onto a tile: what OK there needs asked for now (kept: a later rest, the build and the start find
@@ -2352,7 +2362,7 @@ function askFocused(): void {
             pageAhead(page);
         }
     } else if (!tile.movie && !tile.live && !tv.ready && !own.readyFor(tile.id) && own.leftId !== tile.id) {
-        firstStreams(tile.id).then(null, function () { return undefined; });
+        firstStreams(tile.id, aheadAt(tile)).then(null, function () { return undefined; });
     }
 }
 
@@ -2390,7 +2400,8 @@ function readyFocused(late: boolean): void {
         return;
     }
     var id = video.id;
-    own.ready(id, aheadAt(video), function () { return firstStreams(id); }, function () {
+    var at = aheadAt(video);
+    own.ready(id, at, function () { return firstStreams(id, at); }, function () {
         var now = tileUnder();
         return !!now && now.id === id;
     });
@@ -2534,7 +2545,9 @@ function hideChannel(name: string, on: Screen, screen: FilterScreen | ''): void 
 
 /** A tile menu's AiSList line (Settings › Add-ons › AiSList on, the tile's channel known): a channel counted as made
  * with AI is always shown from then on (Settings' Always shown), another one is marked as an AI channel (Your AI
- * channels: as AiSList's blocklist); the screen in front drawn again through it */
+ * channels: as AiSList's blocklist) and, unless the viewer turned that off, reported to AiSList's reviewers once the
+ * frame without the menu is drawn (api/aislist.ts reportAi; a toast says whether it went); the screen in front drawn
+ * again through it */
 function aiItem(video: Video, on: Screen): { name: string; listed: boolean; act: () => void } | undefined {
     var p = prefs();
     var name = channelOf(video);
@@ -2551,6 +2564,17 @@ function aiItem(video: Video, on: Screen): { name: string; listed: boolean; act:
             tr('{1} is marked as an AI channel (Settings › Add-ons › AiSList)', name), 'check');
         if (on.refilter) {
             on.refilter();
+        }
+        if (!listed) {
+            afterFrame(function () {
+                reportAi(video.id, function () { return channelHandle(video, name); }).then(function (r) {
+                    if (r === 'sent') {
+                        toast(tr('{1} is marked as an AI channel and sent to AiSList for review', name), 'check');
+                    } else if (r === 'failed') {
+                        toast(tr('AiSList did not get {1}: it stays your own AI channel', name), undefined, PROBLEM);
+                    }
+                });
+            });
         }
     } };
 }
@@ -3116,7 +3140,7 @@ document.addEventListener('visibilitychange', function () {
 // The Magic Remote's pointer as YouTube's app takes it (core/pointer.ts); Android's mouse input is only swallowed
 ignorePointer();
 if (!android()) {
-    initPointer(pressKey, pointerLayer, updateMenu);
+    initPointer(sendKey, pointerLayer, updateMenu);
 }
 fadeInImages();
 // A failed image leaves its dark frame instead of the broken-image icon
@@ -3178,7 +3202,7 @@ function pressTile(video: Video): void {
         }
     }
     if (prefs().preload && !video.movie) {
-        startSoon(video.id);
+        startSoon(video.id, aheadAt(video));
         // (and the video itself loaded paused and hidden, as on a tile that rested: the start at the release takes
         // it over, its first requests out for as long as the key was down; a hold's menu leaves it as a rest does.
         // After the frame that shows the tile pressed)
@@ -3357,7 +3381,7 @@ document.addEventListener('visibilitychange', function () {
     }
 });
 // Casting from a phone plays in the app's player (cast.ts); the pairing code comes with a launch or relaunch
-var cast = new Cast(own, pressKey, castPlay);
+var cast = new Cast(own, sendKey, castPlay);
 
 /** Plays a cast video in the app's player over whatever shows, bringing the app to the front. A video already handed
  * to YouTube's player stays there (the app's player could not play it, and the phone resends it when told nothing
@@ -3478,9 +3502,14 @@ own.onWatched = function (id, progress, t) {
 /** The video the viewer chose to play in YouTube's player after the app's player offered it ('' if none, or once
  * released) */
 var handedOver = '';
-// Near the end, prefetch the next video (Up next or queue): streams, headers and SponsorBlock segments
-own.onAhead = function (video, kept) {
-    preloadVideo(video.id, video.start || 0, video.channel, kept, !!video.short);
+// Near the end, prefetch the next video (Up next or queue): streams, headers and SponsorBlock segments; first: its
+// start's first SABR answer
+own.onAhead = function (video, kept, first) {
+    if (first) {
+        preloadFirst(video.id, video.start || 0, !!video.short);
+    } else {
+        preloadVideo(video.id, video.start || 0, video.channel, kept, !!video.short);
+    }
 };
 // The Shorts screen left by Back or Left: from the sidebar's entry, or by Left, back to the sidebar (the player's close
 // then draws it)

@@ -80,6 +80,9 @@ export interface Video {
      * Repeat) */
     list?: string[];
     repeat?: boolean;
+    /** A Mix tile's list (its id, "RD…"): played, the mix's songs are its queue, each song's details asked with the
+     * list and bringing the twenty from it (player/list-queue.ts mixQueue) */
+    mix?: string;
     /** Played from a playlist's page: the playlist (the player shows it: player/list-panel.ts, the watch page's row) */
     playlist?: PlaylistInfo;
     /** A YouTube Movies film (to buy or rent, or bought): only YouTube's own player plays it */
@@ -288,6 +291,11 @@ export function keptPage(p: Page, renew?: boolean): Promise<Rows> {
         keeper.drop(pageKey(p));
     }
     return keeper.getJson(pageKey(p), function () { return pageJson(p); });
+}
+
+/** Page p's kept reply's number (the same while that reply is kept; 0: none), marked as used now (Keeper.touch) */
+export function keptReply(p: Page): number {
+    return keepable(p) ? keeperOf(p).touch(pageKey(p)) : 0;
 }
 
 /** Whether page p's reply is kept or on its way (asking for it now is no request) */
@@ -791,6 +799,18 @@ function shelfTitle(shelf: any): string {
 }
 
 /** A page a command opens (null: it opens none) */
+/** A channel's handle in YouTube's address for its page ("/@name"; '' none or another kind; one malformed as it is) */
+export function handleOf(url: any): string {
+    if (typeof url !== 'string' || !/^\/@/.test(url)) {
+        return '';
+    }
+    try {
+        return decodeURIComponent(url.slice(1));
+    } catch (e) {
+        return url.slice(1);
+    }
+}
+
 export function pageOf(command: any): Page | null {
     var browse = get(command, 'browseEndpoint');
     return browse && browse.browseId ? (browse.params ? { browseId: browse.browseId, params: browse.params } : { browseId: browse.browseId }) : null;
@@ -1196,6 +1216,10 @@ function fromLockup(lockup: any): Video | null {
         found.length = 'Mix';
         found.labelIcon = 'mix';
         found.stack = STACK;
+        // (its list, which the tile played as its first song alone: issue #25, bug 7)
+        if (typeof watch.playlistId === 'string' && watch.playlistId) {
+            found.mix = watch.playlistId;
+        }
         // The mix's own picture, not its first video's
         found.image = picture(get(thumb, 'image'));
     }

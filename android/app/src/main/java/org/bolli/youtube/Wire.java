@@ -374,11 +374,21 @@ final class Wire {
     static final class Live {
         final int head;
         final long headMs;
+        /** Where what the server serves of the stream starts and where a player's time in it ends (its seekable
+         * window's start and end, ms; -1: not told) */
+        final double fromMs;
+        final double toMs;
 
         Live(byte[] part) {
             Fields f = new Fields(part);
             head = (int) f.num(3);
             headMs = f.num(4);
+            // (min_seekable_time's ticks at its timescale: a stream with no rewind serves from two segments behind
+            // the head on, whatever its formats' window says; the page's api/sabr.ts)
+            long scale = f.num(13);
+            fromMs = scale > 0 ? f.num(12) * 1000.0 / scale : -1;
+            long toScale = f.num(15);
+            toMs = toScale > 0 ? f.num(14) * 1000.0 / toScale : -1;
         }
     }
 

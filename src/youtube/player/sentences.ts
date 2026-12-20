@@ -13,7 +13,8 @@
 // text, start and end the same for three of YouTube's files and 20,000 made-up ones; what it made of 47 is kept in
 // tests/fixtures/sentences-electric-eel.json). Where this differs from Electric Eel, it says so (marked "Not as in
 // Electric Eel"). The largest difference is kept apart from the port, after it: what a job hands over is smoothed
-// for the screen (shownOf: no sentence flashes by, none blinks away just before the next), sentencesOf is not.
+// for the screen (shownOf: no sentence flashes by, none blinks away just before the next, and a line without word
+// times does not stay through the pause its cue lasts into: SAID_CHAR_US), sentencesOf is not.
 //
 // The text is put back together first: YouTube's automatic captions show each line twice (as the bottom line, then as
 // the top one above the next), and overlapping cues show together. The words of automatic captions carry their own
@@ -118,11 +119,14 @@ interface Piece {
     end: number;
 }
 
-/** The sentences (times in microseconds): each from its start to its end, none at once */
+/** The sentences (times in microseconds): each from its start to its end, none at once. heldTo: until when each
+ * stays on the screen where that is before its end (a line that outlasts its own words, SAID_CHAR_US; not Electric
+ * Eel's, so beside its ends and not in them; none: the ends) */
 export interface Timeline {
     starts: number[];
     ends: number[];
     texts: string[];
+    heldTo?: number[];
 }
 
 /** Smoothed for the screen. Not as in Electric Eel, which shows every sentence for its own time and nothing between
@@ -134,6 +138,16 @@ export interface Timeline {
  * under 0.4 s and one under 0.7 s (a pause follows it), 140 of 1826 are joined */
 var SHOWN_MIN_US = 700000;
 var GAP_MIN_US = 400000;
+/** How long a character of a line without word times takes to say at the most (wide ones twice; a line's first
+ * MAX_WORD_US at least): such a line's cue tells how long it shows, not how long it is said, and YouTube lets one last
+ * through the pause after it (a word alone in automatic captions, every line of captions that came without word
+ * times). Not as in Electric Eel, where a sentence stays until its last line's cue ends (10 s at most) and 1.5 s
+ * more: "No." 11.5 s through a silence (a viewer's report, pull request 35, 2026-12-16). 6 characters a second is
+ * under half of how fast anyone talks (four real files, 2026-12-17: the sentences show at 15 to 17 characters a second
+ * in the middle, a tenth of them under 9 to 10), so only a line that outlasts its own words ends sooner: of 205
+ * sentences of written subtitles 3 (two of them "♪♪"), of 1216 of a talk's without word times 13 ("king of three oh
+ * man" 4.7 s where it was 11.5), of 1826 of a talk's with them 2 */
+var SAID_CHAR_US = 160000;
 /** A file this short is made whole at once (characters: a minute or two of automatic captions, some 0.05 s of the
  * TV's worker, 2026-12-16: 2 to 5 ms a thousand characters); of a longer one the part around where the video plays is
  * made first */
@@ -530,9 +544,9 @@ function made(shown: Smoothed | null, whole: boolean): Made | null {
 }
 
 /** When sentence i of t stops showing: at the next one's start where less than GAP_MIN_US would show nothing between
- * them, else at its own end */
+ * them, else at its own end, or where a line that outlasts its own words is taken to be said (heldTo) */
 function shownEnd(t: Timeline, i: number): number {
-    var end = t.ends[i];
+    var end = t.heldTo ? t.heldTo[i] : t.ends[i];
     if (i + 1 < t.starts.length) {
         var gap = t.starts[i + 1] - end;
         if (gap > 0 && gap < GAP_MIN_US) {
@@ -645,6 +659,7 @@ class Build {
     private firstParts: number[] = [];
     private startsUs: number[] = [];
     private endsUs: number[] = [];
+    private heldTo: number[] = [];
     private texts: string[] = [];
 
     /** lines from at (the line after the header, or a cue's first) to stop, sentences cut at maxChars. like: of a part
@@ -1003,14 +1018,19 @@ class Build {
                 endUs = Math.min(endUs, startsUs[i + 1]);
             }
             // The next one starts later, so there's room
-            this.endsUs.push(Math.max(endUs, startsUs[i] + 1));
+            var end = Math.max(endUs, startsUs[i] + 1);
+            this.endsUs.push(end);
             this.texts.push(b.text.substring(sentence[0], sentence[1]));
+            // (only one up longer than a word's most and the time it stays after can outlast its words: no other's
+            // characters are counted; and never under that long, saidByUs)
+            this.heldTo.push(end - startsUs[i] > MAX_WORD_US + LINGER_US ?
+                Math.min(end, b.saidByUs(sentence[0], sentence[1] - 1, startsUs[i], i + 1 < count ? sentences[i + 1][0] : -1) + LINGER_US) : end);
         }
         this.at = stop;
         if (stop < count) {
             return;
         }
-        this.result = count ? { starts: startsUs, ends: this.endsUs, texts: this.texts } : null;
+        this.result = count ? { starts: startsUs, ends: this.endsUs, texts: this.texts, heldTo: this.heldTo } : null;
         this.stage = 9;
     }
 }
@@ -1770,5 +1790,22 @@ class Builder {
             return Math.max(wordStartUs, Math.min(nextWordStartUs, wordStartUs + MAX_WORD_US));
         }
         return timeAt(piece, inPiece + 1);
+    }
+
+    /** By when the text from first to the position (inclusive: a sentence, started at startUs) is taken to be said at
+     * the latest, where the line it ends in has no word times: from where the sentence's part of that line starts,
+     * SAID_CHAR_US for each of its characters there, a word's most at least. Its lines before that one are said as
+     * their cues tell (the sentence never goes while its last line is still to come). Infinity: the line's words have
+     * their times, or the next sentence (it starts at next; -1: none) starts in the same line, where this one goes on
+     * to it as the line's time tells (nothing shown between two sentences of one line). Not as in Electric Eel
+     * (SAID_CHAR_US) */
+    saidByUs(first: number, position: number, startUs: number, next: number): number {
+        var index = this.pieceAt(position);
+        var piece = this.pieces[index];
+        if (piece.wordStarts.length || next >= 0 && this.pieceAt(next) === index) {
+            return Infinity;
+        }
+        var said = shownChars(this.text.substring(Math.max(first, this.offsets[index]), position + 1)) * SAID_CHAR_US;
+        return Math.max(startUs, piece.start) + Math.max(MAX_WORD_US, said);
     }
 }
