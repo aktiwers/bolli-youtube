@@ -1517,20 +1517,19 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             // (the Android app where it has its own video layer: src/youtube/android/native.ts)
             pref(tr('Android\'s video player'), tr('How videos are shown on this device'), pic('send_feedback'), 'nativePlayer',
                 onOff(tr('on a layer of their own, as YouTube\'s app shows them: smooth in 4K and at 60 fps'), tr('in the page, as before: 4K and 60 fps may stutter on most TVs')))
-        ] : (android() ? [] : [
+        ] : android() ? [] : [
             // (LG TVs: their engine waits 3 s after every jump unless the video seems to end soon; Android has no such wait)
             pref(tr('Quick jumps'), tr('Jumping in a video in Bolli\'s player'), pic('send_feedback'), 'quickJumps',
                 onOff(tr('the picture comes in about half a second (what was loaded further ahead is loaded again)'), tr('the picture comes after about two seconds')))
         ]).concat([
-            // (issue #36: a bigger buffer, wherever the page's engines play: not with Android's own video layer, which
-            // loads as its shell does, native.ts READAHEAD_S. The most more a choice holds: the signed-in engine holds no
-            // more than SABR_AHEAD_MB of a track ahead, so a video of the rate that fills that in the longer time holds
-            // most more)
+            // (issue #36: a bigger buffer, wherever Bolli's player plays: the page's engines, and Android's own video
+            // layer, which is handed it with each load (native.ts). The most more a choice holds: the signed-in engine
+            // holds no more than SABR_AHEAD_MB of a track ahead, so a video of the rate that fills that in the longer
+            // time holds most more; Android's layer no more than its own 64 MB in all, Loading.java MOST_BYTES)
             pref(tr('Video buffer'), tr('How far ahead Bolli\'s player loads a video. The higher, the more memory it takes'), pic('send_feedback'), 'readAhead',
                 READ_AHEADS.map(function (seconds, i) {
                     return { value: seconds, name: tr('{1} s', seconds), note: i ? tr('up to about {1} MB more memory while a video plays', Math.round(SABR_AHEAD_MB * (1 - READ_AHEADS[0] / seconds))) : tr('the least memory') };
-                }))
-        ])).concat([
+                })),
             pref(tr('Start picture'), tr('What shows behind the loading spinner while a video starts in Bolli\'s player, until it moves'), pic('reset_app'), 'startPicture', [
                 { value: 'tile', name: tr('The tile\'s picture'), note: tr('sharp, at once; it melts into the video once that moves') },
                 { value: 'frame', name: tr('The frame it starts on'), note: tr('the very picture it opens with, blurry: from YouTube\'s seek previews') },

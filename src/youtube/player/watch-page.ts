@@ -3,8 +3,8 @@
 // (channel, description, subscribe, previous / play-pause / next, volume, like, dislike, comments, save, subtitles,
 // settings); below them the related videos (api/watch.ts), three per row, entered with Down, after the playlist the
 // video plays from as a row of its own, at the video playing (Settings › Playlist in the player: the watch page's
-// first row; or a Playlist button beside Next opens it at the side: player/list-panel.ts). Related tiles are
-// built as soon as the details arrive and kept while hidden, so Down shows them at once. Lists open in the side
+// first row; or a Playlist button beside Next opens it at the side: player/list-panel.ts). The page is drawn a
+// while into the video (ready) or as it opens, and kept while hidden. Lists open in the side
 // panel (ui/side-panel.ts), the comments over the video as YouTube's (comments-view.ts). Up from the buttons
 // focuses the bar (Left/Right jump); OK on the speaker opens the Sound panel over it: the player's volume as its
 // bottom line, over it Voice boost, Stable volume and the audio codec (Up/Down to a line, Left/Right change it, OK
@@ -187,7 +187,8 @@ export class WatchPage {
     /** The playlist the video plays from (null: none), and where the video is in its row (-1: no row) */
     private playlist: PlaylistInfo | null = null;
     private listAt = -1;
-    /** Settings › Playlist in the player as the rows were built (changed in the player's settings: built again) */
+    /** Settings › Playlist in the player as the rows were built (changed in the player's settings: built again; '': to be
+     * built, by ready) */
     private rowsFor = '';
     /** The video it is for ('' none yet; set a turn after a start: setVideo) */
     id = '';
@@ -500,9 +501,10 @@ export class WatchPage {
         return this.info;
     }
 
-    /** The video's details arrived (null: failed): builds the related tiles and fetches their pictures, even while
-     * the page is hidden */
-    setInfo(info: WatchInfo | null): void {
+    /** The video's details arrived (null: failed): the line on the player's bar, and the page: its buttons, the related
+     * tiles and their pictures, even while it is hidden. later: the page left for now, until it opens (show) or the
+     * player has it drawn (ready) */
+    setInfo(info: WatchInfo | null, later?: boolean): void {
         this.info = info;
         if (!info) {
             this.setStatus(tr('Could not load the related videos.'));
@@ -516,10 +518,26 @@ export class WatchPage {
         this.drawMeta();
         this.describeAnew();
         this.askDislikes();
+        if (later && !this.shown) {
+            this.rowsFor = '';
+        } else {
+            this.drawPage(info);
+        }
+    }
+
+    private drawPage(info: WatchInfo): void {
         setSrc(this.avatar, info.avatar);
         this.drawRows();
         this.buttons.draw();
         this.drawAccount();
+    }
+
+    /** Draws the page where that is due: left for later (setInfo), its playlist changed (setPlaylist, listChanged), or
+     * Settings' place for it. Not for a page in use: the rows are made again under the focus */
+    ready(): void {
+        if (this.info && this.rowsFor !== prefs().listDown) {
+            this.drawPage(this.info);
+        }
     }
 
     /** The related videos, three a line (they arrive during a start, the page hidden: tiles built once drawn), after the
@@ -706,11 +724,7 @@ export class WatchPage {
     show(related?: boolean): void {
         this.zone = 'buttons';
         this.openSound(false);
-        // (the playlist's row, as Settings › Playlist in the player says now)
-        if (this.info && this.rowsFor !== prefs().listDown) {
-            this.drawRows();
-            this.buttons.draw();
-        }
+        this.ready();
         this.buttons.focus(this.playAt);
         this.shown = true;
         this.layRows();

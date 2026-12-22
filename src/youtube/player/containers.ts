@@ -181,7 +181,9 @@ export function parseCues(data: ArrayBuffer, length: number, duration: number): 
         var next = cues[i + 1];
         segments.push({
             start: cues[i].time * scale / 1e9,
-            end: next ? next.time * scale / 1e9 : duration,
+            // (the last one's no earlier than its start, whatever length is told, none: the ends stay in order,
+            // which dash.ts segmentAt finds by)
+            end: next ? next.time * scale / 1e9 : Math.max(duration, cues[i].time * scale / 1e9),
             from: segmentStart + cues[i].pos,
             to: (next ? segmentStart + next.pos : length) - 1
         });
@@ -204,6 +206,34 @@ export function segmentStart(data: ArrayBuffer): number {
     // (a full box: version first)
     var time = view.getUint8(tfdt + 8) === 1 ? u64(view, tfdt + 12) : view.getUint32(tfdt + 12);
     return time / scale;
+}
+
+/** Every top-level emsg box of an MP4 segment renamed free, in place (its size and every other byte as they were):
+ * how many. The parsers of webOS 1-2's browsers (WebKit of 2013-14) refuse a top-level emsg, the event box YouTube
+ * puts into every live segment, and fail the whole source with element error 4 (issue #46; LG's webOS 1.2 and 2.0
+ * emulators, 2026-12-21: a live segment as sent failed so, with emsg cut out or renamed free it went in); every
+ * parser skips a free box. (findBox's walk: a box sized 0, to the end, ends it, as does a WebM's first word, its
+ * EBML id read as a size of 440 MB) */
+export function hideEvents(data: ArrayBuffer): number {
+    var view = new DataView(data);
+    var hidden = 0;
+    for (var box = findBox(view, 0, data.byteLength, 'emsg'); box; box = findBox(view, box.at + box.size, data.byteLength, 'emsg')) {
+        // ('free')
+        view.setUint32(box.at + 4, 0x66726565);
+        hidden++;
+    }
+    return hidden;
+}
+
+/** An MP4's top-level boxes as "type size, ..." (for the play log; one sized under 8 ends the list) */
+export function topBoxes(data: ArrayBuffer): string {
+    var view = new DataView(data);
+    var boxes: string[] = [];
+    for (var at = 0, size = 8; size >= 8 && at + 8 <= data.byteLength; at += size) {
+        size = view.getUint32(at);
+        boxes.push(boxType(view, at) + ' ' + size);
+    }
+    return boxes.join(', ');
 }
 
 /** Where each numbered piece of a format begins (s), from its init piece's own text, "Segment-Durations-Ms:

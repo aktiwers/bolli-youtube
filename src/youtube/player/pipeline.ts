@@ -238,9 +238,11 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
 }
 
 /** Whether pipe's Media Source has closed under its engine, as after a media error: its buffers are let go, and reading
- * one throws (on the TV, 2026-12-06: 16 uncaught from the live engine's trim in 8 s). The error is the element's to
- * tell; each entry into an engine from outside returns on this. (dash.ts, sabr-engine.ts and live-engine.ts have a
- * copy of their own each: closed) */
+ * one throws (on the TV, 2026-12-06: 16 uncaught from the live engine's trim and 17 from the signed-in engine's
+ * removable in 8 s, one a tick; issue #19's webOS 1.4 TV, where the element may still say it can play meanwhile). The
+ * error is the element's to tell, the engine's failure. Each entry into an engine from outside returns on this (all four
+ * engines use it): the tick (pump), a buffer's update, the element's events that read a buffer (seeked, settle, a
+ * jump's landing), a request's answer and its bytes, live's trim */
 export function sourceClosed(pipe: Pipeline | null): boolean {
     return !!pipe && pipe.source.readyState === 'closed';
 }

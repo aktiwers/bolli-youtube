@@ -179,6 +179,10 @@
 .by-settings-choices { position: relative; overflow: hidden; }
 .by-settings-scroll { position: relative; }
 .by-question { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; z-index: 20; text-align: center; }
+/* webOS 1's engine keeps these two's layer once they are hidden (core/dom.ts setShown), with nothing drawn in it: the
+   whole app black under it, its keys still working, until the app is closed (issue #48, seen in LG's webOS 1.2
+   emulator). There they leave the display; by-old-engine: promise.js, webOS 1 and 2 alone */
+.by-old-engine .by-question[style*="visibility: hidden"], .by-old-engine .by-chatset[style*="visibility: hidden"] { display: none; }
 /* Screen off: over everything, the player, YouTube's and the toasts too (ui/screen-off.ts); its effects' looks */
 .by-screen-off { position: fixed; left: 0; top: 0; width: 1280px; height: 720px; z-index: 70; overflow: hidden; }
 .by-screen-off > * { position: absolute; left: 0; width: 1280px; }

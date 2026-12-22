@@ -5,6 +5,7 @@
 // a seek that sticks is nudged on.
 
 import { nativeLayer, oldEngine } from '../core/platform.js';
+import { problem } from '../core/problems.js';
 import { Drm, Format, reachOf, Sabr, Streams } from '../api/streams.js';
 import { APPEND_REFUSED, note, noteOnce, ranges } from './play-log.js';
 import { OFF_START_S, Pipeline, setLength, setLengthSoon } from './pipeline.js';
@@ -40,8 +41,9 @@ export interface Engine {
      * go where the player said so before (leaveFor, leaveSoon) */
     stop(): void;
     /** Takes new URLs for the playing formats (the old ones expired) and continues in place, keeping the buffer;
-     * false if the formats differ (or the engine does not support it). sabr: the account's streams' new address, for
-     * a live stream played by them (live-engine.ts) */
+     * false if the formats differ (or the engine does not support it). sabr: the account's streams' new address and
+     * config, for a video or a live stream played by them (sabr-engine.ts, live-engine.ts; Android's own player's,
+     * android/native.ts) */
     renew?(video: Format, audio: Format, sabr?: Sabr | null): boolean;
     /** Its last failure ('expired': its address refused) is asked again by itself after a timed hold, with no new
      * streams (the ladder's hold on the buffer, ladder.ts holds): SABR's HTTP 403, not its server's asking for a new
@@ -58,6 +60,13 @@ export interface Engine {
     switchAudio?(f: Format, ahead?: number): void;
     /** The parts the player will skip (an engine may load past them) */
     skips?: () => Skip[];
+    /** How much is loaded ahead of t (s) with b buffered, by the engine's own count: past the hole it left for a part to
+     * skip, on from where that skip lands (none: up to the end of what is buffered at t) */
+    aheadIn?(b: TimeRanges, t: number): number;
+    /** The picture's format last loaded at t (s; null: none was). Not the element's videoHeight: on the 2017 TV that stays
+     * at the old quality's after a jump past the place a switch in place was made at
+     * (none: not known, the element's) */
+    formatAt?(t: number): Format | null;
     /** Told each video download's bytes and ms, where the engine fetches them itself (the connection's speed) */
     loaded?: (bytes: number, ms: number) => void;
     /** Buffers at most s ahead (0: as usual again): a video loaded ahead needs only what the TV decodes before its
@@ -120,12 +129,13 @@ export interface Engine {
 }
 
 /** A segment a track has whole in its buffer, as a handover tells it (Engine.handOver): its number (SABR's: 1 for a
- * format's first, its index's order), its times (ms) and bytes */
+ * format's first, its index's order), its times (ms), its bytes and the format it was loaded in */
 export interface HandedPiece {
     num: number;
     startMs: number;
     endMs: number;
     size: number;
+    format: Format;
 }
 
 /** A pipeline handed over as it plays (Engine.handOver): the pipeline, and for each track (video, audio) its format,
@@ -208,7 +218,9 @@ export type Licence = (drm: Drm, session: string, request: string) => Promise<st
  * native.ts, in the APK alone; webOS has none): its engine for a video the player starts (on the watch screen, a
  * Short, a preview, one loaded ahead, Up next's alike), asked only for streams it plays (plays) */
 export interface NativeHook {
-    engine(video: HTMLVideoElement, s: Streams, failed: (why: string) => void, licence?: Licence): Engine;
+    /** ahead: Settings › Speed › Video buffer (s; prefs readAhead): a video loaded that far ahead where its own
+     * player loads less, as the page's engines (YouTube's server's word still the limit by SABR) */
+    engine(video: HTMLVideoElement, s: Streams, failed: (why: string) => void, licence?: Licence, ahead?: number): Engine;
     /** Whether it would play these streams (a start's parts fetched ahead for the player's own engines are of no use
      * to it) */
     plays(s: Streams): boolean;
@@ -226,6 +238,30 @@ export function nativeHook(): NativeHook | undefined {
 export interface Skip {
     start: number;
     end: number;
+}
+
+/** A part the player skips (SponsorBlock) is not loaded from this far into it on (s; its start stays, so the jump
+ * comes before the gap), and parts this close after each other are one jump (the player's jumps too) */
+export var SKIP_IN_S = 1;
+export var SKIP_CHAIN_S = 0.5;
+/** A part to skip that ends this near the video's end (s) reaches the end: the video ends with it, no landing after it */
+export var END_SKIP_S = 1;
+
+/** The skips in order, those that follow each other at once joined */
+export function joinedSkips(skips: Skip[]): Skip[] {
+    if (!skips.length) {
+        return skips;
+    }
+    var out: Skip[] = [];
+    skips.slice().sort(function (a, b) { return a.start - b.start; }).forEach(function (s) {
+        var last = out[out.length - 1];
+        if (last && s.start <= last.end + SKIP_CHAIN_S) {
+            last.end = Math.max(last.end, s.end);
+        } else {
+            out.push({ start: s.start, end: s.end });
+        }
+    });
+    return out;
 }
 
 /** Up to this much is kept ahead of the playhead and behind it (MB per track); behind, also BEHIND_S at most */
@@ -257,10 +293,90 @@ export function roomAhead(seconds: number, bytes: number, most: number, reach?: 
 export function aheadPace(): number {
     return Math.max(1, pace());
 }
+
+/** How an engine's trim walks a track's pieces (keptFrom; one object an engine, nothing made a look): the time piece i
+ * of track t is kept by (s: where it begins; the protected engine's where it ends, so that BEHIND_S is kept whole),
+ * its bytes, and whether BEHIND_S is kept whole (whole: the protected engine's) */
+export interface Pieces<T> {
+    time(t: T, i: number): number;
+    size(t: T, i: number): number;
+    whole?: boolean;
+}
+
+/** The trim's rule, each engine's (it removes up to the piece answered itself, a keyframe, by its own conditions). Of
+ * track t's pieces i (where the buffer's start, s, is) up to end (the one the playhead is in, never removed; bytes:
+ * those of the pieces from i up to it), the first one kept, by what lies behind now (s): over BEHIND_S or most bytes
+ * of it, halved, a piece kept by its time no more than half BEHIND_S behind with no more than half of most from it on
+ * (-1: under both, nothing to remove; the guest's and the signed-in engines, one removal a step). whole: BEHIND_S
+ * kept whole, the bytes halved once over most. hard: halved whatever its size (room for a piece the old engine
+ * refused, squeeze; the protected engine's full buffer). The buffer is not read, nothing is made */
+export function keptFrom<T>(w: Pieces<T>, t: T, i: number, end: number, now: number, start: number, bytes: number, most: number, hard: boolean): number {
+    var keepS = BEHIND_S;
+    if (hard) {
+        keepS = Math.min(keepS, now - start) / 2;
+        most = Math.min(most, bytes) / 2;
+    } else if (w.whole) {
+        most = bytes > most ? most / 2 : Infinity;
+    } else if (now - start <= keepS && bytes <= most) {
+        return -1;
+    } else {
+        keepS /= 2;
+        most /= 2;
+    }
+    for (; i < end && (now - w.time(t, i) > keepS || bytes > most); i++) {
+        bytes -= w.size(t, i);
+    }
+    return i;
+}
+
+/** What a track's last trim asked of its buffer (trimOnce): the edge that removal moves as it read then (s: the
+ * buffer's start; its end, for a removal of what lies far ahead; NaN: none asked), and up to where (s) */
+export interface Trimmed {
+    trimEdge: number;
+    trimTo: number;
+}
+
+/** Whether a trim's removal up to `to` (s) is held back: on webOS 1-2 a removal frees nothing and still ends in an
+ * update (old-mse.js; LG's webOS 1 and 2 emulators, 2026-12-09: even remove(0, 20)), which comes back through the
+ * trim before the feed: asked again at every look, the track was never fed again. So there, one is not asked where the
+ * track's last one asked from the same edge (edge: the buffer's start; its end, for a removal of what lies far ahead)
+ * still where it read then, and reached as far (to no more than step, s, further: a removal asked by the playhead's
+ * time, the live engine's, by a segment): asked again once there is more to remove, a piece more behind. Only there:
+ * anywhere else a removal moves the edge, and what is remembered could meet a buffer filled anew from the same place
+ * after a jump back (never held, one check a removal due) */
+export function trimHeld(track: Trimmed, edge: number, to: number, step?: number): boolean {
+    return oldEngine() && edge === track.trimEdge && to <= track.trimTo + (step || 0);
+}
+
+/** A trim's removal of from-to (s) from the track's buffer sb, unless held back (trimHeld); remembered once asked (one
+ * that threw is not, and is tried again). True: asked. No timer */
+export function trimOnce(track: Trimmed, sb: SourceBuffer, edge: number, from: number, to: number, step?: number): boolean {
+    if (trimHeld(track, edge, to, step)) {
+        return false;
+    }
+    sb.remove(from, to);
+    track.trimEdge = edge;
+    track.trimTo = to;
+    return true;
+}
 export var TICK_MS = 500;
 /** A failed request is tried RETRIES times more, then again while at least STILL_AHEAD s are buffered ahead */
 export var RETRIES = 3;
 export var STILL_AHEAD = 3;
+/** A request of track failed (its failures counted here; ahead: the seconds buffered ahead of the playhead): -1 where
+ * that is the engine's failure ('network': tried RETRIES times more, under STILL_AHEAD s left to play), else how long
+ * it waits before it is asked again (ms: 1 s more each time, 5 s at the most). Each engine applies the wait its own
+ * way: a timer, or a time its pump waits for; the live engine none (its next tick asks again: a live segment is
+ * wanted within seconds). (ladder.ts retryWait is the player's own, between its starts anew) */
+export function failedWait(track: { failures: number }, ahead: number): number {
+    return ++track.failures > RETRIES && ahead < STILL_AHEAD ? -1 : 1000 * Math.min(track.failures, 5);
+}
+/** Whether a track whose requests failed RETRIES times is not asked while the video (v) is paused: its tries end where
+ * the buffer runs low, which a pause never does (no request without end while nobody watches); it is asked again
+ * once the picture plays. On an engine's pump: the element is read only once requests have failed */
+export function retriesRested(track: { failures: number }, v: HTMLVideoElement): boolean {
+    return track.failures > RETRIES && v.paused;
+}
 /** How long a request may take (ms) */
 export var TIMEOUT_MS = 20000;
 /** A start's window (the quick start): the TV is told the video ends at most this far after the start (s) until it
@@ -323,6 +439,13 @@ var NUDGE_S = 0.1;
  * TV has taken in the video 4.7-4.9 s ahead of the picture it shows, and replacing what it holds makes the picture
  * stand for seconds at the switch */
 export var SWITCH_MIN_S = 5.5;
+
+/** A quality the viewer picks and Auto's step up come as soon as the TV allows (dash.ts switchSoon: the new format's
+ * first part is fetched before the old one's data goes). That part not coming, at least this far ahead (s), beyond
+ * what the TV's decoder already holds (removing buffer under the decoder fails): the new format's first segment then
+ * has that long to come. A preview taken over full screen: own-player.ts TAKEOVER_SWITCH_S. The frame-rate trial's
+ * wait after a switch is counted from it (rate-trial.ts RATE_SWITCH_S) */
+export var QUALITY_SWITCH_S = 10;
 
 /** What a change of pipeline in the middle of a video takes until its picture moves again (s; ~0.7 on the 2017 TV,
  * 2026-11-25): a start that may pick its keyframe (Engine.near) aims that far on */
@@ -470,7 +593,7 @@ var EVEN_S = 0.1;
 var EVEN_MOST_S = 2.5;
 
 /** On webOS 1-2 only (core/platform.ts oldEngine), at normal speed (paced, the pipeline has no sound of its own: pace.ts),
- * where an engine ends the stream (endTogether). Issue #19: the reporter's webOS 1.4 TV froze or failed 1.3-1.8 s
+ * where an engine ends the stream (endStream). Issue #19: the reporter's webOS 1.4 TV froze or failed 1.3-1.8 s
  * before the end of two 5:00 videos, all of them loaded (2026-12-06 and -08: "at 298.46 of 171.7-300.3"; the other
  * frozen at 298.96, nudged, the other way tried). The likely cause, not yet seen there: its pipeline stops where the
  * picture ends while the sound runs on past it, its clock standing with media "ahead". The 2017 C7 (Chrome 38) does
@@ -484,7 +607,7 @@ var EVEN_MOST_S = 2.5;
  * as it was). The length read back: one the TV refused, kept or made its own leaves the engine's as it was. Each told
  * in the play log with where the tracks end (none told at a failure there: they ended together on the length). Times
  * in content seconds, as the engines' buffers have them; length: the engine's. The shared end where the length was
- * lowered to it (the engine's from then on; its cut may leave the buffers updating: endTogether waits for it), else 0 */
+ * lowered to it (the engine's from then on; its cut may leave the buffers updating: endStream waits for it), else 0 */
 export function evenEnds(pipe: Pipeline, picture: SourceBuffer | null, sound: SourceBuffer | null, length: number): number {
     if (!oldEngine() || pace() !== 1 || !picture || !sound) {
         return 0;
@@ -538,16 +661,37 @@ export function evenEnds(pipe: Pipeline, picture: SourceBuffer | null, sound: So
     return to;
 }
 
-/** Ends the stream of an engine whose every segment is in (its buffers idle, its source open: the caller's checks),
- * on webOS 1-2 with both tracks ending together first (evenEnds). The engine's length (s) from then on: length, or
- * less where the TV was told the video ends sooner. Not ended while the cut a lowered length made is under way (the
- * buffers updating: their updateend comes back to the caller, and evenEnds then finds both ending together) */
-export function endTogether(pipe: Pipeline, tracks: { sb: SourceBuffer | null }[], length: number): number {
+/** Ends the stream of an engine with every segment in (the caller's question: Engine.allIn, drm-engine.ts piecesIn)
+ * once its source is open and no buffer updates, on webOS 1-2 both tracks ending together first (evenEnds; the cut a
+ * lowered length makes leaves the buffers updating: their updateend comes back to the caller). letGo: the pipeline's
+ * length dropped with it, so pipeline.ts keepLength does not put it back over the end when an append opens the source
+ * again. The engine's length (s) from then on: length, or less where the TV was told the video ends sooner */
+export function endStream(pipe: Pipeline | null, tracks: { sb: SourceBuffer | null }[], length: number, letGo?: boolean): number {
+    if (!pipe || pipe.source.readyState !== 'open' || anyUpdating(tracks)) {
+        return length;
+    }
     var even = tracks.length > 1 ? evenEnds(pipe, tracks[0].sb, tracks[1].sb, length) : 0;
     if (!anyUpdating(tracks)) {
-        pipe.source.endOfStream();
+        if (letGo) {
+            pipe.length = 0;
+        }
+        tellEnd(pipe);
     }
     return even > 0 ? Math.min(length, even) : length;
+}
+
+/** Tells the TV the stream ends (all four engines). The callers have checked the standard's two causes for a throw (a
+ * source not open, a buffer updating); one refused all the same is an error for the Error log (counted there where it
+ * repeats) and is asked again at the engine's next look. Its own function: Chrome 38's compiler does not optimise a
+ * function holding a try. True: told */
+export function tellEnd(pipe: Pipeline): boolean {
+    try {
+        pipe.source.endOfStream();
+        return true;
+    } catch (e) {
+        problem('err', 'player', 'the end of the stream refused: ' + e);
+        return false;
+    }
 }
 
 /** Resets a buffer's parser (it may be mid-segment: SABR's segment that came by its parts let go half in, Track.torn)
@@ -616,30 +760,90 @@ export function fullBy(e: Error, tried: boolean, again?: number): number {
  * piece), and tried again OLD_AGAIN_MS on. A try while the video is paused is not counted towards the failure:
  * nothing plays out of the buffer then, and a video the viewer left paused is not the engine's failure. Nor is it
  * tried for as long as the pause lasts: OLD_FULL_TRIES times (a jump made while paused: its flush is over by then),
- * then the piece is left until the video plays (oldRested); each pause has its own tries. Returns whether it is tried
- * again OLD_AGAIN_MS on */
-export function oldWaits(track: { oldTries: number; oldNext: number; oldRests: number }, paused: boolean, what: string, which: string, bytes: number): boolean {
+ * then the piece is left until the video plays (oldRested); each pause has its own tries */
+export function oldWaits(track: { oldTries: number; oldNext: number; oldRests: number }, paused: boolean, what: string, which: string, bytes: number): void {
     if (!track.oldNext) {
         note(what, which + ', ' + bytes + ' B: refused again with the room made, tried again up to ' + OLD_FULL_TRIES + ' times, ' + OLD_AGAIN_MS + ' ms or more apart');
     }
     track.oldNext = Date.now() + OLD_AGAIN_MS;
-    if (!paused) {
+    if (paused) {
+        track.oldRests++;
+    } else {
         track.oldTries++;
         track.oldRests = 0;
-        return true;
     }
-    return ++track.oldRests <= OLD_FULL_TRIES;
 }
 /** Whether a piece that waits so (oldWaits) is left alone now: tried its times while paused, the video still paused */
 export function oldRested(track: { oldRests: number }, paused: boolean): boolean {
     return track.oldRests > OLD_FULL_TRIES && paused;
 }
-/** Why a room is learned for the run where OLD_FULL was taken (room.ts learnRoomForRun: never kept, as a parse error
- * would lower every later video's loading on that TV for good) */
-export var OLD_FULL_WHY = 'the old engine refused an append (SyntaxError)';
+/** What an engine's track keeps of the old engine's refusal: oldFull, taken as full by it (fullBy: OLD_FULL) and no
+ * append taken since (refused so again, its piece waits on and is tried again, then the engine's failure); of that
+ * piece (oldWaits) oldTries, its tries refused so far, oldNext, when it is tried next (ms; 0: not refused again), and
+ * oldRests, its tries refused while paused */
+export interface OldRefusal {
+    oldFull: boolean;
+    oldTries: number;
+    oldNext: number;
+    oldRests: number;
+}
+/** An append to track's buffer refused (e: what was thrown; video: the picture's track; bytes: the piece's size): how
+ * it is taken (fullBy, by the track's own refusal so far), with what every engine does then done here. 0: what was
+ * thrown told (appendRefused); the engine tells the failure ('media'; Engine.fullAgain first where it has it:
+ * track.oldFull still says whether the piece was refused again after the room made). OLD_FULL: the track's tries
+ * counted anew, and each of squeezed to be squeezed anew where the engine squeezes (dash.ts, sabr-engine.ts: another
+ * track refused so meanwhile waits with it, room made anew for both); the engine tells it in its play log and makes
+ * its room. OLD_WAITS: oldWaits (what: the engine's word in the play log; v: the element, read only here) */
+export function refusal(track: OldRefusal, e: Error, video: boolean, bytes: number, v: HTMLVideoElement, what: string, squeezed?: { squeezed: boolean }[]): number {
+    var how = fullBy(e, track.oldFull, track.oldTries);
+    if (!how) {
+        appendRefused(video, e, bytes);
+    } else if (how === OLD_FULL) {
+        track.oldFull = true;
+        track.oldTries = 0;
+        track.oldNext = 0;
+        track.oldRests = 0;
+        for (var i = 0; squeezed && i < squeezed.length; i++) {
+            squeezed[i].squeezed = false;
+        }
+    } else if (how === OLD_WAITS) {
+        oldWaits(track, v.paused, what, video ? 'video' : 'audio', bytes);
+    }
+    return how;
+}
+/** A piece the old engine refused again is held now (oldWaits): before its next try, or left alone through a pause
+ * after its tries there (oldRested). Asked by an engine's feed or pump only where track.oldFull (one field read on any
+ * other device), so that the piece is tried again by the look the engine makes anyway (its tick, a buffer's update),
+ * no timer of its own */
+export function oldHeld(track: OldRefusal, v: HTMLVideoElement): boolean {
+    return track.oldNext > 0 && (Date.now() < track.oldNext || oldRested(track, v.paused));
+}
+/** A piece the full buffer refused (full) is not tried again now: refused while the video was paused (fullRests,
+ * set at the refusal: the video's paused then) and nothing removed from that buffer since (its update clears it),
+ * the video still paused and not seeking. Nothing plays out of the buffer then: only a removal, a jump (its landing
+ * on a full buffer: FULL_SEEK_MS) or Play can make room, and a try with none is a thrown append of the whole piece.
+ * Playing, no element read where fullRests is false (a refusal while playing sets it so) */
+export function fullRested(track: { full: boolean; fullRests: boolean }, v: HTMLVideoElement): boolean {
+    return track.full && track.fullRests && v.paused && !v.seeking;
+}
 /** Rounds at the most of making room for a piece refused so (an engine's squeeze: each a removal begun, or a wait
  * for one to be possible); then it is tried again whatever was freed */
 export var SQUEEZE_ROUNDS = 6;
+
+/** An engine's listeners on its video element, by event (each engine one of each at the most) */
+export type Listeners = { [event: string]: (e: Event) => void };
+/** Adds listener for event to v, kept in listeners so that unlistenAll takes it off again */
+export function listen(v: HTMLVideoElement, listeners: Listeners, event: string, listener: (e: Event) => void): void {
+    listeners[event] = listener;
+    v.addEventListener(event, listener);
+}
+/** Takes every listener kept in listeners (listen) off v, and forgets them: the registry is empty again */
+export function unlistenAll(v: HTMLVideoElement, listeners: Listeners): void {
+    for (var event in listeners) {
+        v.removeEventListener(event, listeners[event]);
+        delete listeners[event];
+    }
+}
 
 /** An engine's hop over a short hole where its playhead stalls (hopHole): with tracks, no seek waiting (pending: its
  * target, -1: none), and in a seek's window (landed: where it landed, -1: none) not while a buffer updates, as the

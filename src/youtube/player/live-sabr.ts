@@ -5,11 +5,16 @@
 // number. Here one request brings that segment of both tracks (the server sends the sound's with the picture's
 // whatever tracks the request names), so the two tracks' asks for a number share one request: one request a segment,
 // where the addresses take two.
-// A segment that is made is asked by its place in the stream's own time, counted from the last segment the server
-// told the time of (a stream's segments are as long as each other; where an answer brings another number than the
-// one asked, its time is the new measure and the ask goes again). One to come is asked as what follows the segment
-// before it, named as buffered: the server then holds the request until it is made (seen: ~5 s), as a format's own
-// address does; an answer without it (the server's hold is over after ~7.5 s) is asked again until TIMEOUT_MS.
+// A segment is asked as what follows the one before it, that one named as buffered, as YouTube's own player asks,
+// where the one before is the last the server told the time of (the newest of the picture's an answer brought) or the
+// segment is to come: the server sends what follows what a request names, whatever its time says. One to come it
+// holds until it is made (seen: ~5 s), as a format's own address does; an answer without it (the server's hold is
+// over after ~7.5 s) is asked again until TIMEOUT_MS. Else (a landing) a segment is asked by its place in the
+// stream's own time, counted from the last segment the server told the time of (a stream's segments are as long as
+// each other; where an answer brings another number than the one asked, its time is the new measure and the ask goes
+// again: as following it where it is the one before, else by time). By time alone it may not come: the server finds
+// a segment by an even grid, the times it tells follow the content (seen on the TV 2026-12-20: a segment of 0.13 s at
+// an ad break's start, the told times then 4.86 s behind the grid).
 // What the server serves of the stream starts at its seekable window's start, which it tells with the head (from): a
 // segment behind it never comes (asked, the server sends one it serves instead), so its ask fails at once ('behind'),
 // and the engine lands where it does. A stream with no rewind serves from two segments behind the head on.
@@ -25,8 +30,9 @@
 // what would be named reaches further than READAHEAD_MS (a window ending further behind its head), it is asked as
 // before. The ask's place is never before the window's start. An answer brings what the server's readahead holds (up to
 // ~15 s): the segments after the one asked are kept for the asks after it, which make no request of their own (nor are
-// timed as one: the line's speed is the asks'). (The engine asks a stream's segments one at a time here, both tracks'
-// in one request: none is asked while one before it is on its way.)
+// timed as one: the line's speed is the asks'). (The engine asks each track's segments one at a time here, both tracks'
+// of a number in one request: a track asks none while its own is on its way; after a quality change the two tracks
+// may be at different numbers, two requests on their way.)
 // An ad break's cue point (api/sabr.ts SabrAd) comes instead of the segments at its start: it is named from then on,
 // and the ask that brought it goes again at once: the stream's own segments come, no ad.
 // Android's own player asks the same way where it plays the stream (the shell's SabrLive.java, whose rules these are).
@@ -228,12 +234,16 @@ export class SabrLive {
             if (sq < self.from) {
                 return Promise.reject('behind');
             }
-            // Asked at its place, or to come at the one before it (what follows it; the head's number is the server's
-            // latest answer's), or where the window's end is told at the newest segment in it (see the file's head);
-            // what lies from there to it named as buffered
+            // Asked from the window's end where that is told and the segment lies past it (no further than the server
+            // reads ahead); else at the one before it where it is to come (the head's number is the server's latest
+            // answer's) or that one is the last whose time the server told and is served; else at its own place (see
+            // the file's head). What lies from there to it is named as buffered. (A segment inside a told window is
+            // asked as any other: taken as asked from the window's end too, at its own place, it was never asked as
+            // following, and a stream that tells its window stood at an ad break's start: the TV, 2026-12-21)
             var coming = self.head >= 0 && sq > self.head;
+            var follows = !!self.known && self.known.sq === sq - 1 && sq > self.from;
             var upto = self.behind >= 0 ? Math.max(self.from, self.head - self.behind) : -1;
-            var place = upto >= 0 && (sq - upto) * self.segmentMs <= READAHEAD_MS ? Math.min(sq, upto) : coming ? sq - 1 : sq;
+            var place = upto >= 0 && sq > upto && (sq - upto) * self.segmentMs <= READAHEAD_MS ? upto : coming || follows ? sq - 1 : sq;
             var buffered = place < sq ? [self.has(video, place, sq - 1), self.has(audio, place, sq - 1)] : [];
             var at = self.timeOf(place) + self.segmentMs / 2;
             return self.request(video, audio, BOTH, at, buffered, made && !coming, function (asked) { joint.asked = asked; }).then(function (a) {
@@ -257,11 +267,14 @@ export class SabrLive {
                 if (data[video.itag] && data[audio.itag]) {
                     return { head: self.head, data: data };
                 }
-                var why = a.redirect ? 'another address' : a.ads.length ? 'an ad break\'s cue point' : other ? 'another segment came' : '';
-                // (what came instead, and where it was asked: the stream's time each segment starts, against the measure)
+                // (an ad break's cue point is a reason only where it came instead of the segments: during a break every
+                // answer lists it, beside the segment that came)
+                var why = a.redirect ? 'another address' : other ? 'another segment came' : a.ads.length ? 'an ad break\'s cue point' : '';
+                // (what came instead, and where it was asked: the stream's time each segment starts, against the measure,
+                // and the segment named as had)
                 var came = other ? a.segments.filter(function (g) { return !g.init; }).slice(0, 2).map(function (g) {
                     return ' ' + g.num + ' (' + g.itag + ') at ' + g.startMs;
-                }).join(',') + '; asked at ' + Math.round(at) + ', head ' + (a.live ? a.live.head + ' at ' + a.live.headMs : '-') : '';
+                }).join(',') + '; asked at ' + Math.round(at) + (place < sq ? ' after ' + (sq - 1) : '') + ', head ' + (a.live ? a.live.head + ' at ' + a.live.headMs : '-') : '';
                 note('live sabr', 'segment ' + sq + ' did not come' + (why ? ': ' + why + came : coming ? ' yet' : ''));
                 if (why && ++quick <= AGAIN) {
                     return attempt();

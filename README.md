@@ -100,7 +100,7 @@ That gives you the app in `apps/bolli-youtube`.
   ```
   mkdir -p android/app/src/main/assets
   cp -r apps/bolli-youtube/* android/app/src/main/assets/
-  rm android/app/src/main/assets/app-start.js android/app/src/main/assets/app-rest.js
+  rm android/app/src/main/assets/app-start.js android/app/src/main/assets/app-more.js android/app/src/main/assets/app-rest.js
   sed -i 's|<meta charset="utf-8">|&\n<meta name="viewport" content="width=1280, user-scalable=no">|; s|^<script>document.write(.*app-start\.js.*$|<script src="app.js"></script>|' android/app/src/main/assets/index.html
   cp build/android/native.js android/app/src/main/web/native.css android/app/src/main/assets/
   cp build/android/home-job.js android/app/src/main/web/home-job.html android/app/src/main/assets/

@@ -20,12 +20,12 @@ import { fakedCut, fakedRequest } from '../core/fake-net.js';
 import { prefs } from '../api/prefs.js';
 import { Format } from '../api/streams.js';
 import { framesFrom, parseCues, parseSidx, Segment, trackScale } from './containers.js';
-import { AHEAD_MB, aheadPace, anyUpdating, appendRefused, endTogether, BEHIND_S, fullBy, OLD_AGAIN_MS, OLD_FULL, OLD_FULL_WHY, OLD_WAITS, oldWaits, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, HandedPiece, Handover, hopStalled, jumpTarget, KEYFRAME_IN, LET_GO_S, medianSpeed, SWAP_S, SWITCH_MIN_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, seekTold, Skip, skipLanding, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, wholeIn, WINDOW_S, windowFrom, sameFormat } from './engine.js';
+import { AHEAD_MB, aheadPace, anyUpdating, endStream, keptFrom, trimHeld, trimOnce, Pieces, Trimmed, FULL, fullRested, OLD_FULL, oldHeld, OldRefusal, refusal, SQUEEZE_ROUNDS, bufferedEnd, decodeLoad, Engine, HandedPiece, Handover, hopStalled, jumpTarget, KEYFRAME_IN, LET_GO_S, medianSpeed, SWAP_S, SWITCH_MIN_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, roomAhead, seekTold, Skip, skipLanding, SPEED_BYTES, TICK_MS, TIMEOUT_MS, wholeIn, WINDOW_S, windowFrom, sameFormat, listen, Listeners, unlistenAll, retriesRested, failedWait, joinedSkips, SKIP_IN_S } from './engine.js';
 import { bufferedOf, durationOf, pace, rateOf, timeOf, toContent } from './pace.js';
 import { onLost, onNetwork } from './networks.js';
-import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, spoilingFail } from './pipeline.js';
+import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, sourceClosed, spoilingFail } from './pipeline.js';
 import { note, ranges } from './play-log.js';
-import { aheadMb, behindMb, bufferedMb, learnRoom, learnRoomForRun, memoryTried, roomGone, triedAppend } from './room.js';
+import { aheadMb, behindMb, bufferedMb, learnRoom, memoryTried, roomGone, triedAppend, oldProven } from './room.js';
 
 /** Buffer up to this far ahead of the playhead (s; and up to AHEAD_MB per track), or further where Settings › Speed ›
  * Video buffer says (prefs readAhead); BEHIND_S, BEHIND_MB are kept behind it, so a jump back stays buffered */
@@ -63,10 +63,6 @@ var SOON_TRIP_S = 0.3;
 var SOON_S = 0.4;
 var SOON_TRIES = 3;
 var SOON_CHECK_MS = 200;
-/** A part the player skips (SponsorBlock) is not loaded from this far into it on (s; its start stays, so the jump
- * comes before the gap), and parts this close after each other are one jump (the player's jumps too) */
-var SKIP_IN_S = 1;
-export var SKIP_CHAIN_S = 0.5;
 /** The video downloads whose speeds are kept for a seek's window (slow) */
 var SPEEDS = 3;
 /** A seek that lands this little past the end of what is buffered goes on from that end (s: a jump lands KEYFRAME_IN
@@ -76,20 +72,6 @@ var NEAR_S = 0.1;
  * seek come before it is loaded again, would later pass for nothing missing (a segment counts as whole from 0.05 s
  * before its end: pump), a hole in the sound */
 var TAIL_S = 0.1;
-
-/** The skips in order, those that follow each other at once joined */
-export function joinedSkips(skips: Skip[]): Skip[] {
-    var out: Skip[] = [];
-    skips.slice().sort(function (a, b) { return a.start - b.start; }).forEach(function (s) {
-        var last = out[out.length - 1];
-        if (last && s.start <= last.end + SKIP_CHAIN_S) {
-            last.end = Math.max(last.end, s.end);
-        } else {
-            out.push({ start: s.start, end: s.end });
-        }
-    });
-    return out;
-}
 
 /** Where loading goes on instead of media segment i: past a skip it lies in (from SKIP_IN_S into the skip, after the
  * playhead at now), at the segment the skip ends in (the jump past it lands there: DashEngine.skipsAhead); else i */
@@ -129,14 +111,20 @@ function segmentAcross(segments: Segment[], t: number): number {
     return i;
 }
 
-/** Index of the segment playing at time t (past the end: their count) */
+/** Index of the segment playing at time t (past the end: their count): the first that ends later, found by halves
+ * (the segments are in order; asked at every look of the trim and the feed, 1400 of them in a two-hour video) */
 export function segmentAt(segments: Segment[], t: number): number {
-    for (var i = 0; i < segments.length; i++) {
-        if (segments[i].end > t + 0.05) {
-            return i;
+    var lo = 0;
+    var hi = segments.length;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (segments[mid].end > t + 0.05) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
         }
     }
-    return segments.length;
+    return lo;
 }
 
 /** Bytes from..to of url, from its network that has not failed lately (onNetwork); a failure rejects with the HTTP
@@ -176,7 +164,7 @@ function fetchBytes(url: string, from: number, to: number, t?: number): { xhr: X
  * was in the sound's first piece itself; kept to see whether every start has it */
 var TRACE_APPENDS = 2;
 
-class Track {
+class Track implements OldRefusal, Trimmed {
     sb: SourceBuffer | null = null;
     /** The start's appends written in the play log so far, and whether the one under way is (TRACE_APPENDS) */
     traced = 0;
@@ -198,11 +186,10 @@ class Track {
     /** Data not appended yet; full: because the buffer was full */
     waiting: ArrayBuffer | null = null;
     full = false;
-    /** Taken as full by the old engine's SyntaxError (engine.ts fullBy, OLD_FULL) and no append taken since: refused
-     * so again, the engine's failure */
+    /** engine.ts fullRested: refused full while paused, nothing removed from its buffer since */
+    fullRests = false;
+    /** engine.ts OldRefusal: the old engine's refusal of this track's piece */
     oldFull = false;
-    /** The tries of the piece refused again that were refused so far, and when it is tried next (ms; 0: not refused
-     * again: engine.ts oldWaits) */
     oldTries = 0;
     oldNext = 0;
     oldRests = 0;
@@ -215,7 +202,7 @@ class Track {
     lastAgain = -1;
     failures = 0;
     /** A failed request's wait (1 s more per failure in a row, up to 5 s): no request meanwhile, not even from the
-     * tick; it pumps at its end (also when paused: no tick then) */
+     * tick; it pumps at its end, so the request goes then and not at the next look */
     retryTimer = 0;
     /** Count of switches requested (a later one cancels one still waiting for its place) */
     switchAsked = 0;
@@ -231,6 +218,8 @@ class Track {
     /** A switch to take where what the track has loaded ends (switchTrack's after): the new format's parts. The pump
      * takes it at the start of the next segment the old format would load */
     after: { format: Format; segments: Segment[]; init: ArrayBuffer } | null = null;
+    /** The format each segment was last loaded in, by its number (every format of a video is cut at the same places) */
+    made: Format[] = [];
     /** Append window start for a switched audio track's first segment (s; -1: none): that segment loaded whole goes in
      * from the cut on only (framesFrom, by the timescale of the init section appended last: an MP4's; 0 a WebM) */
     cut = -1;
@@ -257,6 +246,9 @@ class Track {
     /** The bytes it held at its last segment's start, read where trim reads its buffer (heldMb, where the buffer can
      * no longer be read) */
     held = 0;
+    /** engine.ts Trimmed: what its last trim asked (trimOnce) */
+    trimEdge = NaN;
+    trimTo = 0;
     /** The segment it loads goes in over a part of it that was there already (left mid-download by an earlier visit) */
     over = false;
     /** Its first media request of a start or a seek, made before it can be appended (early, landing): its bytes, when
@@ -289,10 +281,12 @@ class Track {
         this.failures = 0;
     }
 
-    /** The first byte of the segment playing at t */
+    /** The segment playing at t (past the last: the last), and its first byte */
+    pieceAt(t: number): number {
+        return Math.min(segmentAt(this.segments, t), this.segments.length - 1);
+    }
     byteAt(t: number): number {
-        var i = Math.min(segmentAt(this.segments, t), this.segments.length - 1);
-        return this.segments[i].from;
+        return this.segments[this.pieceAt(t)].from;
     }
 
     /** The time at byte at of the segment loading (next), its bytes taken as spread evenly over its time (a segment can
@@ -307,6 +301,12 @@ class Track {
         return s.start + Math.max(0, Math.min(1, (at - s.from) / size)) * (s.end - s.start);
     }
 }
+
+/** engine.ts Pieces, for the trim: a track's segment i, its start and bytes */
+var PIECES: Pieces<Track> = {
+    time: function (t, i) { return t.segments[i].start; },
+    size: function (t, i) { return t.segments[i].to - t.segments[i].from + 1; }
+};
 
 /** Bytes per request of a format: about CHUNK_S of it */
 function chunkOf(f: Format): number {
@@ -438,7 +438,7 @@ export class DashEngine implements Engine {
     private tracks: Track[] = [];
     private timer = 0;
     private stopped = false;
-    private listeners: { [event: string]: () => void } = {};
+    private listeners: Listeners = {};
     private pipe: Pipeline | null = null;
     /** A seek waiting for the buffers to finish updating (-1: none), and the watchdog of the running seek */
     private pending = -1;
@@ -460,6 +460,11 @@ export class DashEngine implements Engine {
     private lineWait = false;
     /** The hold is a handover's (settleSwitches): a track whose switch is under way loads on until it is (held) */
     private settling = false;
+    /** The question asked between two video segments, whether the pipeline is wanted now (offers; null: none): it hands
+     * it over and answers true, or false; the segment it was last asked before (each once), and one on its way */
+    private offer: (() => boolean) | null = null;
+    private offered = -1;
+    private offering = false;
     private cleared = false;
     private landed = -1;
     /** A start's window: whether it began to play, when (ms) and where (s). It lifts once the picture has moved
@@ -477,7 +482,7 @@ export class DashEngine implements Engine {
     private tight = false;
     private squeezes = 0;
     /** The megabytes the video's buffer held at that refusal: the run's room, learned once the piece goes in after
-     * the room made (proven; a SyntaxError may also be a parse error: then nothing is learned) */
+     * the room made (oldProven; a SyntaxError may also be a parse error: then nothing is learned) */
     private oldMb = 0;
     /** Engine.fullAgain */
     fullAgain = false;
@@ -595,7 +600,7 @@ export class DashEngine implements Engine {
      * later on the TV, of every jump that must fetch its landing. Not for a track already there, nor one switching
      * format (its segments change). */
     private landing(t: number): void {
-        if (this.closed()) {
+        if (sourceClosed(this.pipe)) {
             return;
         }
         for (var i = 0; i < this.tracks.length; i++) {
@@ -1234,10 +1239,7 @@ export class DashEngine implements Engine {
         this.stopWait();
         clearInterval(this.timer);
         clearTimeout(this.stuckTimer);
-        for (var event in this.listeners) {
-            this.video.removeEventListener(event, this.listeners[event]);
-        }
-        this.listeners = {};
+        unlistenAll(this.video, this.listeners);
         for (var i = 0; i < this.tracks.length; i++) {
             this.drop(this.tracks[i]);
             this.unask(this.tracks[i]);
@@ -1269,7 +1271,7 @@ export class DashEngine implements Engine {
             var pieces: HandedPiece[] = [];
             track.segments.forEach(function (s, k) {
                 if (wholeIn(b, s.start, s.end)) {
-                    pieces.push({ num: k + 1, startMs: Math.round(s.start * 1000), endMs: Math.round(s.end * 1000), size: s.to - s.from + 1 });
+                    pieces.push({ num: k + 1, startMs: Math.round(s.start * 1000), endMs: Math.round(s.end * 1000), size: s.to - s.from + 1, format: track.made[k] || track.format });
                 }
             });
             return { format: track.format, pieces: pieces, last: track.segments.length };
@@ -1278,6 +1280,42 @@ export class DashEngine implements Engine {
         this.detach();
         pipe.onUpdate = null;
         return { pipe: pipe, tracks: handed };
+    }
+
+    /** A handover nobody waits for (own-player.ts handOverAhead) is made where a video segment has come whole: then
+     * asks take, which hands the pipeline over (handOver) and says so (true), or not now (false: it loads on, and asks
+     * again after the next one). handOver tells whole segments only: made in the middle of one, what had come of it was
+     * dropped and sent again by the account's server from its start, up to 17 MB of a 4K60 video's first, and the
+     * picture stood where the buffer ended meanwhile (on the 2017 TV, 2026-12-21, 0.1.404: 3.3-6.5 s of the first 8 in
+     * five of six such 4K starts, 0.4-1.7 s of the first segment in). null: no longer */
+    offers(take: (() => boolean) | null): void {
+        this.offer = take;
+        this.offered = -1;
+        // (where it could not be made, a window up or a seek, pump asks at the next segment's end)
+        if (take && !this.midSegment() && !this.window && this.pending < 0) {
+            this.ask();
+        }
+    }
+
+    /** Whether a segment of the video is part in or on its way, its rest to come: not once its media was refused, or
+     * while its requests are held (wait: for a refusal's handover the rest never comes) */
+    midSegment(): boolean {
+        var t = this.tracks[0];
+        return !!t && !!t.sb && !this.held(t) && this.refusedAt < 0 &&
+            (!!t.xhr || !!t.waiting || t.sb.updating || t.next < t.segments.length && t.pos > t.segments[t.next].from);
+    }
+
+    /** The question asked (offers), at this turn's end (pump runs inside the buffers' own events) */
+    private ask(): void {
+        var self = this;
+        this.offered = this.tracks[0] ? this.tracks[0].next : -1;
+        this.offering = true;
+        Promise.resolve().then(function () {
+            self.offering = false;
+            if (!self.stopped && !(self.offer && self.offer())) {
+                self.pumpAll();
+            }
+        });
     }
 
     private open(startAt: number): void {
@@ -1309,8 +1347,9 @@ export class DashEngine implements Engine {
                     track.fresh = false;
                     track.pos += track.started;
                     while (track.next < track.segments.length && track.pos > track.segments[track.next].to) {
-                        track.next++;
+                        track.made[track.next++] = track.format;
                     }
+                    track.made[track.next] = track.format;
                     // Not the video past the start's window: the length set back to the window (as the TV puts the
                     // previous video's back) removes it, and the rest of its segment cannot be decoded without it
                     var after = i === 0 && this.window ? segmentAcross(track.segments, this.window) : -1;
@@ -1334,9 +1373,11 @@ export class DashEngine implements Engine {
                 var track = self.tracks[i];
                 // (a source closed, as after a media error, has let its buffers go: reading one throws, issue #19's
                 // webOS 1.4 TV; the media error is the engine's failure)
-                if (!track || pipe.source.readyState === 'closed') {
+                if (!track || sourceClosed(pipe)) {
                     return;
                 }
+                // (a removal ended, or what an append took: a piece refused full while paused is tried again)
+                track.fullRests = false;
                 if (track.tracing) {
                     track.tracing = false;
                     note('appended', (i ? 'audio' : 'video') + ' #' + track.traced + ' now ' + ranges((track.sb as SourceBuffer).buffered, 3));
@@ -1358,59 +1399,42 @@ export class DashEngine implements Engine {
             this.onFail('media');
             return;
         }
-        this.on('seeking', function () { self.seeked(); });
-        this.on('seeked', function () {
+        listen(this.video, this.listeners, 'seeking', function () { self.seeked(); });
+        listen(this.video, this.listeners, 'seeked', function () {
             clearTimeout(self.stuckTimer);
             self.seekedAt = Date.now();
             // (a seek that waited for this one: waitSeek)
             self.settle();
         });
-        this.on('waiting', function () { hopStalled(self.video, self.pending, self.landed, self.tracks); });
-        this.on('pause', function () { self.rest(); });
-        this.on('playing', function () {
+        listen(this.video, this.listeners, 'waiting', function () { hopStalled(self.video, self.pending, self.landed, self.tracks); });
+        listen(this.video, this.listeners, 'playing', function () {
             // (a start's window, as a seek's, waits for the picture to move: land; one being made is not a start's)
             if (self.window && self.landed < 0 && !self.narrowing && !self.played) {
                 self.played = true;
                 self.playedAt = Date.now();
                 self.playedFrom = timeOf(self.video);
             }
-            self.arm();
         });
-        this.on('timeupdate', function () { self.land(); });
-        this.on('error', function () { self.onFail('media'); });
+        listen(this.video, this.listeners, 'timeupdate', function () { self.land(); });
+        listen(this.video, this.listeners, 'error', function () { self.onFail('media'); });
         if (startAt > 0) {
             // Seek once the metadata is in (not possible before); requests start from there meanwhile
             this.pending = startAt;
-            this.on('loadedmetadata', function () {
+            listen(this.video, this.listeners, 'loadedmetadata', function () {
                 self.video.removeEventListener('loadedmetadata', self.listeners.loadedmetadata);
                 self.settle();
             });
             // A kept pipeline already has its metadata, so no event comes
             this.settle();
         }
-        this.arm();
+        // (the look goes on through a pause, as the other engines': a landing, a trim, a full piece or a failed request
+        // tried again; with nothing owed it reads the buffers and asks nothing)
+        this.timer = setInterval(function () {
+            self.land();
+            hopStalled(self.video, self.pending, self.landed, self.tracks);
+            self.pumpAll();
+        }, TICK_MS) as unknown as number;
         this.pumpAll();
-    }
-
-    private on(event: string, listener: () => void): void {
-        this.listeners[event] = listener;
-        this.video.addEventListener(event, listener);
-    }
-
-    private arm(): void {
-        if (!this.timer && !this.stopped) {
-            var self = this;
-            this.timer = setInterval(function () {
-                self.land();
-                hopStalled(self.video, self.pending, self.landed, self.tracks);
-                self.pumpAll();
-            }, TICK_MS) as unknown as number;
-        }
-    }
-
-    private rest(): void {
-        clearInterval(this.timer);
-        this.timer = 0;
     }
 
 
@@ -1601,13 +1625,14 @@ export class DashEngine implements Engine {
         if (this.stopped || this.held(track) || !sb || sb.updating || track.xhr || track.retryTimer) {
             return;
         }
-        // (a request failing RETRIES times while paused waits for the picture to play, as the live engine's: its tries
-        // end where the buffer runs low, which a pause never does; 'playing' arms the tick, which asks again)
-        if (track.failures > RETRIES && this.video.paused) {
+        // (a request failing RETRIES times while paused, as the live engine's: its tries end where the buffer runs low,
+        // which a pause never does; asked again at the first look once it plays. A piece the old engine refused again:
+        // not before its next try, engine.ts oldHeld)
+        if (retriesRested(track, this.video) || track.oldFull && oldHeld(track, this.video)) {
             return;
         }
         // (a source closed, as after a media error, has let its buffers go: reading one throws)
-        if (this.closed()) {
+        if (sourceClosed(this.pipe)) {
             return;
         }
         // (room being made for a piece the old engine refused: it waits meanwhile, as does another track's refused so;
@@ -1657,7 +1682,11 @@ export class DashEngine implements Engine {
             // appended: the segment is loaded again from its start instead (again), and trimmed between segments as any
             // (but in a seek, a window or a cut, whose append windows a reset of the parser would open)
             if (!track.full || !this.trim(track, true)) {
-                this.append(track, track.waiting);
+                // (paused, refused full, nothing removed since: not tried again until a removal, a jump or Play,
+                // engine.ts fullRested)
+                if (!fullRested(track, this.video)) {
+                    this.append(track, track.waiting);
+                }
                 return;
             }
             if (track.half < 0 || this.video.seeking || this.pending >= 0 || this.window || track.cut >= 0 || track.windowCut >= 0) {
@@ -1704,7 +1733,7 @@ export class DashEngine implements Engine {
         // buffer holds whole already (a jump back came up to the range it left ahead; not in a switch or a start's cut,
         // which append over what is there), in a seek's window up to its end (before a range it kept: the segment
         // across the window's end is there as far as the window lets it in), and up to the video's length (on webOS 1-2
-        // the sound's last segment cut where the picture ends: engine.ts endTogether, not fetched again after a jump
+        // the sound's last segment cut where the picture ends: engine.ts endStream, not fetched again after a jump
         // back)
         var b = sb.buffered;
         var inSeek = this.window > 0 && this.landed >= 0;
@@ -1723,6 +1752,15 @@ export class DashEngine implements Engine {
         if (track.next >= segments.length) {
             this.endIfDone();
             return;
+        }
+        // (a handover waits for a segment's end: offers. Not asked where it could not be made: a window up, a seek)
+        if (this.offer && track === this.tracks[0] && track.pos === segments[track.next].from && !this.window && this.pending < 0) {
+            if (!this.offering && this.offered !== track.next) {
+                this.ask();
+            }
+            if (this.offering) {
+                return;
+            }
         }
         // (how far ahead its loading is: a hole at the playhead does not lift the byte limit)
         if (!roomAhead(aheadOf(b, now, skips), this.bytesAhead(track, now, skips), this.most || Math.max(AHEAD, prefs().readAhead) * aheadPace(), track.timeNear(track.pos) - now, aheadMb(AHEAD_MB))) {
@@ -1771,12 +1809,13 @@ export class DashEngine implements Engine {
         req.done.then(function (data) {
             // (nor once the source has closed, as after a media error: its buffers let go, the append's read of one
             // throws, as the update handler knows)
-            if (track.gen !== gen || self.closed()) {
+            if (track.gen !== gen || sourceClosed(self.pipe)) {
                 return;
             }
             track.xhr = null;
             track.failures = 0;
             track.fresh = false;
+            track.made[track.next] = track.format;
             if (track === self.tracks[0] && timed && track.soons === soons) {
                 var ms = (ahead && ahead.came || Date.now()) - asked;
                 self.loaded(data.byteLength, ms);
@@ -1822,14 +1861,15 @@ export class DashEngine implements Engine {
             }
             // While the buffer still plays, a short network drop is waited out
             var ahead = bufferedEnd(bufferedOf(self.video), timeOf(self.video)) - timeOf(self.video);
-            if (++track.failures > RETRIES && ahead < STILL_AHEAD) {
+            var wait = failedWait(track, ahead);
+            if (wait < 0) {
                 self.onFail('network');
                 return;
             }
             track.retryTimer = setTimeout(function () {
                 track.retryTimer = 0;
                 self.pump(track);
-            }, 1000 * Math.min(track.failures, 5)) as unknown as number;
+            }, wait) as unknown as number;
         });
     }
 
@@ -1875,11 +1915,12 @@ export class DashEngine implements Engine {
         return bytes;
     }
 
-    /** Trims data more than BEHIND_S or BEHIND_MB behind the playhead to half that, at a segment start (a keyframe).
-     * Not during a seek (but for one stuck on a full buffer), nor with a segment half appended unless the buffer is
-     * full. True when a trim began (only: would begin, nothing removed; what the track holds, held, is counted all the
-     * same, as by any look). hard: room for a piece the old engine refused (squeeze): what lies behind halved
-     * whatever its size, during a seek on its way as for a full buffer */
+    /** Trims data more than BEHIND_S or BEHIND_MB behind the playhead to half that, at a segment start (a keyframe;
+     * engine.ts keptFrom). Not during a seek (but for one stuck on a full buffer), nor with a segment half
+     * appended unless the buffer is full, nor again what a removal did not free (trimHeld). True when a trim began
+     * (only: would begin, nothing removed; what the track holds, held, is counted all the same, as by any look).
+     * hard: room for a piece the old engine refused (squeeze): what lies behind halved whatever its size, during a
+     * seek on its way as for a full buffer */
     private trim(track: Track, only?: boolean, hard?: boolean): boolean {
         var v = this.video;
         var b = (track.sb as SourceBuffer).buffered;
@@ -1892,24 +1933,20 @@ export class DashEngine implements Engine {
             return false;
         }
         var now = timeOf(v);
-        var playing = track.byteAt(now);
-        var oldest = track.byteAt(b.start(0));
-        track.held = track.pos - oldest;
-        var behind = behindMb() * MB;
-        var keep = BEHIND_S;
-        if (hard) {
-            behind = Math.min(behind, playing - oldest);
-            keep = Math.min(keep, now - b.start(0));
-        } else if (now - b.start(0) <= BEHIND_S && playing - oldest <= behind) {
+        var start = b.start(0);
+        var oldest = track.pieceAt(start);
+        var playing = track.pieceAt(now);
+        track.held = track.pos - segments[oldest].from;
+        var i = keptFrom(PIECES, track, oldest, playing, now, start, segments[playing].from - segments[oldest].from, behindMb() * MB, !!hard);
+        // (never the segment the playhead is in: one longer than BEHIND_S, the oldest in the buffer, would go whole;
+        // nor up to the oldest's own start, a sliver where the buffer begins just short of it)
+        if (i <= oldest || segments[i].start <= start || segments[i].start > now) {
             return false;
         }
-        for (var i = segmentAt(segments, b.start(0)) + 1; i < segments.length && segments[i].from < playing; i++) {
-            if (now - segments[i].start <= keep / 2 && playing - segments[i].from <= behind / 2) {
-                break;
-            }
-        }
-        // (never the segment the playhead is in: one longer than BEHIND_S, the oldest in the buffer, would go whole)
-        if (i >= segments.length || segments[i].start <= b.start(0) || segments[i].start > now) {
+        if (trimHeld(track, start, segments[i].start)) {
+            // (webOS 1-2: asked before, nothing freed. For squeeze that is this track's halving done: no look more
+            // for it)
+            track.squeezed = track.squeezed || !!hard;
             return false;
         }
         if (only) {
@@ -1918,8 +1955,7 @@ export class DashEngine implements Engine {
         if (stuck) {
             note('dash full', (track === this.tracks[0] ? 'video' : 'audio') + '\'s buffer, the seek to ' + now.toFixed(2) + ' on its way: what lies behind it removed');
         }
-        (track.sb as SourceBuffer).remove(b.start(0), segments[i].start);
-        return true;
+        return trimOnce(track, track.sb as SourceBuffer, start, start, segments[i].start);
     }
 
     /** Issue #19, webOS 1-2: room made for a piece its buffer refused with SyntaxError, taken as full once (append,
@@ -1984,16 +2020,6 @@ export class DashEngine implements Engine {
         note('dash full', (track === this.tracks[0] ? 'video' : 'audio') + ', the playhead at ' + now.toFixed(2) + ': what lay loaded far ahead removed (' + ranges(b) + ')');
         sb.remove(from, b.end(n - 1) + 1);
         return true;
-    }
-
-    /** A piece the old engine refused (append, OLD_FULL) went in after the room made (squeeze): it was the buffer
-     * full, and what the video's held then is this run's room (room.ts learnRoomForRun) */
-    private proven(track: Track): void {
-        track.oldFull = false;
-        if (this.oldMb) {
-            learnRoomForRun(this.oldMb, OLD_FULL_WHY);
-            this.oldMb = 0;
-        }
     }
 
     /** A piece refused so let go (track: drop, again): the next one refused is taken as full anew; room making ends
@@ -2131,7 +2157,8 @@ export class DashEngine implements Engine {
             track.waiting = null;
             track.full = false;
             if (track.oldFull) {
-                this.proven(track);
+                oldProven(track, this.oldMb);
+                this.oldMb = 0;
             }
             if (video && ends) {
                 track.lastMid = (Math.max(ends.start, sb.appendWindowStart) + Math.min(ends.end, sb.appendWindowEnd)) / 2;
@@ -2139,48 +2166,28 @@ export class DashEngine implements Engine {
         } catch (e) {
             // (no append under way to write after)
             track.tracing = false;
-            var how = fullBy(e as Error, track.oldFull, track.oldTries);
+            var how = refusal(track, e as Error, video, data.byteLength, this.video, 'dash full', this.tracks);
             if (!how) {
                 // (refused again after the room made: Engine.fullAgain)
                 this.fullAgain = track.oldFull;
-                appendRefused(video, e as Error, data.byteLength);
                 this.onFail('media');
                 return;
             }
             // Buffer full: retried on the next tick, once there is more behind to trim. What the video's held then is
             // the TV's room (room.ts). The old engine's SyntaxError (issue #19, webOS 1-2), once: room made on every
             // track before the piece is tried again (squeeze; another track refused so meanwhile waits with it, room
-            // made anew for both); the room for this run only, once the piece goes in (proven)
+            // made anew for both); the room for this run only, once the piece goes in (oldProven). Refused so again
+            // (OLD_WAITS), it waits on: tried again at a look OLD_AGAIN_MS on, through a pause only its first while (pump,
+            // engine.ts oldHeld)
             if (how === OLD_FULL) {
                 this.oldMb = this.heldMb();
                 note('dash full', (video ? 'video' : 'audio') + ', ' + data.byteLength + ' B: SyntaxError taken as full, room made at ' + timeOf(this.video).toFixed(2));
-                track.oldFull = true;
-                track.oldTries = 0;
-                track.oldNext = 0;
-                track.oldRests = 0;
                 this.tight = true;
                 this.squeezes = 0;
-                for (var i = 0; i < this.tracks.length; i++) {
-                    this.tracks[i].squeezed = false;
-                }
-            } else if (how === OLD_WAITS) {
-                // (tried again by the track's own timer, as a request that failed is: no look at it meanwhile (pump),
-                // and one also while the video is paused, the engine's tick resting then. Paused, only its first
-                // while: then the piece is left until Play, no timer going through a pause for it)
-                var self = this;
-                if (oldWaits(track, this.video.paused, 'dash full', video ? 'video' : 'audio', data.byteLength)) {
-                    track.retryTimer = setTimeout(function () {
-                        track.retryTimer = 0;
-                        self.pump(track);
-                    }, OLD_AGAIN_MS) as unknown as number;
-                } else if (!this.listeners.play) {
-                    // ('playing' arms the tick only once the picture moves, which it may wait for this very piece
-                    // to do; heard on such a TV alone, from the first piece left so)
-                    this.on('play', function () { self.pumpAll(); });
-                }
             } else if (video && !track.full) {
                 learnRoom(this.heldMb(), 'the buffer refused more');
             }
+            track.fullRests = how === FULL && this.video.paused;
             track.waiting = data;
             track.full = true;
         }
@@ -2217,16 +2224,8 @@ export class DashEngine implements Engine {
         return track && track.sb ? Math.max(bufferedMb(track.sb, track.topRate), track.held / MB) : 0;
     }
 
-    /** Whether the source has closed under the engine, as after a media error: its buffers let go, reading one throws
-     * (issue #19's webOS 1.4 TV: the element may still say it can play meanwhile). The media error is the engine's
-     * failure, told by the element. Each entry from outside returns on it, as the signed-in and live engines' do: a
-     * jump's landing, the element's seeking, the tick (pump), an answer's bytes; a buffer's update has its own */
-    private closed(): boolean {
-        return !!this.pipe && this.pipe.source.readyState === 'closed';
-    }
-
     private seeked(): void {
-        if (this.closed()) {
+        if (sourceClosed(this.pipe)) {
             return;
         }
         var t = timeOf(this.video);
@@ -2246,8 +2245,7 @@ export class DashEngine implements Engine {
                 continue;
             }
             // Continue from the segment at the end of what is buffered at the new time (a segment already in flight
-            // there is kept, as is one loaded but still appending: not in buffered yet), asked for now: paused, the
-            // tick rests until it plays, which needs it
+            // there is kept, as is one loaded but still appending: not in buffered yet), asked for now
             var end = bufferedEnd(sb.buffered, t, 0.04);
             var next = segmentAt(track.segments, end);
             // (the audio a seek's window set to go on from where its part ends, narrow: that segment, however little of
@@ -2289,6 +2287,17 @@ export class DashEngine implements Engine {
         }
     }
 
+    /** Engine.formatAt */
+    formatAt(t: number): Format | null {
+        var track = this.tracks[0];
+        return track && track.made[segmentAt(track.segments, t)] || null;
+    }
+
+    /** Engine.aheadIn */
+    aheadIn(b: TimeRanges, t: number): number {
+        return aheadOf(b, t, this.skipsAhead());
+    }
+
     /** Engine.allIn: every track's segments all appended, none on its way or waiting */
     allIn(): boolean {
         for (var i = 0; i < this.tracks.length; i++) {
@@ -2301,10 +2310,10 @@ export class DashEngine implements Engine {
     }
 
     /** Ends the stream once all segments of all tracks are appended (on webOS 1-2 both ending together first, the
-     * length then theirs: engine.ts endTogether; the cut a lowered length makes comes back here at its updateend) */
+     * length then theirs: engine.ts endStream; the cut a lowered length makes comes back here at its updateend) */
     private endIfDone(): void {
-        if (this.allIn() && !anyUpdating(this.tracks) && this.pipe && this.pipe.source.readyState === 'open') {
-            this.length = endTogether(this.pipe, this.tracks, this.length);
+        if (this.allIn()) {
+            this.length = endStream(this.pipe, this.tracks, this.length);
         }
     }
 }

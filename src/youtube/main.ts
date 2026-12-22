@@ -98,6 +98,8 @@ initPerf();
 watchScripts();
 mark('start');
 var root = document.getElementById('app') as HTMLElement;
+/** The classes of #app drawn after every key, as written (drawRootClass) */
+var rootClasses: { [name: string]: boolean } = {};
 var stage = h('div', 'bd-stage');
 // Theme first: screens are laid out with its sizes, and beside the rail as Settings › Screens › Auto-hide has them
 applyTheme(prefs().theme);
@@ -425,13 +427,8 @@ function hidesTaken(): void {
  * over a section, which keep their own margins): the open rail pushes it further (by-app--bare, ui/theme.ts
  * setRailWidth). Written only where that changed (after every key: no string made at one otherwise) */
 function drawBare(): void {
-    var bare = sideHidden() && current !== 'search' && !pages.length;
-    if (bare !== bareShown) {
-        bareShown = bare;
-        toggleClass(root, 'by-app--bare', bare);
-    }
+    drawRootClass('by-app--bare', sideHidden() && current !== 'search' && !pages.length);
 }
-var bareShown = false;
 
 /** OK on a channel in Subscriptions opens its channel page; without one, its latest videos as a grid */
 function openSubChannel(c: SubChannel): void {
@@ -657,7 +654,7 @@ function section(id: string): Screen {
             (sections[id] as SettingsView).onPreview = previewBehind;
             (sections[id] as SettingsView).onRailOpen = function (on) {
                 menu.showOpen(on);
-                toggleClass(root, 'by-app--rail', on || menuFocused);
+                drawRootClass('by-app--rail', on || menuFocused);
             };
             (sections[id] as SettingsView).onCover = function (on) { menu.cover(on); };
             // (after the key's own frame, as the clock's style: the choice ticked first, the screens moved after)
@@ -2253,73 +2250,76 @@ function preloadFocused(): void {
     if (ownPress()) {
         askTimer = setTimeout(askFocused, ASK_MS) as unknown as number;
     }
-    readyTimer = setTimeout(function () { readyFocused(false); }, READY_REST_MS) as unknown as number;
+    readyTimer = setTimeout(readyFocused, READY_REST_MS) as unknown as number;
     pageTimer = setTimeout(pageFocused, PAGE_REST_MS) as unknown as number;
-    preloadTimer = setTimeout(function () {
-        var p = prefs();
-        if (own.busy || tv.busy || document.hidden) {
-            return;
+    preloadTimer = setTimeout(preloadRest, PRELOAD_REST_MS) as unknown as number;
+}
+
+/** preloadFocused's longer rest came (PRELOAD_REST_MS; named: no function made at every key) */
+function preloadRest(): void {
+    var p = prefs();
+    if (own.busy || tv.busy || document.hidden) {
+        return;
+    }
+    // A channel's Play mix: its preview in the banner after YouTube's delay, the header over it, as YouTube's
+    var view = screen();
+    var header = view instanceof ChannelView ? view.headerPreview() : null;
+    if (header) {
+        var channel = view as ChannelView;
+        var wanted = header;
+        if (p.previews !== 'off' && p.channelBanner === 'video' && !tv.warming) {
+            headerTimer = setTimeout(function () {
+                if (own.busy || tv.busy || document.hidden || screen() !== channel || !channel.headerPreview()) {
+                    return;
+                }
+                tv.shutDown();
+                // (under the page: its header shows on the video; the banner's picture gives way as the player
+                // displays the video, its copy of the picture over it, not before)
+                preview.show(wanted.id, wanted.frame, p.previews === 'sound' && wanted.sound, { square: true, under: true,
+                    began: function () { underPage(channel, true); }, done: function () { underPage(channel, false); } });
+            }, Math.max(0, wanted.delay - PRELOAD_REST_MS)) as unknown as number;
         }
-        // A channel's Play mix: its preview in the banner after YouTube's delay, the header over it, as YouTube's
-        var view = screen();
-        var header = view instanceof ChannelView ? view.headerPreview() : null;
-        if (header) {
-            var channel = view as ChannelView;
-            var wanted = header;
-            if (p.previews !== 'off' && p.channelBanner === 'video' && !tv.warming) {
-                headerTimer = setTimeout(function () {
-                    if (own.busy || tv.busy || document.hidden || screen() !== channel || !channel.headerPreview()) {
-                        return;
-                    }
-                    tv.shutDown();
-                    // (under the page: its header shows on the video; the banner's picture gives way as the player
-                    // displays the video, its copy of the picture over it, not before)
-                    preview.show(wanted.id, wanted.frame, p.previews === 'sound' && wanted.sound, { square: true, under: true,
-                        began: function () { underPage(channel, true); }, done: function () { underPage(channel, false); } });
-                }, Math.max(0, wanted.delay - PRELOAD_REST_MS)) as unknown as number;
-            }
-            return;
+        return;
+    }
+    var tile = focusedTile();
+    readyForFilms(tile);
+    // A channel's sub page button (Videos, Shorts, ...): that page, as a page tile's
+    var sub = view instanceof ChannelView ? view.focusedPage() : null;
+    if (sub) {
+        pageReady(sub);
+        return;
+    }
+    // A playlist's preview plays in its frame as its own setting says (not in the tile), its details asked for (not
+    // while the screen's pictures are still loading)
+    var list = listScreen();
+    var frame = list && list.frame;
+    var previews = frame ? !!frame.preview() : p.previews !== 'off';
+    var waiting = tv.warming || picturesWaiting();
+    if (frame && !waiting) {
+        frame.details();
+    }
+    var video = waiting || !p.preload && !previews ? null : tile;
+    if (!video || video.page || video.movie) {
+        if (video && video.page) {
+            pageReady(video.page, knownOf(video));
         }
-        var tile = focusedTile();
-        readyForFilms(tile);
-        // A channel's sub page button (Videos, Shorts, ...): that page, as a page tile's
-        var sub = view instanceof ChannelView ? view.focusedPage() : null;
-        if (sub) {
-            pageReady(sub);
-            return;
+        return;
+    }
+    if (p.preload) {
+        readyFocused(true);
+        if (!own.readyFor(video.id)) {
+            preloadTile(video);
         }
-        // A playlist's preview plays in its frame as its own setting says (not in the tile), its details asked for (not
-        // while the screen's pictures are still loading)
-        var list = listScreen();
-        var frame = list && list.frame;
-        var previews = frame ? !!frame.preview() : p.previews !== 'off';
-        var waiting = tv.warming || picturesWaiting();
-        if (frame && !waiting) {
-            frame.details();
-        }
-        var video = waiting || !p.preload && !previews ? null : tile;
-        if (!video || video.page || video.movie) {
-            if (video && video.page) {
-                pageReady(video.page, knownOf(video));
-            }
-            return;
-        }
-        if (p.preload) {
-            readyFocused(true);
-            if (!own.readyFor(video.id)) {
-                preloadTile(video);
-            }
-        }
-        // A preview, not of the video just closed (OK resumes it), nor of the one a playlist's frame plays on
-        var box = focusedFrame();
-        if (list && own.leftId !== video.id && !preview.playing(video.id)) {
-            showOnStage(list, video.id);
-        } else if (!list && previews && box && own.leftId !== video.id) {
-            // Release YouTube's app kept for films: the preview needs the decoder
-            tv.shutDown();
-            preview.show(video.id, box, p.previews === 'sound');
-        }
-    }, PRELOAD_REST_MS) as unknown as number;
+    }
+    // A preview, not of the video just closed (OK resumes it), nor of the one a playlist's frame plays on
+    var box = focusedFrame();
+    if (list && own.leftId !== video.id && !preview.playing(video.id)) {
+        showOnStage(list, video.id);
+    } else if (!list && previews && box && own.leftId !== video.id) {
+        // Release YouTube's app kept for films: the preview needs the decoder
+        tv.shutDown();
+        preview.show(video.id, box, p.previews === 'sound');
+    }
 }
 
 /** The tile the app opened on, once its first screen rests: its video's streams, the heads of its start and its
@@ -2388,10 +2388,11 @@ function pageFocused(): void {
 }
 
 /** The focused video tile's video loaded paused and hidden (own.ready), so OK starts it at once: after READY_REST_MS of
- * rest, or once the longer rest's preload comes (late: the screen's pictures were still coming). A closed video kept to
+ * rest (preloadFocused's timer, which passes nothing: not late), or once the longer rest's preload comes (late: the
+ * screen's pictures were still coming). A closed video kept to
  * resume goes for it (not for its own tile: OK resumes it there). Not a live stream (its preload fetches its newest
  * segments), nor while YouTube's player holds the decoder for films */
-function readyFocused(late: boolean): void {
+function readyFocused(late?: boolean): void {
     var video = focusedTile();
     // (the screen's pictures checked last: it measures them; the late call comes once preloadFocused found them in)
     if (!prefs().preload || !video || video.page || video.movie || video.live || own.busy || tv.busy || tv.warming || tv.ready ||
@@ -2467,7 +2468,17 @@ function screenHolds(): boolean {
 /** Pages over a section (History, a playlist, a channel) have no rail, as a page made for the preview behind Settings
  * has none (pageBehind) */
 function drawPageClass(): void {
-    toggleClass(root, 'by-app--page', (pages.length > 0 || !!(behind && behind.page)) && !menuFocused && metrics().ways.pagesOverAll);
+    drawRootClass('by-app--page', (pages.length > 0 || !!(behind && behind.page)) && !menuFocused && metrics().ways.pagesOverAll);
+}
+
+/** One of the app's classes that updateMenu draws after every key, written only where it changed (no string made at a
+ * key otherwise; the first write of each goes to toggleClass, which reads the element); every writer of these goes
+ * through here, so what is kept is what #app has */
+function drawRootClass(name: string, on: boolean): void {
+    if (rootClasses[name] !== on) {
+        rootClasses[name] = on;
+        toggleClass(root, name, on);
+    }
 }
 
 /** After every key: only one of rail and screen shows focus */
@@ -2475,8 +2486,8 @@ function updateMenu(): void {
     var view = screen();
     menu.setFocused(menuFocused);
     // As YouTube: the open rail pushes the screen right; Search has a back arrow instead of the rail
-    toggleClass(root, 'by-app--rail', menuFocused);
-    toggleClass(root, 'by-app--search', current === 'search' && !menuFocused);
+    drawRootClass('by-app--rail', menuFocused);
+    drawRootClass('by-app--search', current === 'search' && !menuFocused);
     drawPageClass();
     drawBare();
     if (view.setFocused) {

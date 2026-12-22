@@ -29,10 +29,15 @@ import java.util.TreeSet;
  * request brings that segment of both kinds (the server sends the sound's with the picture's whatever tracks a
  * request names), so the two kinds' asks for a number share one request: the kind that asks first makes it on its
  * loading thread, the other waits for its answer (and makes it itself where the first was let go meanwhile).
- * A segment that is made is asked by its place in the stream's own time, counted from the last segment the server
- * told the time of (where an answer brings another number than the one asked, its time is the new measure and the
- * ask goes again). One to come is asked as what follows the segment before it, named as held: the server then holds
- * the request until it is made (~5 s); an answer without it is asked again until TIMEOUT_MS.
+ * A segment is asked as what follows the one before it, that one named as held, as YouTube's own player asks, where
+ * the one before is the last the server told the time of (the newest of the picture's an answer brought) or the
+ * segment is to come: the server sends what follows what a request names, whatever its time says. One to come it
+ * holds until it is made (~5 s); an answer without it is asked again until TIMEOUT_MS. Else (a landing) a segment is
+ * asked by its place in the stream's own time, counted from the last segment the server told the time of (where an
+ * answer brings another number than the one asked, its time is the new measure and the ask goes again: as following
+ * it where it is the one before, else by time). By time alone it may not come: the server finds a segment by an even
+ * grid, the times it tells follow the content (seen on the TV 2026-12-20: a segment of 0.13 s at an ad break's
+ * start, the told times then 4.86 s behind the grid).
  * A player's time past the server's window's end (on a stream with no rewind, and on CBS News's, two segments behind
  * the head) is taken back to it, and the server sends what is there, whatever is asked: a segment past it is asked from
  * there, what lies between named as held, as YouTube's own player asks; its end counted back from the newest segment
@@ -273,13 +278,15 @@ final class SabrLive {
             byte[] body;
             String to;
             int in;
+            int picture;
             synchronized (this) {
                 Wire.Ask ask = ask(video, audio, 1, Wire.HEAD);
                 body = Wire.request(ask);
                 to = Net.on(url) + "&rn=" + (++rn);
                 in = playback;
+                picture = video.itag;
             }
-            Answer a = request(to, body, true, asked, in);
+            Answer a = request(to, body, true, asked, in, picture);
             if (a == null) {
                 continue;
             }
@@ -427,12 +434,14 @@ final class SabrLive {
                 if (sq < from) {
                     throw new IOException("live sabr: segment " + sq + " is behind what the server serves (from " + from + ")");
                 }
-                // Asked at its place, or to come at the one before it (what follows it; the head's number is the
-                // server's latest answer's), or where the window's end is told at the newest segment in it (never past
-                // the head); what lies from there to it named as held
+                // Asked from the window's end where that is told and the segment lies past it (never past the head);
+                // else at the one before it where it is to come (the head's number is the server's latest answer's) or
+                // that one is the last whose time the server told and is served; else at its own place. What lies from
+                // there to it is named as held. (A segment inside a told window is asked as any other, live-sabr.ts)
                 coming = head >= 0 && sq > head;
+                boolean follows = knownSq >= 0 && knownSq == sq - 1 && sq > from;
                 int upto = behind >= 0 ? Math.max(from, head - behind) : -1;
-                int place = upto >= 0 && (sq - upto) * segmentMs <= READAHEAD_MS ? Math.min(sq, upto) : coming ? sq - 1 : sq;
+                int place = upto >= 0 && sq > upto && (sq - upto) * segmentMs <= READAHEAD_MS ? upto : coming || follows ? sq - 1 : sq;
                 Wire.Ask ask = ask(v, a, 0, timeOf(place) + segmentMs / 2);
                 if (place < sq) {
                     long span = (sq - place) * segmentMs;
@@ -443,7 +452,7 @@ final class SabrLive {
                 to = Net.on(url) + "&rn=" + (++rn);
                 in = playback;
             }
-            Answer got = request(to, body, made && !coming, asked, in);
+            Answer got = request(to, body, made && !coming, asked, in, v.itag);
             if (got == null) {
                 continue;
             }
@@ -526,8 +535,8 @@ final class SabrLive {
 
     /** One request and its answer, read whole; what it tells beyond its segments taken note of. watched: no data for a
      * while is a stuck network (else it waits for a segment to come). Null: it was asked before a renewal, and tells
-     * the playback after it nothing (asked again there) */
-    private Answer request(String to, byte[] body, boolean watched, Asked asked, int in) throws IOException {
+     * the playback after it nothing (asked again there). picture: the itag of the picture's format it asks for */
+    private Answer request(String to, byte[] body, boolean watched, Asked asked, int in, int picture) throws IOException {
         Net.Http http = Net.to(to, agent, !watched);
         asked.http = http;
         boolean answered = false;
@@ -558,7 +567,7 @@ final class SabrLive {
             if (in != playback) {
                 return null;
             }
-            took(a);
+            took(a, picture);
         }
         if (!a.error.isEmpty()) {
             throw new Sabr.Refused("sabr " + a.error, "live sabr answer");
@@ -665,8 +674,9 @@ final class SabrLive {
         }
     }
 
-    /** What an answer tells beyond its segments (the lock held) */
-    private void took(Answer a) {
+    /** What an answer tells beyond its segments (the lock held); picture: the itag of the picture's format it was asked
+     * for (as the page's take: an answer in the format played before a quality change still gives the stream's time) */
+    private void took(Answer a, int picture) {
         if (a.cookie != null) {
             cookie = a.cookie;
         }
@@ -709,7 +719,7 @@ final class SabrLive {
             head = Math.max(head, piece.header.number);
             // (a segment of the picture's: its start is the stream's time to the millisecond; the sound's lies a frame
             // off, and is taken only where none is known)
-            if (piece.header.itag == video.itag || knownSq < 0) {
+            if (piece.header.itag == picture || knownSq < 0) {
                 knownSq = piece.header.number;
                 knownMs = piece.header.startMs;
             }

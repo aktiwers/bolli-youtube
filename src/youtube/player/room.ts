@@ -166,6 +166,20 @@ export function learnRoomForRun(mb: number, why: string): void {
     problem('info', 'player', 'this TV\'s video buffer took about ' + room + ' MB (' + why + '): less is loaded ahead until the app starts again');
 }
 
+/** Why a room is learned for the run where the old engine's refusal was taken as full (learnRoomForRun: never kept, as
+ * a parse error would lower every later video's loading on that TV for good) */
+var OLD_FULL_WHY = 'the old engine refused an append (SyntaxError)';
+/** A piece the old engine refused (fullBy: OLD_FULL, engine.ts refusal) went in after the room made (an engine's
+ * squeeze): it was the buffer full, and mb, what the video's buffer held at that refusal, is this run's room (0: none
+ * kept; the engine forgets its own after this). A SyntaxError may also be a parse error: then the piece never goes in
+ * and nothing is learned. Here, not in engine.ts, as this module reads engine.ts's values as it loads */
+export function oldProven(track: { oldFull: boolean }, mb: number): void {
+    track.oldFull = false;
+    if (mb) {
+        learnRoomForRun(mb, OLD_FULL_WHY);
+    }
+}
+
 /** Media an engine put into the video's buffer found gone ahead of the playhead (at, s), the buffer holding held
  * megabytes: the TV made room by itself. Learned for the run (learnRoomForRun), and told in the play log with what the
  * engine does (how) */

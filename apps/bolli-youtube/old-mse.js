@@ -9,6 +9,9 @@
 // - A source buffer: appendBuffer appends at once and is `updating` until its updateend, in a timer as the standard's
 //   is; remove removes nothing (the draft cannot: the TV frees what it needs) and ends the same way; abort stops one
 //   under way; the append window is kept but not applied.
+// Measured in LG's webOS 1.2 emulator, 2026-12-21 (issue #46: no live stream started on a webOS 1.4 TV): the draft
+// applies timestampOffset; its parser refuses a top-level emsg box (YouTube's live segments each carry one) and ends
+// the source with element error 4, a buffer read then throwing InvalidStateError. live-engine.ts hides that box.
 (function (g) {
     var Draft = g.WebKitMediaSource;
     if (g.MediaSource || !Draft) {

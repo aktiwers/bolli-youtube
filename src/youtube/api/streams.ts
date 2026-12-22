@@ -354,11 +354,11 @@ var kept: { id: string; sabr: boolean; at: number; streams: Promise<Streams>; go
  * refusal names too: the iOS client is left (iosLeft), not asked */
 export function streams(id: string, fresh?: boolean, how?: 'ios' | 'lookup'): Promise<Streams> {
     // (while the bot check is known, the ask that finds out whether it still holds is one request, with a new
-    // visitor id at once: not the refusal first and then that. Once a guest's streams came under it (botPassed) the
+    // visitor id at once: not the refusal first and then that. Once a guest's streams came under it (botStep 'came') the
     // visitor id that got them is asked with, as ever: not a new one for every request)
     var lookup = how === 'lookup';
     return keep(id, false, function () {
-        var b = botKnown();
+        var b = knownOf(bot);
         return ask(id, !!b && !b.passed, how === 'ios' || learnedNow(iosOnly, id), lookup);
     }, fresh, lookup);
 }
@@ -412,15 +412,15 @@ var learnedUntil = 0;
 var LEARNED_MS = 30 * 60 * 1000;
 /** The account's streams played where the guest's had failed (the player's ladder switched methods and started the
  * video anew by them): the last such video and when. A second video so within SWITCHED_MS makes the account's first
- * for every video for LEARNED_MS (sabrUntil; 0: not), on a TV where a guest's playback keeps failing; one passing
- * failure teaches nothing (it took the guest's fallback and the Sound panel's offers away for 30 min). Seen
- * 2026-12-05: a 2017 HD LG (32LJ600B) had every video stop and start anew about 32 s in since 0.1.389, which had
- * stopped learning from a switch (up to 0.1.388 one switch made the account's first for 30 min). That was taken
- * for a line that drops; its Error log of 2026-12-09 showed otherwise: the line answering, YouTube's media server
- * refused the guest's requests from about a minute into each video on (HTTP 403 at 61.3 s of content, the playhead
- * at 31.3 s), and the new URLs of a renewal in place were refused again at the same place within a second. That
- * refusal is learned for itself (guestCut) and the player hands such a video over to the account's streams in place
- * (player/own-player.ts handOverTo), which is no switch counted here: only one that started the video anew is */
+ * for every video for LEARNED_MS (sabrUntil; 0: not); one passing failure teaches nothing (up to 0.1.388 one switch
+ * did: it took the guest's fallback and the Sound panel's offers away for 30 min; 0.1.389 learned from none, and a
+ * 2017 HD LG, 32LJ600B, then stopped and started every video anew about 32 s in, 2026-12-05). It is the net under
+ * a guest's way that fails on video after video for a cause the app has no memory of its own for. That TV's cause
+ * has one since (YouTube's media server refusing a guest from about a minute into each video on: guestCut; the
+ * player hands such a video over in place, player/own-player.ts handOverTo, which is no switch counted here: only
+ * one that started the video anew is). What the rule still catches: a guest's media refused from a video's very
+ * first piece on, which the cut does not hold (one learned at 0 s never counts as on: guestCut), and whatever fails
+ * so next */
 var switched: { id: string; at: number } | null = null;
 var SWITCHED_MS = 10 * 60 * 1000;
 var sabrUntil = 0;
@@ -435,15 +435,59 @@ var sabrUntil = 0;
  * tell YouTube of a client that does not take its no) */
 var BOT_MS = 10 * 60 * 1000;
 var BOT_MOST_MS = 60 * 60 * 1000;
+/** A refusal of the guest kept as the TV's own (the bot check, the guest's cut, guest live: one fact, YouTube refusing
+ * the guest on this line, met in three places): when it was met (at) and how long it is taken to hold after that
+ * (wait, ms) */
+interface Refusal {
+    at: number;
+    wait: number;
+}
+/** One kind of kept refusal: its storage key, what else a kept one needs to be taken (valid: the record's own fields;
+ * at > 0 is every kind's), and the record as known (null: none; undefined: not read yet: knownOf reads it once a run) */
+interface RefusalKind<T extends Refusal> {
+    key: string;
+    valid(x: T): boolean;
+    now: T | null | undefined;
+}
+
+/** A kind's record as known, read from storage the first time a run asks for it */
+function knownOf<T extends Refusal>(k: RefusalKind<T>): T | null {
+    if (k.now === undefined) {
+        var stored = load<T>(k.key);
+        k.now = stored && stored.at > 0 && k.valid(stored) ? stored : null;
+    }
+    return k.now;
+}
+
+/** A kind's record learned anew or changed (x), or forgotten (null: its key gone); written only when it changes */
+function keptAs<T extends Refusal>(k: RefusalKind<T>, x: T | null): void {
+    k.now = x;
+    if (x) {
+        save(k.key, x);
+    } else {
+        forget(k.key);
+    }
+}
+
+/** Whether a refusal learned at `at` for `wait` ms holds at now (a clock set back since: not) */
+function holdsNow(x: Refusal | null, now: number): boolean {
+    var since = x ? now - x.at : -1;
+    return !!x && since >= 0 && since < x.wait;
+}
+
+/** The wait a refusal learned anew gets: first, or twice the last one where it was known before, until most */
+function nextWait(before: Refusal | null, first: number, most: number): number {
+    return before && before.wait ? Math.min(most, before.wait * 2) : first;
+}
+
 /** The bot check as the guest path last met it: when it refused, for how long SABR goes first after that (0: the
  * guest path is asked at the next start), the addresses it refused at (from: each as a number made of it, the
  * last FROM of them; none in a state kept before 2026-11-30), and how many guest's streams in a row have come since
- * (passed; none: the wait is not over, or nothing was asked since). null: not known; undefined: not read yet. Kept,
- * as the TV's own (the check is its address's, whoever watches): a start of the app under it goes by SABR at once, and
- * its wait goes on growing */
+ * (passed; none: the wait is not over, or nothing was asked since). null: not known. Kept, as the TV's own (the check
+ * is its address's, whoever watches): a start of the app under it goes by SABR at once, and its wait goes on growing */
 var BOT_KEY = 'youtube.botCheck';
 var FROM = 4;
-/** A known check is forgotten once this many guest's streams in a row have come (botPassed). One alone does not end
+/** A known check is forgotten once this many guest's streams in a row have come (botStep 'came'). One alone does not end
  * it: a check that stands lets some videos through (the TV, 2026-12-11: one came at a start, and with the check
  * forgotten every tile's rest after it was refused twice and showed no preview until a video was opened). Up to
  * 0.1.402 that was mended at the other end, a first refusal learned wherever an account in use met it, a tile's rest
@@ -455,33 +499,67 @@ var PASSES = 3;
 /** How many guest's streams came in this run of the app (ask): a refusal held for a later start (refusedAhead) is an
  * old one once another came after it */
 var guestCame = 0;
-interface BotCheck {
-    at: number;
-    wait: number;
+interface BotCheck extends Refusal {
     from?: number[];
     passed?: number;
 }
-var bot: BotCheck | null | undefined;
+var bot: RefusalKind<BotCheck> = { key: BOT_KEY, valid: function (x) { return x.wait >= 0; }, now: undefined };
 /** The address YouTube sees this TV at, as the last signed-in reply's stream URL named it (addressOf; 0: none yet) */
 var address = 0;
+/** What moves the bot check's record (botStep) */
+export type BotEvent = 'refused' | 'came' | 'address' | 'gone';
 
-/** Whether a refusal learned at `at` for `wait` ms holds now (a clock set back since: not): the bot check's, guestCut's */
-function holdsNow(x: { at: number; wait: number } | null): boolean {
-    var since = x ? Date.now() - x.at : -1;
-    return !!x && since >= 0 && since < x.wait;
-}
-
-/** The wait a refusal learned anew gets: first, or twice the last one where it was known before, until most */
-function nextWait(before: { wait: number } | null, first: number, most: number): number {
-    return before && before.wait ? Math.min(most, before.wait * 2) : first;
-}
-
-function botKnown(): BotCheck | null {
-    if (bot === undefined) {
-        var kept = load<BotCheck>(BOT_KEY);
-        bot = kept && kept.at > 0 && kept.wait >= 0 ? kept : null;
+/** The bot check's rule, all of it: its record as known (null: none), an event, the time now and the TV's address now
+ * (here) give the record after the event (the same one: nothing changes; null: forgotten). Pure: botBy keeps and tells
+ * what it gives */
+export function botStep(b: BotCheck | null, event: BotEvent, now: number, here: number): BotCheck | null {
+    if (event === 'refused') {
+        // The check refused the guest path (botRefusedNow): SABR first from now, for BOT_MS, or twice the wait before
+        // where it was known (at another address than before it begins anew: wait 0, 'address'). Within a wait it
+        // changes nothing (one refusal is told twice: by the request that met it, and by the start SABR then played)
+        if (holdsNow(b, now)) {
+            return b;
+        }
+        var from = (b && b.from || []).filter(function (a) { return a !== here; });
+        return { at: now, wait: nextWait(b, BOT_MS, BOT_MOST_MS), from: (here ? from.concat([here]) : from).slice(-FROM) };
     }
-    return bot;
+    if (event === 'address') {
+        // The TV at another address (addressSeen: here is the new one). Under a check known from other addresses alone
+        // (the router started anew, another network), the check may not hold here: its wait is over, so the next start
+        // asks the guest path (one request), and is back on it at once where it answers. An address the check already
+        // refused at brings nothing (a line with two addresses, IPv4 and IPv6, goes between them)
+        return b && b.wait && b.from && b.from.length && b.from.indexOf(here) < 0 ? { at: b.at, wait: 0, from: b.from } : b;
+    }
+    if (event === 'came' && b) {
+        // A guest's streams came (ask). Under a known check its wait is over (the guest path first again, asked as
+        // ever: streams) but it stays known, so the refusal that follows where it still stands is learned by whatever
+        // meets it, a tile's rest too; after PASSES of them in a row it is forgotten
+        var passed = (b.passed || 0) + 1;
+        return passed >= PASSES ? null : { at: b.at, wait: 0, from: b.from, passed: passed };
+    }
+    // ('gone': SABR going first for it failed, botGone: it is no reason for SABR first then)
+    return event === 'gone' ? null : b;
+}
+
+/** The bot check's record moved by an event (botStep): kept where it changed, and told in the Error log */
+function botBy(event: BotEvent): void {
+    var before = knownOf(bot);
+    var after = botStep(before, event, Date.now(), address);
+    if (after === before) {
+        return;
+    }
+    keptAs(bot, after);
+    if (!after) {
+        problem('info', 'streams', 'YouTube\'s bot check is no longer taken to be on: a guest\'s requests are made as ever');
+    } else if (event === 'refused') {
+        // (what the app works around is told too: the Error log)
+        problem('warn', 'streams', 'YouTube\'s bot check refuses a guest\'s requests here: the account\'s streams first, a guest\'s tried again in ' + Math.round(after.wait / 60000) + ' min',
+            'status LOGIN_REQUIRED · bot check · wait ' + after.wait + ' ms · refused at ' + (after.from || []).length + ' address(es)');
+    } else if (event === 'address') {
+        problem('info', 'streams', 'another address than YouTube\'s bot check refused at: a guest\'s request is tried at the next start');
+    } else if (after.passed === 1) {
+        problem('info', 'streams', 'a guest\'s request got past YouTube\'s bot check: a guest\'s first again; the check stays known until ' + PASSES + ' in a row have');
+    }
 }
 
 /** The address a stream URL was made for (its ip parameter: the one YouTube saw the request come from), as a number
@@ -499,21 +577,13 @@ function addressOf(url: string): number {
     return ip ? n + 1 : 0;
 }
 
-/** A signed-in reply's stream URL came: the address it names is this TV's now. Under a bot check known from other
- * addresses alone (the router started anew, another network), the check may not hold here: its wait is over, so the
- * next start asks the guest path (one request), and is back on it at once where it answers. An address the check
- * already refused at brings nothing (a line with two addresses, IPv4 and IPv6, goes between them) */
+/** A signed-in reply's stream URL came: the address it names is this TV's now (what that does to a known check:
+ * botStep 'address') */
 export function addressSeen(url: string): void {
     var now = addressOf(url);
-    var b = botKnown();
-    if (!now || now === address) {
-        return;
-    }
-    address = now;
-    if (b && b.wait && b.from && b.from.length && b.from.indexOf(now) < 0) {
-        bot = { at: b.at, wait: 0, from: b.from };
-        save(BOT_KEY, bot);
-        problem('info', 'streams', 'another address than YouTube\'s bot check refused at: a guest\'s request is tried at the next start');
+    if (now && now !== address) {
+        address = now;
+        botBy('address');
     }
 }
 
@@ -521,26 +591,15 @@ export function addressSeen(url: string): void {
  * back since: not known). While it is, nothing asks the guest path: a start, a tile's rest (firstStreams), a tile's
  * length (views/tiles.ts) */
 export function botOn(): boolean {
-    return holdsNow(botKnown());
+    return holdsNow(knownOf(bot), Date.now());
 }
 
-/** The bot check refused the guest path: SABR first from now, for BOT_MS, or twice the wait before where it was
- * known (at another address than before it begins anew: wait 0, addressSeen). Within a wait it changes nothing (one
- * refusal is told twice: by the request that met it, and by the start SABR then played) */
+/** The bot check refused the guest path (botStep 'refused') */
 function botRefusedNow(): void {
     // (newer than the guest path having worked where SABR failed: that went first for a while, each start and each
     // tile's rest then paying this refusal before SABR's streams)
     learnedUntil = 0;
-    var before = botKnown();
-    if (botOn()) {
-        return;
-    }
-    var from = (before && before.from || []).filter(function (a) { return a !== address; });
-    bot = { at: Date.now(), wait: nextWait(before, BOT_MS, BOT_MOST_MS), from: (address ? from.concat([address]) : from).slice(-FROM) };
-    save(BOT_KEY, bot);
-    // (what the app works around is told too: the Error log)
-    problem('warn', 'streams', 'YouTube\'s bot check refuses a guest\'s requests here: the account\'s streams first, a guest\'s tried again in ' + Math.round(bot.wait / 60000) + ' min',
-        'status LOGIN_REQUIRED · bot check · wait ' + bot.wait + ' ms · refused at ' + (bot.from || []).length + ' address(es)');
+    botBy('refused');
 }
 
 /** A start took over streams asked ahead of it (own-player.ts adopt: a tile's preview or its video loaded ahead, Up
@@ -552,40 +611,16 @@ export function startedAhead(s: Streams): void {
     var held = s.refusedAhead;
     if (held) {
         s.refusedAhead = null;
-        if (!botKnown() && held.came === guestCame) {
+        if (!knownOf(bot) && held.came === guestCame) {
             botRefusedNow();
         }
     }
 }
 
-/** The check is forgotten: PASSES guest's streams in a row came (botPassed), or SABR going first for it failed (it
- * is no reason for SABR first then) */
+/** The check is forgotten: SABR going first for it failed (it is no reason for SABR first then); PASSES guest's
+ * streams in a row forget it too (botStep 'came') */
 export function botGone(): void {
-    if (botKnown()) {
-        bot = null;
-        forget(BOT_KEY);
-        problem('info', 'streams', 'YouTube\'s bot check is no longer taken to be on: a guest\'s requests are made as ever');
-    }
-}
-
-/** A guest's streams came. Under a known check its wait is over (the guest path first again, asked as ever: streams)
- * but it stays known, so the refusal that follows where it still stands is learned by whatever meets it, a tile's
- * rest too; after PASSES of them in a row it is forgotten */
-function botPassed(): void {
-    var b = botKnown();
-    if (!b) {
-        return;
-    }
-    var passed = (b.passed || 0) + 1;
-    if (passed >= PASSES) {
-        botGone();
-        return;
-    }
-    bot = { at: b.at, wait: 0, from: b.from, passed: passed };
-    save(BOT_KEY, bot);
-    if (passed === 1) {
-        problem('info', 'streams', 'a guest\'s request got past YouTube\'s bot check: a guest\'s first again; the check stays known until ' + PASSES + ' in a row have');
-    }
+    botBy('gone');
 }
 
 /** YouTube's media server refusing the guest's media past a point in each video, on a line that answers (a viewer's
@@ -605,32 +640,22 @@ var GUEST_CUT_MOST_MS = 8 * 60 * 60 * 1000;
 var GUEST_CUT_NEAR_S = 10;
 /** A guest's video played this far past the point unrefused shows it lifted (s) */
 var GUEST_CUT_PAST_S = 5;
-interface GuestCut {
-    at: number;
-    wait: number;
+interface GuestCut extends Refusal {
     s: number;
 }
-var cut: GuestCut | null | undefined;
-
-function cutKnown(): GuestCut | null {
-    if (cut === undefined) {
-        var kept = load<GuestCut>(GUEST_CUT_KEY);
-        cut = kept && kept.at > 0 && kept.wait >= 0 && kept.s > 0 ? kept : null;
-    }
-    return cut;
-}
+var cut: RefusalKind<GuestCut> = { key: GUEST_CUT_KEY, valid: function (x) { return x.wait >= 0 && x.s > 0; }, now: undefined };
 
 /** Where in a video the guest's media is refused on this TV now (s; 0: not known to be, or its wait is over, or the
  * clock was set back since) */
 export function guestCut(): number {
-    var c = cutKnown();
-    return c && holdsNow(c) ? c.s : 0;
+    var c = knownOf(cut);
+    return c && holdsNow(c, Date.now()) ? c.s : 0;
 }
 
 /** Whether a refusal of the guest's media from t (s) on is the one this TV knows (guestCut, its wait over or not): no
  * renewal is tried for it (the ladder: the other way at once) */
 export function guestCutAt(t: number): boolean {
-    var c = cutKnown();
+    var c = knownOf(cut);
     return !!c && Math.abs(t - c.s) <= GUEST_CUT_NEAR_S;
 }
 
@@ -651,13 +676,15 @@ export function pastGuestCut(at?: number): boolean {
  * refusal there known already): learned for GUEST_CUT_MS, or twice the last wait where it was known (refused again
  * after its wait), until GUEST_CUT_MOST_MS. Within a wait only its place is taken (one refusal is not two) */
 export function guestCutSeen(s: number): void {
-    var before = cutKnown();
+    var before = knownOf(cut);
+    // (by guestCut, not by the record's own wait: one learned at 0 s, a video's very first piece refused, is known and
+    // never counts as on)
     var on = guestCut() > 0;
-    cut = { at: on && before ? before.at : Date.now(), wait: on && before ? before.wait : nextWait(before, GUEST_CUT_MS, GUEST_CUT_MOST_MS), s: s };
-    save(GUEST_CUT_KEY, cut);
+    var learned: GuestCut = { at: on && before ? before.at : Date.now(), wait: on && before ? before.wait : nextWait(before, GUEST_CUT_MS, GUEST_CUT_MOST_MS), s: s };
+    keptAs(cut, learned);
     if (!on) {
         problem('warn', 'streams', 'YouTube refuses a guest\'s media here from about ' + Math.round(s) + ' s into a video: the account\'s streams take over before that for ' +
-            Math.round(cut.wait / 60000) + ' min', 'refused from ' + s.toFixed(1) + ' s · the line answers · new addresses refused alike · wait ' + cut.wait + ' ms');
+            Math.round(learned.wait / 60000) + ' min', 'refused from ' + s.toFixed(1) + ' s · the line answers · new addresses refused alike · wait ' + learned.wait + ' ms');
     }
 }
 
@@ -665,10 +692,9 @@ export function guestCutSeen(s: number): void {
  * point learned (its wait over), the refusal is taken to be lifted and forgotten (a start or a jump past the point
  * tells nothing: the refusal may hold only for a playback that loads its way there) */
 export function guestCutPassed(from: number, t: number): void {
-    var c = cutKnown();
+    var c = knownOf(cut);
     if (c && !guestCut() && from < c.s && t > c.s + GUEST_CUT_PAST_S) {
-        cut = null;
-        forget(GUEST_CUT_KEY);
+        keptAs(cut, null);
         problem('info', 'streams', 'a guest\'s video played past ' + Math.round(c.s) + ' s unrefused: YouTube\'s refusal there is no longer taken to hold');
     }
 }
@@ -683,15 +709,7 @@ export function guestCutPassed(from: number, t: number): void {
 var GUEST_LIVE_KEY = 'youtube.guestLive';
 /** A guest's live stream played this long unrefused shows the refusal lifted (s: it came about 30 s into a start) */
 export var GUEST_LIVE_PLAYED_S = 90;
-var guestLive: { at: number; wait: number } | null | undefined;
-
-function guestLiveKnown(): { at: number; wait: number } | null {
-    if (guestLive === undefined) {
-        var kept = load<{ at: number; wait: number }>(GUEST_LIVE_KEY);
-        guestLive = kept && kept.at > 0 && kept.wait > 0 ? kept : null;
-    }
-    return guestLive;
-}
+var guestLive: RefusalKind<Refusal> = { key: GUEST_LIVE_KEY, valid: function (x) { return x.wait > 0; }, now: undefined };
 
 /** Whether a live stream plays on the account's streams now: the guest's refused on this TV (its live ones, or its
  * videos' media past a point, guestCut: the same refusal of a guest's media on this line, seen together on the TV
@@ -700,7 +718,7 @@ function guestLiveKnown(): { at: number; wait: number } | null {
  * on the account's from the start is no slower (the TV, 2026-12-18, AJE: 1.03 and 1.25 s to its moving picture
  * against 1.27-1.51 s by the guest's) */
 export function liveByAccount(): boolean {
-    return (holdsNow(guestLiveKnown()) || guestCut() > 0) && accountInUse();
+    return (holdsNow(knownOf(guestLive), Date.now()) || guestCut() > 0) && accountInUse();
 }
 
 /** Whether s are a guest's live stream where this TV's are refused now (liveByAccount): the account's are taken instead */
@@ -710,22 +728,21 @@ function refusedLive(s: Streams): boolean {
 
 /** A guest's live stream refused, new addresses refused too, on a line that answers (the ladder took the account's) */
 export function guestLiveSeen(): void {
-    var before = guestLiveKnown();
-    if (holdsNow(before)) {
+    var before = knownOf(guestLive);
+    if (holdsNow(before, Date.now())) {
         return;
     }
-    guestLive = { at: Date.now(), wait: nextWait(before, GUEST_CUT_MS, GUEST_CUT_MOST_MS) };
-    save(GUEST_LIVE_KEY, guestLive);
-    problem('warn', 'streams', 'YouTube refuses a guest\'s live streams here: they play on the account\'s streams from their start for ' + Math.round(guestLive.wait / 60000) + ' min',
-        'live media refused · new addresses refused alike · wait ' + guestLive.wait + ' ms');
+    var learned = { at: Date.now(), wait: nextWait(before, GUEST_CUT_MS, GUEST_CUT_MOST_MS) };
+    keptAs(guestLive, learned);
+    problem('warn', 'streams', 'YouTube refuses a guest\'s live streams here: they play on the account\'s streams from their start for ' + Math.round(learned.wait / 60000) + ' min',
+        'live media refused · new addresses refused alike · wait ' + learned.wait + ' ms');
 }
 
 /** A guest's live stream played GUEST_LIVE_PLAYED_S unrefused: the refusal learned, its wait over, is forgotten */
 export function guestLivePlayed(): void {
-    var known = guestLiveKnown();
-    if (known && !holdsNow(known)) {
-        guestLive = null;
-        forget(GUEST_LIVE_KEY);
+    var known = knownOf(guestLive);
+    if (known && !holdsNow(known, Date.now())) {
+        keptAs(guestLive, null);
         problem('info', 'streams', 'a guest\'s live stream played unrefused: YouTube\'s refusal of them is no longer taken to hold');
     }
 }
@@ -734,8 +751,26 @@ export function guestLivePlayed(): void {
  * SABR goes first for them for LEARNED_MS (each of their starts and preloads paid the refusal first) */
 var signedInOnly: { [id: string]: number } = {};
 
-/** Whether SABR goes first now (for video id, if given): for a video only SABR played lately, else the method that
- * worked lately, else sabrFirst (Settings) */
+/** Whether the account's streams (SABR) are asked first now, for video id if given. The rules, the first that holds
+ * deciding:
+ * 1. A video only SABR played lately (signedInOnly): SABR, for that video.
+ * 2. The guest path learned (learnedUntil: the account's way failed lately for a reason aboutTheVideo does not count
+ *    as the video's, formats that came copy-protected alone among them, and a guest's streams came; or the ladder
+ *    went from the account's streams to a guest's and those played): a guest's, for every video, whatever stands
+ *    below. For rules 4 and 5 it is the only end for an account's way that fails by itself (its sign-in lost, its
+ *    player script): they then do not pay a failed request at every start. So also at a start past the guest's cut:
+ *    a guest's streams come, their media is refused there, and the player asks the account's after it (about 2.6 s
+ *    to the picture on the TV, pastGuestCut). It can hold while the bot check is known: learned by the ladder's way
+ *    (the check lets some videos through), or from copy-protected formats alone, which leave the check known
+ *    (playableStreams).
+ * 3. The bot check known, its wait running (botOn): SABR. A refusal by the check erases 2 (botRefusedNow); the
+ *    account's way failing for a reason not the video's forgets the check itself (botGone, playableStreams: asked
+ *    first or second; not for copy-protected formats alone, nor, asked second, for a server's error).
+ * 4. Two switches to SABR (sabrUntil): SABR. Learning it erases 2 (switchedToSabr), and 2 learned erases it
+ *    (learnMethod).
+ * 5. sabrFirst: Settings › Streams by SABR or a sound only those streams have (signedInFirst), or a start past the
+ *    guest's cut (pastGuestCut).
+ * (tests/youtube-memory-tripwire.test.mjs walks this order) */
 export function sabrFirstNow(sabrFirst: boolean, id?: string): boolean {
     if (id && learnedNow(signedInOnly, id)) {
         return true;
@@ -764,7 +799,7 @@ export function switchedToSabr(id: string): void {
 export function routeState(): string[] {
     var now = Date.now();
     var state: string[] = [];
-    var b = botKnown();
+    var b = knownOf(bot);
     if (b) {
         var left = b.at + b.wait - now;
         state.push('YouTube\'s bot check refused a guest\'s request here on ' + dayMonth(b.at) + ' ' + clock24(b.at) + ': ' +
@@ -777,14 +812,14 @@ export function routeState(): string[] {
     if (now < sabrUntil) {
         state.push('a guest\'s streams failed on two videos in a row where the account\'s played: the account\'s first for ' + Math.ceil((sabrUntil - now) / 60000) + ' more min');
     }
-    var c = cutKnown();
+    var c = knownOf(cut);
     if (c) {
         var due = c.at + c.wait - now;
         state.push('YouTube refused a guest\'s media here from ' + Math.round(c.s) + ' s into a video on ' + dayMonth(c.at) + ' ' + clock24(c.at) + ': ' +
             (due > 0 && now >= c.at ? 'the account\'s streams take over before that for ' + Math.ceil(due / 60000) + ' more min, and start a video opened past it, and live streams' :
                 'a guest\'s video plays past it again, to see'));
     }
-    var l = guestLiveKnown();
+    var l = knownOf(guestLive);
     if (l) {
         var left = l.at + l.wait - now;
         state.push('YouTube refused a guest\'s live stream here on ' + dayMonth(l.at) + ' ' + clock24(l.at) + ': ' +
@@ -858,25 +893,37 @@ export function learnMethod(sabr: boolean, why?: NoStreams, id?: string): void {
     }
 }
 
+/** What a refusal says: of both ways failed, the one that leads alone ('' where it said nothing), not the other's words
+ * after it */
+export function saidBy(e: NoStreams): string {
+    return (e.first !== undefined ? e.first : e.reason) || '';
+}
+
 /** A failure that is about the video, not the method: an age check, members only, private, paid, region, no SABR
  * stream (the reply names none), removed (not the player script failing for SABR: SABR_SCRIPT) */
 export function aboutTheVideo(e: NoStreams): boolean {
-    return e.status === 'NO_SABR' || noneCanPlay(e) || /\b(age|members?|private|premium|purchase|rent(al|ed)?|country)\b/i.test(e.reason || '');
+    return e.status === 'NO_SABR' || noneCanPlay(e) || /\b(age|members?|private|premium|purchase|rent(al|ed)?|country)\b/i.test(saidBy(e));
+}
+
+/** YouTube's own word on the video (not NO_SABR, the app's for a reply with nothing in it to play) */
+export function saidOfVideo(e: NoStreams): boolean {
+    return aboutTheVideo(e) && e.status !== 'NO_SABR';
 }
 
 /** A refusal only YouTube's player may get past: paid (bought, rented, Premium) or members-only, by YouTube's reason
  * (the first way's, else the one for the log), or formats that came copy-protected alone (protectedOnly). Offered to
  * the viewer, never handed over (own-player.ts giveUp) */
 export function onlyYouTubePlays(e: NoStreams): boolean {
-    return protectedOnly(e) || /\b(members?|premium|purchase[sd]?|payment|rent(al|ed)?|paid)\b/i.test(e.first || e.reason || '');
+    return protectedOnly(e) || /\b(members?|premium|purchase[sd]?|payment|rent(al|ed)?|paid)\b/i.test(saidBy(e));
 }
 
 /** Which refusal leads where both ways failed (e: the first way's, other: the second's): the first's; but the
  * second's where that alone is one only YouTube's player may get past (the viewer is offered it, whatever the first
- * way was refused for: the bot check, an age check), or where the first is SABR having no stream for a live one,
- * which says nothing of the video */
+ * way was refused for: the bot check, an age check), where the first is the bot check, which is of the connection, and
+ * the second YouTube's word on the video, or where the first is SABR having no stream for a live one, which says nothing
+ * of the video. (A guest told to sign in for the video, with an account in use: bothWaysFailed) */
 export function leading(e: NoStreams, other: NoStreams): NoStreams {
-    return onlyYouTubePlays(other) && !onlyYouTubePlays(e) || e.status === 'NO_SABR' && !!other.reason ? other : e;
+    return onlyYouTubePlays(other) && !onlyYouTubePlays(e) || botRefused(e) && saidOfVideo(other) || e.status === 'NO_SABR' && !!other.reason ? other : e;
 }
 
 /** A video the account got in copy-protected formats alone: what its pieces and its licence are asked with
@@ -1084,11 +1131,14 @@ export function noneCanPlay(e: NoStreams): boolean {
 
 /** Why YouTube refused a video (e), as its player says it in the app's language: the requests ask in English (their
  * reasons are read here), so in another language the guest's is asked once more in it; '' where that one was not
- * refused alike or did not answer */
+ * refused alike (the bot check, where the account's word on the video leads: not asked) or did not answer */
 export function reasonInLanguage(id: string, e: NoStreams): Promise<string> {
     if (inEnglish()) {
         // (both ways refused: the first's own, not the other's after it)
-        return Promise.resolve(e.first || e.reason || '');
+        return Promise.resolve(saidBy(e));
+    }
+    if (e.first && botCheck(e) && !botCheck({ reason: e.first })) {
+        return Promise.resolve('');
     }
     return visitor(false).then(function (visitorId) {
         return askPlayer(id, visitorId, youtubeLanguage());
@@ -1141,7 +1191,7 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking,
     var learned = function (viaSabr: boolean, e: NoStreams, s: Streams, came: number): Streams {
         var only = onlyBy(s);
         if (!asking && viaSabr && botRefused(e)) {
-            if (!botKnown()) {
+            if (!knownOf(bot)) {
                 only.refusedAhead = { came: came };
             }
         } else {
@@ -1156,7 +1206,7 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking,
         // (the account's copy-protected, played through the device's keys: a guest's unprotected streams first where a
         // guest is let in, their start the quicker, unless the viewer chose the protected list's higher quality
         // (fuller); not while the bot check is known to refuse them, nor at a start where the guest's media is)
-        if (s.drm && !botOn() && !past && !(asking && !asking(false, false))) {
+        if (s.drm && !botOn() && !past && stillWanted(asking, false)) {
             // (the guest's not marked as the only way: the account's played here, and the ladder may go back to them;
             // what its refusal teaches: learned)
             return by(false).then(function (guest) { return fuller(guest, s); }, function (e: NoStreams) { return learned(true, e, s, guestCame); });
@@ -1164,19 +1214,19 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking,
         // A live stream by SABR first: the guest's where YouTube gives it (guestLiveToo: as before SABR played one,
         // when it answered "no SABR stream" and the guest path was asked), the account's kept for where it is
         // refused (what that teaches: learned); not once the viewer has gone
-        if (guestLiveToo(s, sabr) && !(asking && !asking(false, false))) {
+        if (guestLiveToo(s, sabr) && stillWanted(asking, false)) {
             return by(false).then(null, function (e: NoStreams) { return learned(true, e, s, guestCame); });
         }
         // (a guest's live stream where this TV's are refused about 30 s in: the account's instead, from the start, one
         // request more; theirs failing, the guest's as before)
-        if (refusedLive(s) && !(asking && !asking(true, false))) {
+        if (refusedLive(s) && stillWanted(asking, true)) {
             return by(true).then(null, function () { return s; });
         }
         // Short of what the video has for this device (Streams.short): the other method's list, taken where it has
         // a higher format the device plays (one request more, for such a video alone; not once the viewer has gone)
         // (nor a guest's list while the bot check is known to refuse it, nor at a start where the guest's media is: a
         // request for a refusal)
-        if (!shortOf(s) || asking && !asking(!sabr, false) || sabr && (botOn() || past)) {
+        if (!shortOf(s) || !stillWanted(asking, !sabr) || sabr && (botOn() || past)) {
             return s;
         }
         return orFuller(s, function () { return sabr ? streams(id) : sabrStreams(id); });
@@ -1185,7 +1235,7 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking,
         // the viewer has gone, or for a request let go (askAnew)
         // (nor for a server's error: YouTube's side failing, not the method, whose other way it serves alike: nothing
         // learned of the method or the bot check from it, and the ladder asks again: patient, own-player.ts load)
-        if (noneCanPlay(e) || noAnswer(e) || letGo(e) || serverError(e) || asking && !asking(!sabr, false)) {
+        if (noneCanPlay(e) || noAnswer(e) || letGo(e) || serverError(e) || !stillWanted(asking, !sabr)) {
             throw e;
         }
         var kept = protectedOnly(e);
@@ -1225,7 +1275,7 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking,
             // (made for kids: refused to the guest's client, and the account's way failed too, its key or its sign-in:
             // the iOS client's, patiently as each way, fresh: not a guest's ask on its way, a preload's, which VISIONOS
             // refuses alike; not once the viewer has gone)
-            if ((sabr ? other : e).iosLeft && !(asking && !asking(false, false))) {
+            if ((sabr ? other : e).iosLeft && stillWanted(asking, false)) {
                 var told = id + ': refused to VISIONOS as unplayable, the account\'s streams did not come (' + refusal(sabr ? e : other) + ')';
                 var ios = function (): Promise<Streams> { return streams(id, true, 'ios'); };
                 return (asking ? patient(ios, function () { return asking(false, true); }, stuckFor(false)) : ios()).then(function (s) {
@@ -1236,15 +1286,31 @@ export function playableStreams(id: string, sabrFirst: boolean, asking?: Asking,
                     throw bothFailed(e, other, sabr);
                 });
             }
-            throw bothFailed(e, other, sabr);
+            return bothWaysFailed(e, other, sabr);
         });
     });
 }
 
+/** Rejects with what both ways failing is told as (bothFailed). A guest refused the video until it signs in (an age
+ * check, a private video) is only why the account's way is asked: with an account in use whose way failed by itself
+ * (its player script, its sign-in, a request; not YouTube's word on the video), that failure leads, and the viewer is
+ * not told to sign in where they are (issue #47). With nobody signed in, the guest's refusal does */
+function bothWaysFailed(e: NoStreams, other: NoStreams, sabr: boolean): Promise<Streams> {
+    var tv = sabr ? e : other;
+    var guest = sabr ? other : e;
+    if (guest.status !== 'LOGIN_REQUIRED' || !saidOfVideo(guest) && !botRefused(guest) || saidOfVideo(tv) || protectedOnly(tv)) {
+        return Promise.reject(bothFailed(e, other, sabr));
+    }
+    return Promise.resolve().then(lastAccount).then(null, function () { return ''; }).then(function (account) {
+        throw bothFailed(e, other, sabr, account ? tv : guest);
+    });
+}
+
 /** What both ways failing is told as (e: the first way's failure, other: the second's; sabr: the first was the
- * account's). Refused alike, as YouTube's player would be: the TV client's reason, as that player shows it (with the
- * guest's details of an ended live stream); else the leading refusal with both reasons, and what a request failed by */
-function bothFailed(e: NoStreams, other: NoStreams, sabr: boolean): NoStreams {
+ * account's; led: the one that leads, else leading's). Refused alike, as YouTube's player would be: the TV client's
+ * reason, as that player shows it (with the guest's details of an ended live stream); else the leading refusal with both
+ * reasons, and what a request failed by */
+function bothFailed(e: NoStreams, other: NoStreams, sabr: boolean, led?: NoStreams): NoStreams {
     var tv = sabr ? e : other;
     var guest = sabr ? other : e;
     // (a stream not begun yet, as either way told it: its waiting screen)
@@ -1253,8 +1319,8 @@ function bothFailed(e: NoStreams, other: NoStreams, sabr: boolean): NoStreams {
         return { status: tv.status, reason: tv.reason, refused: true, ended: guest.ended, upcoming: upcoming } as NoStreams;
     }
     var by = [streamsFailure(e), streamsFailure(other)];
-    var lead = leading(e, other);
-    return { status: lead.status, first: lead.reason, reason: e.reason + (other.reason ? ' (' + (sabr ? 'as a guest' : 'SABR') + ': ' + other.reason + ')' : ''),
+    var lead = led || leading(e, other);
+    return { status: lead.status, first: lead.reason || '', reason: e.reason + (other.reason ? ' (' + (sabr ? 'as a guest' : 'SABR') + ': ' + other.reason + ')' : ''),
         failed: ['no answer', 'http', 'refused'].filter(function (one) { return by.indexOf(one) >= 0; })[0], upcoming: upcoming } as NoStreams;
 }
 
@@ -1486,6 +1552,12 @@ function keep(id: string, sabr: boolean, asking: () => Promise<Streams>, fresh?:
 /** A viewer waiting for streams, asked before a request beyond the first (sabr: its method; again: a hanging request
  * asked again, else the other method's first): false once they are no longer wanted */
 export type Asking = (sabr: boolean, again: boolean) => boolean;
+
+/** Whether the method about to be asked (sabr) is still wanted before its first request: always where nobody waits
+ * (asking: none, ahead of a start), else as the viewer's asking says */
+function stillWanted(asking: Asking | undefined, sabr: boolean): boolean {
+    return !asking || asking(sabr, false);
+}
 
 /** The streams waited for (patient): each one's way to ask anew for the line's return; and when the line last came
  * back (askAnew; ms, 0: never) */
@@ -1790,12 +1862,20 @@ function askSigned(id: string, reloadToken: string, restarted?: boolean): Promis
                 var under = message ? text(message.subreason) : '';
                 var failed = { status: playable.status || 'NO_REPLY', reason: under && under !== reason ? (reason ? reason + (/[.!?]$/.test(reason) ? ' ' : '. ') : '') + under : reason,
                     upcoming: upcomingOf(playable, reply.videoDetails) } as NoStreams;
-                if (!message || message.proceedButton || botCheck(playable)) {
+                var alike = !!message && !message.proceedButton && !botCheck(playable);
+                // (told to sign in, and the request went without a sign-in)
+                var unsigned = !signed.sign && failed.status === 'LOGIN_REQUIRED' && !botCheck(playable);
+                if (!alike && !unsigned) {
                     throw failed;
                 }
                 // Not signed in: as YouTube's player only if there is no account (else its token may just have failed)
                 return (signed.sign ? Promise.resolve('') : lastAccount()).then(function (key) {
-                    failed.asYouTube = !key;
+                    // (an account in use whose token could not be renewed: a guest's refusal, no word on what the
+                    // account may see)
+                    if (key && unsigned) {
+                        throw { status: 'NO_SIGN_IN', reason: 'the account\'s sign-in could not be renewed' } as NoStreams;
+                    }
+                    failed.asYouTube = alike && !key;
                     throw failed;
                 });
             }
@@ -1929,7 +2009,7 @@ function ask(id: string, again: boolean, ios?: boolean, lookup?: boolean): Promi
         var playable = reply && reply.playabilityStatus || {};
         if (playable.status === 'OK') {
             guestCame++;
-            botPassed();
+            botBy('came');
             var got = streamsOf(reply);
             // (as the account's way tells its steps, askSigned)
             got.asked = 'sent after ' + (sent - began) + ' ms (visitor), answered and parsed in ' + (answered - sent) + ', read ' + (Date.now() - answered) + ' ms';
@@ -1947,7 +2027,7 @@ function ask(id: string, again: boolean, ios?: boolean, lookup?: boolean): Promi
         // length too: what is asked after it goes by SABR, the tile's preview that met it too (firstStreams), not
         // each to this refusal until a start comes. A first refusal is learned only where SABR then plays
         // (learnMethod, startedAhead): a stray one met at a tile teaches nothing, PASSES)
-        if (botRefused(playable) && botKnown()) {
+        if (botRefused(playable) && knownOf(bot)) {
             botRefusedNow();
         }
         var details = reply && reply.videoDetails || {};
@@ -2342,7 +2422,7 @@ function sameCode(language: string): string {
 var SUPPORTED: { [key: string]: boolean } = {};
 
 /** A frame rate an Android device's decoders leave untold for a size they take (a VP9 decoder naming 3840x2160 at 30
- * and saying nothing of 60, as Android's emulator's): it is tried as a video plays it (player/own-player.ts tryRate),
+ * and saying nothing of 60, as Android's emulator's): it is tried as a video plays it (player/rate-trial.ts rateStep),
  * its frames counted, and kept here by rateKey: 1 played without dropping frames; -1 dropped them in one run (offered
  * no more in that run, tried again in the next: a trial's five seconds may meet the box busy); 0 dropped them in two
  * runs (offered no more). The device's (its decoders', the same for every profile on it) */
@@ -2400,6 +2480,20 @@ export function rateTried(f: RateFormat, plays: boolean): void {
     tried[key] = plays ? 1 : tried[key] === -1 ? 0 : -1;
     save(RATES_KEY, tried);
     SUPPORTED = {};
+}
+
+/** s's videos without those tried on this device and found dropping frames (rateDoubt: Android),
+ * taken out of s itself, so every list made from it leaves them out: the quality menu, Auto's steps (s may have been
+ * made before the trial ended, a start made ready ahead or the playing video's) */
+export function triedOut(s: Streams): Format[] {
+    if (!android()) {
+        return s.videos;
+    }
+    var keep = s.videos.filter(function (f) { return rateDoubt(f) !== RATE_DROPS; });
+    if (keep.length < s.videos.length) {
+        s.videos = keep;
+    }
+    return s.videos;
 }
 /** The names this TV's Media Source took HDR formats under where they are not the app's own (hdrName), by the format's
  * mime here (Format.mime): what a buffer for it is made with (sourceMime). One name for a kind, whatever its size (the

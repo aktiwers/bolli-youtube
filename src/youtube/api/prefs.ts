@@ -33,7 +33,7 @@
 // quickJumps: a jump in a video lands in a window of its own, as a start does (player/dash.ts narrow).
 // readAhead: how far ahead the app's player loads a video (s, one of READ_AHEADS; Settings › Speed › Video buffer, issue
 // #36): the signed-in engine as far as this (player/sabr-engine.ts loadAhead), the guest's and the protected ones as far
-// as their own 30 s where this is less.
+// as their own 30 s where this is less; Android's own player alike (android/native.ts hands it over with each load).
 // keyboard: the keyboard Search and Settings' text boxes open with: 'app' (Bolli's) or 'tv' (the TV's own, or Android's:
 // ui/tv-field.ts; Bolli's where the device brings none). Issue #18.
 // jumpOn: Left and Right in a video jump at each press ('press', as YouTube's TV app), or move the marker until OK jumps
