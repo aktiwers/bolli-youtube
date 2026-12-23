@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Ar laikrodis virš vaizdo įrašo rodomas visą laiką, ar tik kartu su leistuvo valdikliais",
   "With the controls": "Su valdikliais",
   "only while the player's controls show": "tik kol rodomi leistuvo valdikliai",
+  "End time under the clock": "Pabaigos laikas po laikrodžiu",
+  "When the video ends, under the clock in videos": "Kada baigsis vaizdo įrašas, po laikrodžiu vaizdo įrašuose",
   "Top right": "Viršuje dešinėje",
   "Most replayed": "Dažniausiai peržiūrimi",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "YouTube grafikas virš eigos juostos Bolli grotuve, rodantis dalis, kurias žmonės dažniausiai žiūri pakartotinai",

@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "اینکه ساعت روی ویدیو همیشه بماند یا فقط همراه کنترل‌های پخش‌کننده نمایش داده شود",
   "With the controls": "همراه کنترل‌ها",
   "only while the player's controls show": "فقط وقتی کنترل‌های پخش‌کننده نمایان‌اند",
+  "End time under the clock": "زمان پایان زیر ساعت",
+  "When the video ends, under the clock in videos": "زمان تمام شدن ویدیو، زیر ساعت در ویدیوها",
   "Top right": "بالا سمت راست",
   "Streams by SABR": "جریان‌ها از راه SABR",
   "How Bolli's player gets the videos": "روش دریافت ویدیوها در پخش‌کننده Bolli",

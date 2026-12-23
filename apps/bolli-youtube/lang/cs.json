@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Zda jsou hodiny přes video zobrazené pořád, nebo jen spolu s ovládacími prvky přehrávače",
   "With the controls": "S ovládacími prvky",
   "only while the player's controls show": "jen když jsou zobrazené ovládací prvky přehrávače",
+  "End time under the clock": "Čas konce pod hodinami",
+  "When the video ends, under the clock in videos": "Kdy video skončí, pod hodinami ve videích",
   "Top right": "Vpravo nahoře",
   "Most replayed": "Nejvíce přehrávané",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Graf nad ukazatelem průběhu v přehrávači Bolli s částmi, které lidé nejčastěji sledují znovu, podle YouTube",

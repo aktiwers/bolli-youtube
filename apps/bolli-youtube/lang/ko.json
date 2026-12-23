@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "동영상 위의 시계를 항상 표시할지, 플레이어 컨트롤이 보일 때만 표시할지",
   "With the controls": "컨트롤과 함께",
   "only while the player's controls show": "플레이어 컨트롤이 표시될 때만",
+  "End time under the clock": "시계 아래 종료 시각",
+  "When the video ends, under the clock in videos": "동영상이 끝나는 시각을 동영상 속 시계 아래에 표시",
   "Top right": "오른쪽 위",
   "Streams by SABR": "SABR 스트림",
   "How Bolli's player gets the videos": "Bolli 플레이어가 동영상을 가져오는 방식",

@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Bideoaren gaineko erlojua beti hor egongo den, edo erreproduzitzailearen kontrolekin bakarrik agertuko den",
   "With the controls": "Kontrolekin",
   "only while the player's controls show": "erreproduzitzailearen kontrolak ikusgai dauden bitartean bakarrik",
+  "End time under the clock": "Amaiera-ordua erlojuaren azpian",
+  "When the video ends, under the clock in videos": "Bideoa noiz amaitzen den, bideoetako erlojuaren azpian",
   "Top right": "Goian eskuinean",
   "Most replayed": "Gehien erreproduzitutakoak",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Grafiko bat Bolli-ren erreproduzigailuko aurrerapen-barraren gainean, jendeak gehien berrikusten dituen zatiena, YouTube-tik",

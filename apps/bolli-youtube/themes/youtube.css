@@ -95,14 +95,19 @@ html, body { background: #0f0f0f; }
 .by-rail-hint { left: 380px; top: 652px; height: 44px; line-height: 44px; padding: 0 20px; border-radius: 12px; background: #272727;
                 font-size: 17px; color: #f1f1f1; white-space: nowrap; }
 
-/* The clock: top right, in a dim pill; over a video, in the corner Settings › Clock in videos sets */
-.by-clock, .by-video-clock, .by-sizes-clock-time { top: 16px; padding: 4px 8px; border-radius: 8px; font-size: 19px; color: #fff; }
-.by-clock, .by-player--clock-right .by-video-clock, .by-sizes-clock-time { right: 32px; }
-.by-player--clock-left .by-video-clock { left: 32px; }
+/* The clock: top right, in a dim pill; over a video, in the corner Settings › Clock in videos sets, when the video ends
+   in a pill under it */
+.by-clock, .by-video-corner, .by-sizes-clock-time { top: 16px; }
+.by-clock, .by-video-clock, .by-sizes-clock-time { padding: 4px 8px; border-radius: 8px; font-size: 19px; color: #fff; }
+.by-clock, .by-player--clock-right .by-video-corner, .by-sizes-clock-time { right: 32px; }
+.by-player--clock-left .by-video-corner { left: 32px; }
+/* (its clock's own backing is the line's) */
+.by-video-ends .by-video-end { padding: 0; }
+.by-video-ends { margin-top: 6px; padding: 3px 8px; border-radius: 8px; font-size: 16px; color: #fff; }
 /* Darker over a video, to read on its brightest scenes */
 .by-clock, .by-sizes-clock-time { background: rgba(0, 0, 0, .3); }
 .by-clock { pointer-events: none; }
-.by-video-clock { background: rgba(0, 0, 0, .6); }
+.by-video-clock, .by-video-ends { background: rgba(0, 0, 0, .6); }
 /* The clock's styles (ui/clock.ts; Settings › Screens › Clock; their parts' places: app.css): each its box, the backing
    as the pill's above (a card each for Flip), and its parts drawn in the text's colour (currentColor), so a look's
    text and one's own reach every part. Motion only at the minute, once: Dial's hands and Day's mark slide there, a
@@ -173,15 +178,17 @@ html, body { background: #0f0f0f; }
 /* (Flip's hinge and Day's mark at night, a ring: the page's colour, a gap through the card and the line (the light
    page's and a background of one's own: ui/theme.ts backgroundRules); over a video or a picture, black) */
 .by-clock .by-clock-card:after, .by-clock .by-clock-now--night { background: #0f0f0f; }
-.by-video-clock .by-clock-card:after, .by-sizes-clock-time .by-clock-card:after { background: rgba(0, 0, 0, .6); }
+.by-video-clock .by-clock-card:after, .by-video-ends .by-clock-card:after, .by-sizes-clock-time .by-clock-card:after { background: rgba(0, 0, 0, .6); }
 .by-video-clock .by-clock-now--night, .by-sizes-clock-time .by-clock-now--night { background: #000; }
 @media (prefers-reduced-motion: reduce) {
     .by-clock-hour, .by-clock-minute, .by-clock-now { -webkit-transition: none; }
     .by-clock-card--a, .by-clock-card--b { -webkit-animation: none; }
 }
 /* (over a video the minute's change is drawn at once: nothing moves beside the video's frames) */
-.by-video-clock .by-clock-hour, .by-video-clock .by-clock-minute, .by-video-clock .by-clock-now { -webkit-transition: none; }
-.by-video-clock .by-clock-card--a, .by-video-clock .by-clock-card--b { -webkit-animation: none; }
+.by-video-clock .by-clock-hour, .by-video-clock .by-clock-minute, .by-video-clock .by-clock-now,
+.by-video-ends .by-clock-hour, .by-video-ends .by-clock-minute { -webkit-transition: none; }
+.by-video-clock .by-clock-card--a, .by-video-clock .by-clock-card--b,
+.by-video-ends .by-clock-card--a, .by-video-ends .by-clock-card--b { -webkit-animation: none; }
 
 /* Rows: the shelf's name, then the tiles: picture with rounded corners, the length on it,
    the title (two lines at most), the channel and "views • age" under it; focus: a light ring. As YouTube's: only the
@@ -1317,6 +1324,9 @@ html, body { background: #0f0f0f; }
             font-family: monospace; font-size: 14px; line-height: 20px; color: #fff; z-index: 2; }
 /* Under the clock when that is top left */
 .by-player--clock-left .by-stats { top: 64px; }
+/* (and the paid promotion's sign; on the right the volume: under the end time where the clock has it; a larger clock:
+   ui/text-sizes.ts UNDER_ENDS) */
+.by-player--clock-left.by-player--clock-two .by-stats, .by-player--clock-left.by-player--clock-two .by-paid-row, .by-player--clock-right.by-player--clock-two .by-volume { top: 88px; }
 
 /* A channel's page, as YouTube's TV app: over everything, its banner across the top
    (to 573), the search bar over it, its picture small beside its name, handle and subscribers, three lines of its

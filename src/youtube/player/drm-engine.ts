@@ -40,13 +40,12 @@ import { fakedRequest } from '../core/fake-net.js';
 import { android, oldEngine } from '../core/platform.js';
 import { problem, quiet } from '../core/problems.js';
 import { pieceTimes } from './containers.js';
-import { AHEAD_MB, keptFrom, trimOnce, Pieces, Trimmed, bufferedEnd, endStream, FULL, OLD_FULL, oldHeld, OldRefusal, refusal, Engine, hopHole, jumpTarget, KEYFRAME_IN, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS,
-    RETRIES, roomAhead, seekNudged, SPEED_BYTES, TICK_MS, TIMEOUT_MS, windowFrom, listen, Listeners, unlistenAll, retriesRested, failedWait } from './engine.js';
+import { AHEAD_MB, keptFrom, Pieces, bufferedEnd, endStream, Engine, hopHole, jumpTarget, KEYFRAME_IN, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, RETRIES, roomAhead, seekNudged, SPEED_BYTES, TICK_MS, TIMEOUT_MS, windowFrom, listen, Listeners, unlistenAll, retriesRested, failedWait } from './engine.js';
 import { closeAhead, freshKeys, initDataOf, keySession, keysOn, mediaKeys, playedWithKeys, prefixedKeysOn, releaseSessions } from './keys.js';
 import { durationOf } from './pace.js';
 import { keepPipeline, openPipeline, Pipeline, setLengthSoon, sourceClosed, spoilingFail, takesKept } from './pipeline.js';
 import { note } from './play-log.js';
-import { aheadMb, behindMb, bufferedMb, learnRoomForRun, memoryTried, oldProven, roomGone, triedAppend } from './room.js';
+import { aheadMb, behindMb, bufferedMb, memoryTried, refused, roomGone, triedAppend } from './room.js';
 
 /** A held request is let go after this long (ms) and asked again, until HOLD_MAX_MS after the first ask; a request
  * held while its reply is younger than HOLD_FROM_MS is asked again only then (the hold lasts about 3 s from the reply:
@@ -380,7 +379,7 @@ interface Piece {
     from: number;
 }
 
-class Track implements OldRefusal, Trimmed {
+class Track {
     sb: SourceBuffer | null = null;
     /** The next piece to fetch (0: the init), whether one is being fetched, and its request */
     next = 0;
@@ -402,11 +401,6 @@ class Track implements OldRefusal, Trimmed {
     held = 0;
     /** The buffer refused the last append (full): trimmed to half behind, appended again once there is room */
     full = false;
-    /** engine.ts OldRefusal: the old engine's refusal of this track's piece */
-    oldFull = false;
-    oldTries = 0;
-    oldNext = 0;
-    oldRests = 0;
     /** The middle of the picture's last piece appended whole (s; -1: none): found gone from the buffer ahead of the
      * playhead, the TV made room by itself (gone) */
     lastMid = -1;
@@ -427,9 +421,6 @@ class Track implements OldRefusal, Trimmed {
     resume = 0;
     /** Its part in the landing on its way is decided (plan: only once its buffer is idle) */
     planned = true;
-    /** engine.ts Trimmed: what its last trim asked (trimOnce) */
-    trimEdge = NaN;
-    trimTo = 0;
 
     constructor(public format: Format) {}
 }
@@ -486,12 +477,6 @@ export class DrmEngine implements Engine {
     private timer = 0;
     private listeners: Listeners = {};
     private keys: any = null;
-    /** Engine.fullAgain */
-    fullAgain = false;
-    /** The megabytes the picture's buffer held where the old engine refused a piece as full (0: none): the run's room,
-     * learned once that piece goes in (room.ts oldProven). Read only for a track refused so, which sets it first: one
-     * left by a piece let go meanwhile (restart) is never read */
-    private oldMb = 0;
     /** The video's length (s) */
     private length = 0;
     /** Where the start goes once both tracks' pieces are known (s; -1: none, or there already), and a landing on its
@@ -955,10 +940,8 @@ export class DrmEngine implements Engine {
             t.clearFrom = -1;
             t.clearing = false;
         }
-        // (a piece the old engine refused again: not before its next try, engine.ts oldHeld; tried again at a feed
-        // OLD_AGAIN_MS on, the tick's or an update's)
         var p = t.waiting[0];
-        if (!p || this.waits(t, p) || t.oldFull && oldHeld(t, this.video)) {
+        if (!p || this.waits(t, p)) {
             return;
         }
         var video = t === this.tracks[0];
@@ -984,10 +967,6 @@ export class DrmEngine implements Engine {
             }
             t.waiting.shift();
             t.full = false;
-            if (t.oldFull) {
-                oldProven(t, this.oldMb);
-                this.oldMb = 0;
-            }
             if (video && p.n > 0) {
                 t.lastMid = (Math.max(t.starts[p.n - 1], p.from) + Math.min(endOf(t, p.n), end)) / 2;
             }
@@ -996,36 +975,9 @@ export class DrmEngine implements Engine {
                 t.cut = p;
             }
         } catch (e) {
-            var how = refusal(t, e as Error, video, p.data.byteLength, this.video, 'drm');
-            if (!how) {
-                // (refused again after the room made: Engine.fullAgain)
-                this.fullAgain = t.oldFull;
-                this.onFail('media');
-                return;
-            }
-            // Full: appended again once the trim has made room (trim: to half behind). What the video's buffer held then
-            // is the TV's room (room.ts). The old engine's SyntaxError (issue #19, webOS 1-2), once: the same trim on
-            // every track, begun now (the room is the engine's, not a buffer's: the sound's refusal is made room for
-            // in the picture's too, as dash.ts's squeeze; each once: trim; now, as a feed may look again before the
-            // tick's trim, and a try with no room made is a try spent; not during a seek: trim), and what the
-            // buffer held the room for this run only, once the piece goes in (oldProven: a SyntaxError may also be a
-            // parse error); refused so again, it waits on (engine.ts oldWaits: the feed's own looks, oldHeld), then
-            // the failure
-            if (how === OLD_FULL) {
-                this.oldMb = this.heldMb();
-                note('drm', this.kind(t) + ', ' + p.data.byteLength + ' B: SyntaxError taken as full');
-                for (var k = 0; k < this.tracks.length; k++) {
-                    this.tracks[k].full = true;
-                    this.trim(this.tracks[k]);
-                }
-                // (not marked full again below: a track whose removal has begun is not halved a second time at
-                // that removal's own update, trim)
-                return;
-            }
-            if (how === FULL && video && !t.full) {
-                learnRoomForRun(this.heldMb(), 'the buffer refused more during copy-protected playback');
-            }
-            t.full = true;
+            // Full: appended again once the trim has made room (trim: to half behind); a room for this run only, its key
+            // system's buffers beside it
+            refused(this, this.pipe, t, e as Error, video, p.data.byteLength, this.onFail, true);
         }
     }
 
@@ -1130,9 +1082,6 @@ export class DrmEngine implements Engine {
             if (t.cut) {
                 t.waiting.unshift({ n: t.cut.n, data: t.cut.data, from: window });
                 t.cut = null;
-                // (another piece is the track's next now: one refused by the old engine is held and counted for
-                // itself, engine.ts oldHeld; this one goes at once and is taken as full anew if refused)
-                t.oldFull = false;
             }
             self.feed(t);
         });
@@ -1262,7 +1211,7 @@ export class DrmEngine implements Engine {
      * every append and was never trimmed: the picture stood); the buffer full, half of what lies behind (engine.ts
      * keptFrom, whole and hard). Else what lies far past the playhead (left from before a jump back). Each up to a
      * piece's start: the buffers hold whole pieces (one partly there could only go in again over itself). Not while a
-     * landing is on its way, nor again what a removal did not free (trimOnce) */
+     * landing is on its way, nor on webOS 1-2 (room.ts oldKeeps) */
     private trim(t: Track): void {
         var b = t.sb && t.sb.buffered;
         if (!b || !b.length || t.sb!.updating || this.landing || this.video.seeking || !t.starts.length) {
@@ -1277,12 +1226,15 @@ export class DrmEngine implements Engine {
         if (t === this.tracks[0]) {
             t.held = bytes + this.bytesIn(t, playing, t.next);
         }
+        if (oldEngine()) {
+            return;
+        }
         // (the 20 s rule alone until the megabytes are passed: PIECES whole)
         n = keptFrom(PIECES, t, n, playing, now, start, bytes, behindMb() * MB, t.full);
         try {
             var behind = t.starts[n - 1];
             if (behind > start + 0.05) {
-                trimOnce(t, t.sb!, start, start, behind);
+                t.sb!.remove(start, behind);
                 // (half for this refusal, once: the append tried again says full anew if it still is; not halved
                 // again at this removal's own update, down to the playhead)
                 t.full = false;
@@ -1290,7 +1242,7 @@ export class DrmEngine implements Engine {
             }
             var far = endOf(t, pieceOf(t.starts, now + loadsAhead() + FAR_PAST_S));
             if (endsPast(b, far)) {
-                trimOnce(t, t.sb!, b.end(b.length - 1), far, Infinity);
+                t.sb!.remove(far, Infinity);
             }
         } catch (e) {
             // tried again after the next update
@@ -1525,8 +1477,6 @@ export class DrmEngine implements Engine {
             }
         }
         t.waiting = init ? [init] : [];
-        // (a piece refused so let go with them: the next one refused is taken as full anew, as dash.ts letGoOf)
-        t.oldFull = false;
         t.failures = 0;
         t.waitUntil = 0;
     }

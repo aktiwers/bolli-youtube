@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Видео дээрх цаг үргэлж харагдах уу, эсвэл зөвхөн тоглуулагчийн удирдлагын товчнуудтай хамт уу",
   "With the controls": "Удирдлагын товчнуудтай хамт",
   "only while the player's controls show": "зөвхөн тоглуулагчийн удирдлагын товчнууд харагдаж байх үед",
+  "End time under the clock": "Цагийн доор дуусах цаг",
+  "When the video ends, under the clock in videos": "Видео хэзээ дуусахыг видео дахь цагийн доор харуулна",
   "Top right": "Баруун дээд",
   "Most replayed": "Хамгийн их дахин тоглуулсан",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Bolli-ийн тоглуулагчийн явцын зурвасын дээр хүмүүсийн хамгийн их дахин үздэг хэсгийн график, YouTube-ээс",

@@ -29,6 +29,7 @@
 // core/time.ts twelveHour), not in 24 (issue #26); off by default.
 // videoClock: the time of day over a video in the app's player: 'off', 'left' or 'right' (the top corner).
 // videoClockBar: that clock only while the player's controls show, not always (a viewer's wish, issue #26); off by default.
+// videoClockEnd: under that clock the time of day the video ends (issue #51); off by default.
 // cleanPicture: a pause, a jump or a start shows nothing of the player's controls over the video: only Up and Down bring them
 // (a viewer's wish, r/webos 2026-12-15; player/own-player.ts clean); off by default.
 // slides: the screens, rows and lists slide as the focus moves (issue #41); off, they are at their place at once, which
@@ -270,8 +271,10 @@ export interface Prefs {
     clock12: boolean;
     /** The clock over a video in the app's player: 'off', 'left' or 'right' (player/own-player.ts) */
     videoClock: string;
-    /** The clock over a video only while the player's controls show (player/own-player.ts clockWith) */
+    /** The clock over a video only while the player's controls show (player/video-clock.ts) */
     videoClockBar: boolean;
+    /** The time of day the video ends, under the clock over it (player/video-clock.ts) */
+    videoClockEnd: boolean;
     /** OK, Left, Right and a start show no controls over the video (player/own-player.ts clean) */
     cleanPicture: boolean;
     /** The screens, rows and lists slide as the focus moves (ui/theme.ts applySlides) */
@@ -592,7 +595,7 @@ export var AI_NAME = 'anonymous-bolli-youtube-user';
 
 var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, protectedBest: false, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], autoHide: [], autoHideLeft: 16, autoHideTop: 16, captions: '', captionsPerChannel: false, speed: 1, speedPerChannel: false, speedPerVideo: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionText: '', captionBack: '', captionLine: '', captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, relatedHidden: false, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
-    listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', clock12: false, videoClock: 'off', videoClockBar: false, barTime: 'length', homeContinue: true, homeNext: true, homeLater: true, homeNew: true,
+    listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', clock12: false, videoClock: 'off', videoClockBar: false, videoClockEnd: false, barTime: 'length', homeContinue: true, homeNext: true, homeLater: true, homeNew: true,
     homeRowSubs: true, homeRowHome: false, homeRowLater: false, tvRows: [], cleanPicture: false, slides: true, longTitles: '', chaptersPause: false, keyboard: 'app', songScreen: 'drift', songBackground: 'blur', songStill: true, shortsRing: 'fades', shortsGlow: false, jumpOn: 'press', quickJumps: true, readAhead: 20, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
     progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '', aiList: '', aiMaybe: '', aiLabel: '', aiInSubs: false, aiChannels: [], aiNever: [], aiName: '', aiReport: true,
     dearrowOptions: ['thumbnails', 'frames', 'tidy'], keyboardRecent: [], colourRecent: [], shortcuts: SHORTCUTS,

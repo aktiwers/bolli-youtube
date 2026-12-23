@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Of de klok over een video altijd zichtbaar is, of alleen samen met de bediening van de speler",
   "With the controls": "Met de bediening",
   "only while the player's controls show": "alleen zolang de bediening van de speler zichtbaar is",
+  "End time under the clock": "Eindtijd onder de klok",
+  "When the video ends, under the clock in videos": "Wanneer de video eindigt, onder de klok in video's",
   "Top right": "Rechtsboven",
   "Streams by SABR": "Streams via SABR",
   "How Bolli's player gets the videos": "Hoe de Bolli-speler de video's ophaalt",

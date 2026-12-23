@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "นาฬิกาบนวิดีโอจะแสดงตลอดเวลา หรือแสดงเฉพาะพร้อมแถบควบคุมของเพลเยอร์",
   "With the controls": "พร้อมแถบควบคุม",
   "only while the player's controls show": "เฉพาะขณะที่แถบควบคุมของเพลเยอร์แสดงอยู่",
+  "End time under the clock": "เวลาจบใต้นาฬิกา",
+  "When the video ends, under the clock in videos": "เวลาที่วิดีโอจะจบ ใต้นาฬิกาในวิดีโอ",
   "Top right": "ขวาบน",
   "Streams by SABR": "สตรีมผ่าน SABR",
   "How Bolli's player gets the videos": "วิธีที่เพลเยอร์ของ Bolli รับวิดีโอ",

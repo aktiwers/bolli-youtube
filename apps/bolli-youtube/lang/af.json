@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Of die horlosie oor 'n video heeltyd daar bly, of net saam met die speler se kontroles wys",
   "With the controls": "Met die kontroles",
   "only while the player's controls show": "net terwyl die speler se kontroles wys",
+  "End time under the clock": "Eindtyd onder die horlosie",
+  "When the video ends, under the clock in videos": "Wanneer die video eindig, onder die horlosie in video's",
   "Top right": "Regs bo",
   "Most replayed": "Mees herspeel",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "'n Grafiek bo die vorderingsbalk in Bolli se speler van die dele wat mense die meeste weer kyk, van YouTube",

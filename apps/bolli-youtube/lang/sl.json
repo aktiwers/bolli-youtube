@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Ali je ura nad videoposnetkom prikazana ves čas ali samo skupaj s kontrolniki predvajalnika",
   "With the controls": "S kontrolniki",
   "only while the player's controls show": "samo ko so prikazani kontrolniki predvajalnika",
+  "End time under the clock": "Čas konca pod uro",
+  "When the video ends, under the clock in videos": "Kdaj se videoposnetek konča, pod uro v videoposnetkih",
   "Top right": "Zgoraj desno",
   "Most replayed": "Najpogosteje znova predvajano",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Graf nad vrstico napredka v Bollijevem predvajalniku z deli, ki si jih ljudje najpogosteje znova ogledajo, od YouTuba",

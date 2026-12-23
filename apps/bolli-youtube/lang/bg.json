@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Дали часовникът върху видеоклипа стои през цялото време, или се показва само заедно с контролите на плейъра",
   "With the controls": "С контролите",
   "only while the player's controls show": "само докато контролите на плейъра се показват",
+  "End time under the clock": "Краен час под часовника",
+  "When the video ends, under the clock in videos": "Кога свършва видеоклипът, под часовника във видеоклиповете",
   "Top right": "Горе вдясно",
   "Most replayed": "Най-гледани отново",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Графика над лентата за напредъка в плейъра на Bolli с частите, които хората гледат отново най-често, от YouTube",

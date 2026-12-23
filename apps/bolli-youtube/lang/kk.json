@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Бейне үстіндегі сағат әрқашан көрінсін бе, әлде тек ойнатқыштың басқару элементтерімен бірге ме",
   "With the controls": "Басқару элементтерімен",
   "only while the player's controls show": "тек ойнатқыштың басқару элементтері көрінгенде",
+  "End time under the clock": "Сағат астындағы аяқталу уақыты",
+  "When the video ends, under the clock in videos": "Бейненің қашан аяқталатыны, бейнелердегі сағаттың астында",
   "Top right": "Жоғарғы оң жақта",
   "Most replayed": "Ең көп қайта көрілген",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Bolli ойнатқышында ойнату жолағы үстіндегі, адамдар ең көп қайта көретін бөліктер графигі, YouTube-тан",

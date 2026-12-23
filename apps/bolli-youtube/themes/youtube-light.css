@@ -76,8 +76,9 @@ html, body { background: #fff }
 .by-rail-rule { background-color: currentColor }
 .by-rail-hint { background: rgba(0, 0, 0, 0.05); color: #0f0f0f }
 .by-video-clock, .by-sizes-clock-time { color: #fff }
+.by-video-ends { color: #fff }
 .by-sizes-clock-time { background: rgba(0, 0, 0, .3) }
-.by-video-clock { background: rgba(0, 0, 0, .6) }
+.by-video-clock, .by-video-ends { background: rgba(0, 0, 0, .6) }
 .by-clock-mark { background: currentColor }
 .by-clock-hour, .by-clock-minute { background: currentColor }
 .by-clock-hub { background: currentColor }
@@ -121,7 +122,7 @@ html, body { background: #fff }
 .by-sizes-clock-time .by-clock-card { background: rgba(0, 0, 0, .3) }
 .by-video-clock .by-clock-card { background: rgba(0, 0, 0, .6) }
 .by-clock .by-clock-card:after, .by-clock .by-clock-now--night { background: #fff }
-.by-video-clock .by-clock-card:after, .by-sizes-clock-time .by-clock-card:after { background: rgba(0, 0, 0, .6) }
+.by-video-clock .by-clock-card:after, .by-video-ends .by-clock-card:after, .by-sizes-clock-time .by-clock-card:after { background: rgba(0, 0, 0, .6) }
 .by-video-clock .by-clock-now--night, .by-sizes-clock-time .by-clock-now--night { background: #000 }
 .bd-row-title { color: #484848 }
 .by-watch .bd-row-title { color: #b7b7b7 }

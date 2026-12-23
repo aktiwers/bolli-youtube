@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Näkyykö kello videon päällä koko ajan vai vain soittimen säätimien kanssa",
   "With the controls": "Säätimien kanssa",
   "only while the player's controls show": "vain kun soittimen säätimet näkyvät",
+  "End time under the clock": "Päättymisaika kellon alla",
+  "When the video ends, under the clock in videos": "Milloin video päättyy, videoissa näkyvän kellon alla",
   "Top right": "Ylhäällä oikealla",
   "Most replayed": "Katsotuimmat kohdat",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Kaavio Bollin soittimen edistymispalkin yllä kohdista, joita katsotaan uudelleen eniten, YouTubelta",

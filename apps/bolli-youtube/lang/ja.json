@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "動画上の時計を常に表示するか、プレーヤーのコントロールと一緒にだけ表示するか",
   "With the controls": "コントロールと一緒に",
   "only while the player's controls show": "プレーヤーのコントロールが表示されているときのみ",
+  "End time under the clock": "時計の下に終了時刻",
+  "When the video ends, under the clock in videos": "動画が終わる時刻を、動画内の時計の下に表示",
   "Top right": "右上",
   "Streams by SABR": "SABR によるストリーム",
   "How Bolli's player gets the videos": "Bolli のプレーヤーが動画を取得する方法",

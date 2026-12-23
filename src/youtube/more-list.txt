@@ -29,8 +29,6 @@ youtube/api/streams.js#askPlayer
 youtube/api/streams.js#audioTracks
 youtube/api/streams.js#av1Here
 youtube/api/streams.js#av1Out
-youtube/api/streams.js#botKnown
-youtube/api/streams.js#botPassed
 youtube/api/streams.js#botRefused
 youtube/api/streams.js#captionsOf
 youtube/api/streams.js#chosen

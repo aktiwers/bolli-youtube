@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Показывать часы поверх видео всё время или только вместе с элементами управления плеера",
   "With the controls": "С элементами управления",
   "only while the player's controls show": "только пока видны элементы управления плеера",
+  "End time under the clock": "Время окончания под часами",
+  "When the video ends, under the clock in videos": "Когда закончится видео, под часами в видео",
   "Top right": "Справа вверху",
   "Streams by SABR": "Потоки через SABR",
   "How Bolli's player gets the videos": "Как плеер Bolli получает видео",

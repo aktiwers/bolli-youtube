@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Nëse ora mbi një video qëndron gjithmonë aty, apo shfaqet vetëm bashkë me kontrollet e luajtësit",
   "With the controls": "Me kontrollet",
   "only while the player's controls show": "vetëm kur shfaqen kontrollet e luajtësit",
+  "End time under the clock": "Koha e përfundimit nën orë",
+  "When the video ends, under the clock in videos": "Kur përfundon videoja, nën orën në video",
   "Top right": "Lart djathtas",
   "Most replayed": "Më të riluajturat",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Një grafik mbi shiritin e progresit në luajtësin e Bolli me pjesët që njerëzit i rishikojnë më shumë, nga YouTube",

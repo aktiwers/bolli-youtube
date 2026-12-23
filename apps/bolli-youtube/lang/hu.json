@@ -344,6 +344,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Az óra a videó fölött mindig látszik, vagy csak a lejátszó vezérlőivel együtt",
   "With the controls": "A vezérlőkkel",
   "only while the player's controls show": "csak amíg a lejátszó vezérlői látszanak",
+  "End time under the clock": "Befejezés ideje az óra alatt",
+  "When the video ends, under the clock in videos": "Mikor ér véget a videó, a videókban látható óra alatt",
   "Top right": "Jobb felül",
   "Streams by SABR": "SABR-streamek",
   "How Bolli's player gets the videos": "Hogyan kapja meg a videókat a Bolli-lejátszó",

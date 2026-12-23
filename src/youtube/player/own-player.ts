@@ -26,8 +26,9 @@ import { dragsPointer, onPointerMove, takesPointer, Taken as Clicked } from '../
 import { noteZap } from '../core/perf.js';
 import { android, oldEngine, placesLate, preferFrameRate } from '../core/platform.js';
 import { load, save } from '../core/store.js';
-import { Clock } from '../ui/clock.js';
-import { PlayerOsd, timeText } from './osd.js';
+import { minuteOf } from '../core/time.js';
+import { VideoClock } from './video-clock.js';
+import { endOf, PlayerOsd, timeText } from './osd.js';
 import { SubtitleView } from './subtitles.js';
 import { cannotPlayText, PROBLEM, skipEdge, toast } from '../ui/toast.js';
 import { onScreen, screenIsOff, screenOff } from '../ui/screen-off.js';
@@ -173,11 +174,11 @@ var STEADY_MS = 60000;
  * rest of the run (room.ts keepRoom), never kept; failed again under it, the ladder as ever */
 var ROOM_MEDIA_MB = BEHIND_MB;
 var ROOM_PAST_S = 30;
+/** Fresh pipelines at most for a stream told to end too soon (shutAnew), until the picture has played on STEADY_MS */
+var SHUTS = 3;
 /** On webOS 1-2 the player about to give up for the decoder ('media') starts the video once more by itself this long
- * after letting its pipeline go (againSoon), as the viewer's OK does after the stop. Issue #19, its reporter's webOS
- * 1.4 TV: a start anew 0.24 s after the buffer was refused as full failed within 2.3 s, three times in the logs
- * ("at 0.00 of -"), where OK after the stop "usually makes the video start again". The time is what a press
- * takes at the least, not measured on such a TV (none here); only after a failure, never on a start's way */
+ * after letting its pipeline go (againSoon), as the viewer's OK does after the stop (issue #19: OK usually cured it, a
+ * start 0.24 s after the failure did not). What a press takes at the least; not measured on such a TV */
 var OLD_RESTART_MS = 2000;
 /** As QUALITY_SWITCH_S (engine.ts), for a preview taken over full screen (adopt): nearer, its buffer being short (less
  * to play at the preview's quality, which plays on until the switch comes) */
@@ -221,10 +222,8 @@ var SUBTITLE_BACK_S = 0.5;
  * before the sound): the time standing this near the end this long ends it here */
 var END_STUCK_S = 0.5;
 var END_STUCK_MS = 1500;
-/** webOS 1-2 (issue #19, the reporter's webOS 1.4 TV, 2026-12-08): two 5:00 videos stopped 1.3 and 1.8 s before their
- * end with all of it loaded, one frozen (nudged, then the other way), one failing as 'media' ("Press OK to try
- * again"). A failure or a freeze this near the stream's end (s), the engine's every segment in, ends the video
- * there (endsEarly) */
+/** webOS 1-2: a failure or a freeze this near the stream's end (s), the engine's every segment in, ends the video there
+ * (endsEarly; issue #19: two videos of 5:00 stopped 1.3 and 1.8 s before it, all of them loaded) */
 var END_EARLY_S = 2.5;
 /** How often the info bar's loaded stretch is redrawn while paused (ms; playing: on each timeupdate), until it stood
  * this many times in a row */
@@ -851,18 +850,8 @@ export class OwnPlayer {
     private peekEnded: (ended: boolean) => void = function () { return undefined; };
     /** A ring over the preview's corners to round them like the tile's (the TV's video layer draws square) */
     private ring: HTMLElement;
-    /** The time of day over the video, at the top left or right as Settings › Clock in videos says (main.ts sets it
-     * each minute), drawn in the screens' clock's style (ui/clock.ts) */
-    private clock: Clock;
-    /** The clock's last style and time of day (its minute of the day; -1: none told yet), and whether it shows in a
-     * corner */
-    private clockStyle = '';
-    private clockAt = -1;
-    private clockOn = false;
-    /** The clock shows only with the controls (prefs videoClockBar), while the player shows (view) */
-    private clockBar = false;
-    /** That clock put away now, its controls hidden (standing by as they do: kept drawn, back at the next frame) */
-    private clockAway = false;
+    /** The time of day over the video, and when it ends (video-clock.ts) */
+    private clock: VideoClock;
     /** An end that waits for what is read over the video to close (its comments, the side panel: endGoesOn): the
      * video, where it stood, and whether its pipeline had gone (ended's anew); null: none */
     private endHeld: { want: Want; t: number; anew: boolean } | null = null;
@@ -931,8 +920,11 @@ export class OwnPlayer {
         this.spinner = new Spinner(this.el);
         this.osd = new PlayerOsd(this.el, function () {
             // (a paused video's end as a time of day moves on with the clock: told anew at each look while the bar stays)
-            if (self.video.paused && prefs().barTime === 'ends') {
-                self.timeAnew();
+            if (self.video.paused) {
+                self.clock.tell();
+                if (prefs().barTime === 'ends') {
+                    self.timeAnew();
+                }
             }
             return self.video.paused || !self.moving || self.chaptersWanted() || self.okWait;
         }, function () {
@@ -942,9 +934,9 @@ export class OwnPlayer {
             toggleClass(self.subtitleBox, 'vod-subtitles--up', false);
             self.chat.lift();
             self.closeChapters(false);
-            self.clockWith(false);
+            self.clock.with(false);
         }, function () {
-            self.clockWith(true);
+            self.clock.with(true);
         });
         // The watch page's place among the layers (built on first use, or ahead: prepare), over the playlist's panel
         this.watchAt = this.el.appendChild(document.createComment('watch page'));
@@ -981,7 +973,7 @@ export class OwnPlayer {
         var notices = this.el.appendChild(h('div', 'by-paid-row')) as HTMLElement;
         this.paidChip = notices.appendChild(noticeChip('paid')) as HTMLElement;
         this.aiChip = notices.appendChild(noticeChip('info')) as HTMLElement;
-        this.clock = new Clock(this.el.appendChild(h('div', 'by-video-clock')) as HTMLElement, 'by-video-clock');
+        this.clock = new VideoClock(this.el, function () { return self.endsAt(); });
         this.stats = new StatsBox(this.el, this.video, function () {
             var audio = self.audioFormat();
             return {
@@ -1271,12 +1263,15 @@ export class OwnPlayer {
 
     /** The clock's time of day hours:minutes, in style (ui/clock.ts) */
     setClock(style: string, hours: number, minutes: number): void {
-        // (Android: not while it is hidden, drawn as it shows; nothing drawn anew beside the video's frames)
-        this.clockStyle = style;
-        this.clockAt = hours * 60 + minutes;
-        if (this.clockOn && !this.clockAway || !android()) {
-            this.clock.draw(style, hours, minutes);
-        }
+        this.clock.set(style, hours, minutes);
+    }
+
+    /** The minute of the day the open video ends at, at the speed it plays at, for its clock (-1: live, or its length not
+     * known) */
+    private endsAt(): number {
+        // (none until this video's own picture moves: the element has the last one's time and length until then)
+        var whole = this.moving && this.format && this.ownTime() && !this.liveSpan() ? this.windowLength() || lengthOf(this.video) : 0;
+        return whole ? minuteOf(endOf(this.position(), whole, rateOf(this.video), Date.now())) : -1;
     }
 
     /** Play a video (t: start position, s; queue: videos to play in order, e.g. a mix or a phone's list; picture: its
@@ -1413,8 +1408,8 @@ export class OwnPlayer {
      * look says. target: the player's format (same codec, so a take-over switches in place); stopped: called at its end
      * or on failure; picture: the tile's (over the video until it moves). Ignored while a video is active.
      * Without sound on webOS 1-2 only the picture is loaded: their old player plays a muted video's sound all the same, at
-     * volume 0 too (issue #20: a 2014 LG, webOS 1.4). So none loaded ahead is taken, OK starts the video anew where the
-     * preview was, and a live stream or a protected video (their engines play both or none) is left as its tile's picture.
+     * volume 0 too (issue #20: a 2014 LG, webOS 1.4), and gets silence made here in its place (silence.ts). So none loaded ahead is
+     * taken, OK starts the video anew where the preview was, and a live stream or a protected video (their engines play both or none) is left as its tile's picture.
      * False: none plays */
     peekStart(id: string, s: Streams, video: Format, target: Format, audio: AudioTrack, from: number, rect: Box, sound: boolean, stopped: (ended: boolean) => void,
         look: PeekLook, picture?: string): boolean {
@@ -1457,9 +1452,9 @@ export class OwnPlayer {
 
     /** The closed video kept loaded (id) plays on as a preview at rect from where it was closed, at its quality (a
      * playlist's frame after Back); it stays the video to resume (OK takes the preview over with its choices: comeBack);
-     * false: not kept, or to be silent on webOS 1-2, which it would not be (peekStart): kept as it is */
+     * false: not kept */
     peekKept(id: string, rect: Box, sound: boolean, stopped: (ended: boolean) => void, look: PeekLook): boolean {
-        var kept = !this.want && (sound || !oldEngine()) && this.primed && this.primed.kind === 'left' && this.primed.id === id ? this.primed : null;
+        var kept = !this.want && this.primed && this.primed.kind === 'left' && this.primed.id === id ? this.primed : null;
         // (its sound as primedFor's: Settings' sound changed while it was kept)
         var keptSound = kept ? primedSound(kept) : null;
         if (!kept || keptSound === null) {
@@ -1812,8 +1807,10 @@ export class OwnPlayer {
 
     /** Closed by the viewer (Back, a shortcut to a page): remember it to resume (unless it ended). A playing video stays
      * loaded paused (engine, buffer, decoder) until LEFT_MS or the decoder is needed (letGo); not one in HDR in the
-     * page's pipeline, which goes as the player closes (outOfHdr), nor one at another pace: it is started again where it was left (Android's
-     * own player, which has the page's pipeline let go, keeps one as any other) */
+     * page's pipeline, which goes as the player closes (outOfHdr), nor one at another pace: it is started again where it
+     * was left (Android's own player, which has the page's pipeline let go, keeps one as any other). Nor any on webOS
+     * 1-2: the TV's one decoder is let go with the player there (issue #48: a TV standing after Back until it was
+     * restarted) */
     leave(): void {
         var ended = this.video.ended;
         var want = this.want;
@@ -1822,7 +1819,7 @@ export class OwnPlayer {
         var engine = want && this.moving && !ended && this.streams && this.format && this.audioTrack && !hdrPipeline ? this.engine : null;
         // (nor one played at another pace, pace.ts: the speed is normal again once the player closes, and a preview or a
         // return plays at it)
-        if (pace() !== 1) {
+        if (pace() !== 1 || oldEngine()) {
             engine = null;
         }
         // (a codec chosen in the Sound panel and not rested yet, setSound, is the viewer's for this video: it leaves a
@@ -2776,6 +2773,9 @@ export class OwnPlayer {
         if (this.engine) {
             this.jumping = true;
             this.engine.jump(to, from === undefined ? timeOf(this.video) : from, past);
+        } else if (this.want) {
+            // (its way failed as the press waited for the next one, other streams asked: they start there)
+            this.want.t = to;
         }
         // No seek made (already there, or at the live head): nothing to wait for
         if (!this.video.seeking && !this.seekPending()) {
@@ -3136,10 +3136,12 @@ export class OwnPlayer {
         var wait = this.endWait();
         if (replay && this.format) {
             // Repeat: a jump to the start in place (the buffer refills from there), past a part skipped there; the
-            // player's own SABR engine and a live stream start anew
+            // player's own SABR engine and a live stream start anew, and webOS 1-2, which takes nothing more once told
+            // the end (engine.ts endFar), but where all of it is still held
             this.skipped = {};
             var from = this.pastSkipped(0);
-            if (!anew && this.engine && !(this.engine instanceof SabrEngine) && !liveOf(this.engine)) {
+            if (!anew && this.engine && !(this.engine instanceof SabrEngine) && !liveOf(this.engine) &&
+                (!oldEngine() || bufferedEnd(bufferedOf(this.video), from) > this.endLength - 1)) {
                 this.jumpTo(from, true);
                 playVideo(this.video);
             } else {
@@ -4413,8 +4415,7 @@ export class OwnPlayer {
                 why = 'stalled';
             } else if (this.want && this.format) {
                 var start = startable(inHand).indexOf(this.format) < 0 ? startFormats(inHand) : null;
-                this.want.t = this.position();
-                this.playFormat(start ? start.video : this.format, this.want.t);
+                this.playFormat(start ? start.video : this.format, this.position());
                 return;
             }
         }
@@ -4462,6 +4463,18 @@ export class OwnPlayer {
             this.handOverFailed(want, s);
             return;
         }
+        // (the picture having played on a good while since: its tries anew are counted from none, YouTube has not
+        // been failing it, and a try by itself before giving up is open again: againSoon)
+        if (this.moving && now - this.movedAt >= STEADY_MS) {
+            tries.retries = 0;
+            tries.youtubeAt = 0;
+            tries.again = false;
+            tries.shuts = 0;
+        }
+        // (first: no decoder failed, no sound is to blame)
+        if (why === 'media' && want && this.format && this.shutAnew(want)) {
+            return;
+        }
         // (a decoder failure in this playback, whatever cures it: its pipeline is not handed over, handsOverInPlace)
         if (why === 'media') {
             tries.mediaFailed = true;
@@ -4483,16 +4496,8 @@ export class OwnPlayer {
             }
             this.soundKept = '';
             note('codec', why + ': ' + kindOf(sounding.mime) + ' -> ' + kindOf(audioOf(track).mime));
-            want.t = this.position();
-            this.playFormat(this.format, want.t);
+            this.playFormat(this.format, this.position());
             return;
-        }
-        // (the picture having played on a good while since: its tries anew are counted from none, YouTube has not
-        // been failing it, and a try by itself before giving up is open again: againSoon)
-        if (this.moving && now - this.movedAt >= STEADY_MS) {
-            tries.retries = 0;
-            tries.youtubeAt = 0;
-            tries.again = false;
         }
         if (why === 'media' && want && this.format && this.roomAnew(want)) {
             return;
@@ -4592,8 +4597,7 @@ export class OwnPlayer {
             tries.kinds[was] = true;
             this.kindFailed(was, why);
             note('codec', why + ': ' + was + ' -> ' + kindOf((other as Format).mime));
-            want.t = this.position();
-            this.playFormat(other as Format, want.t);
+            this.playFormat(other as Format, this.position());
         } else if (step === 'giveUp') {
             this.giveUp(why);
         } else if (step === 'retry') {
@@ -4650,13 +4654,25 @@ export class OwnPlayer {
         return !this.moving || now - this.movedAt < SOUND_BLAME_MS || now - this.soundAt < SOUND_BLAME_MS;
     }
 
+    /** webOS 1-2: a piece came after the stream had been told to end (Engine.shut: a jump back from a video's last
+     * seconds, a replay): that pipeline takes nothing more, so the same goes on in a fresh one, where the viewer went.
+     * At most SHUTS times until the picture has played on STEADY_MS (the ladder then); not a live stream, which starts
+     * at its head. True: started anew so */
+    private shutAnew(want: Want): boolean {
+        var e = this.engine;
+        if (!e || !e.shut || liveOf(e) || this.tries.shuts >= SHUTS) {
+            return false;
+        }
+        this.tries.shuts++;
+        want.t = this.position();
+        note('pipeline shut', 'told to end, then a piece: on in a fresh one at ' + want.t.toFixed(2));
+        this.playFormat(this.format as Format, want.t);
+        return true;
+    }
+
     /** A decoder failure ('media') with more than ROOM_MEDIA_MB in the video's buffer: the same way and format again
      * where it was (a fresh pipeline: all that was held let go), under half of what was held (room.ts tryRoom), once a
-     * start; a second failure under it was not the buffer (the room let go, the ladder as ever). On webOS 1-2, after a
-     * piece refused as full again (Engine.fullAgain: the buffer, whatever is counted in it), whatever is counted, under
-     * half of the room in force (what is counted understates that buffer: the draft Media Source of webOS 1.x cannot
-     * remove, old-mse.js), and again each time the last such start played on ROOM_PAST_S (roomPassed: it may fill again
-     * later in a long video), down to LEAST_MB; failed within those seconds, the ladder as ever. True: started anew so */
+     * start; a second failure under it was not the buffer (the room let go, the ladder as ever). True: started anew so */
     private roomAnew(want: Want): boolean {
         var tries = this.tries;
         if (tries.roomAt >= 0) {
@@ -4667,20 +4683,15 @@ export class OwnPlayer {
         }
         var e = this.engine;
         var held = e && e.heldMb ? e.heldMb() : 0;
-        // (issue #19, the reporter's webOS 1.4 TV, 2026-12-12: an 18:30 video stopped at 1103.93, its piece refused again
-        // 7 ms after the room made, not started anew here; that video had been started anew at 937.58 before)
-        var full = !!(e && e.fullAgain);
-        if (!full && (tries.roomTried || held <= ROOM_MEDIA_MB)) {
+        if (tries.roomTried || held <= ROOM_MEDIA_MB) {
             return false;
         }
-        var room = roomMb();
         tries.roomTried = true;
         want.t = this.position();
         tries.roomAt = want.t;
         tries.roomPlayed = 0;
-        tryRoom((full && room > 0 ? room : held) / 2);
-        problem('warn', 'player', want.id + ': media with ' + Math.round(held) + ' MB in the video\'s buffer' + (full ? ', a piece refused as full again' : '') +
-            ': the same again under ' + roomMb() + ' MB',
+        tryRoom(held / 2);
+        problem('warn', 'player', want.id + ': media with ' + Math.round(held) + ' MB in the video\'s buffer: the same again under ' + roomMb() + ' MB',
             'why media · step room · ' + this.standing());
         this.playFormat(this.format as Format, want.t);
         return true;
@@ -5976,43 +5987,10 @@ export class OwnPlayer {
         return false;
     }
 
-    /** The controls showed (bar: true) or hid: a clock shown only with them comes or goes with them, put away as
-     * they are (a transform, kept drawn: nothing laid out anew); on Android written as it comes, at the minute it was
-     * last told (setClock writes none while it is away) */
-    private clockWith(bar: boolean): void {
-        if (this.clockBar && bar === this.clockAway) {
-            this.clockAway = !bar;
-            this.clock.standBy(!bar);
-            if (bar) {
-                this.drawKeptClock();
-            }
-        }
-    }
-
-    /** Android: the clock written as it comes into sight, at the minute it was last told (setClock writes none while it
-     * is hidden or away); webOS has it written already */
-    private drawKeptClock(): void {
-        if (android() && this.clockAt >= 0) {
-            this.clock.draw(this.clockStyle, Math.floor(this.clockAt / 60), this.clockAt % 60);
-        }
-    }
-
     private view(shown: boolean): void {
         if (shown !== this.shown) {
             this.shown = shown;
-            // The clock in its corner, if on (none while hidden, so a preview in a tile has none)
-            var corner = shown ? prefs().videoClock : 'off';
-            this.clockOn = corner === 'left' || corner === 'right';
-            // (with the controls only, as Settings say: put away while they are hidden)
-            this.clockBar = this.clockOn && prefs().videoClockBar;
-            toggleClass(this.el, 'by-player--clock-bar', this.clockBar);
-            this.clockAway = this.clockBar && !this.osd.shown;
-            this.clock.standBy(this.clockAway);
-            if (this.clockOn && !this.clockAway) {
-                this.drawKeptClock();
-            }
-            toggleClass(this.el, 'by-player--clock-left', corner === 'left');
-            toggleClass(this.el, 'by-player--clock-right', corner === 'right');
+            this.clock.show(shown, this.osd.shown);
             setShown(this.el, shown);
             // (a song screen moving only while the player shows, in the style Settings may have changed meanwhile)
             if (this.song && this.song.showing) {
@@ -6739,7 +6717,7 @@ export class OwnPlayer {
         var want = this.want;
         var s = this.streams;
         // (the cheap test first: nearly every list is whole. Not on Android until seen there: its own player's start anew
-        // in the middle of a video was measured on no Android device, the owner's word, 2026-12-08)
+        // in the middle of a video was measured on no Android device)
         if (!want || !s || !s.short || want.picked || want.shorts || this.peek || this.fullerAsked === want.id ||
             !moreSignedIn(s) || !shortList(s) || smallTv() || android() || Date.now() < noOfferUntil) {
             return;
@@ -7117,6 +7095,7 @@ export class OwnPlayer {
         this.osd.setTitle(dearrowTitle(want.id, want.title));
         this.osd.setDescription('');
         this.osd.setTime('', 0);
+        this.clock.tell(true);
         this.setLoaded(0);
         this.osd.setMessage('');
     }
@@ -7773,6 +7752,7 @@ export class OwnPlayer {
                 self.restStalls();
                 return;
             }
+            self.clock.tell();
             if (self.prepared) {
                 self.handOverPrepared();
             }

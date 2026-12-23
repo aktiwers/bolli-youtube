@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Vai pulkstenis virs video ir redzams visu laiku vai tikai kopā ar atskaņotāja vadīklām",
   "With the controls": "Ar vadīklām",
   "only while the player's controls show": "tikai kamēr redzamas atskaņotāja vadīklas",
+  "End time under the clock": "Beigu laiks zem pulksteņa",
+  "When the video ends, under the clock in videos": "Kad videoklips beidzas, zem pulksteņa videoklipos",
   "Top right": "Augšā pa labi",
   "Most replayed": "Visvairāk atkārtoti skatītās",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "YouTube grafiks virs progresa joslas Bolli atskaņotājā, kas rāda daļas, kuras cilvēki visvairāk skatās atkārtoti",

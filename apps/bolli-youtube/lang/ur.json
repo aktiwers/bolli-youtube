@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "آیا ویڈیو کے اوپر گھڑی ہر وقت رہے، یا صرف پلیئر کے کنٹرولز کے ساتھ دکھائی دے",
   "With the controls": "کنٹرولز کے ساتھ",
   "only while the player's controls show": "صرف جب تک پلیئر کے کنٹرولز دکھائی دیں",
+  "End time under the clock": "گھڑی کے نیچے ختم ہونے کا وقت",
+  "When the video ends, under the clock in videos": "ویڈیو کب ختم ہوگی، ویڈیوز میں گھڑی کے نیچے",
   "Top right": "اوپر دائیں",
   "Streams by SABR": "SABR کے ذریعے اسٹریمز",
   "How Bolli's player gets the videos": "Bolli کا پلیئر ویڈیوز کیسے حاصل کرتا ہے",

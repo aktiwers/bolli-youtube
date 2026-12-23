@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Ці гадзіннік на відэа паказваецца ўвесь час, ці толькі разам з элементамі кіравання плэера",
   "With the controls": "З элементамі кіравання",
   "only while the player's controls show": "толькі калі паказаны элементы кіравання плэера",
+  "End time under the clock": "Час заканчэння пад гадзіннікам",
+  "When the video ends, under the clock in videos": "Калі скончыцца відэа, пад гадзіннікам у відэа",
   "Top right": "Справа ўверсе",
   "Most replayed": "Найчасцей пераглядаюць",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Графік над шкалой прайгравання ў прайгравальніку Bolli: фрагменты, якія пераглядаюць часцей за ўсё (даныя YouTube)",

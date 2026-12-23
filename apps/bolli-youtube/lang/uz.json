@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Video ustidagi soat doim ko‘rinib tursinmi yoki faqat pleyerning boshqaruv elementlari bilan birga",
   "With the controls": "Boshqaruv elementlari bilan",
   "only while the player's controls show": "faqat pleyerning boshqaruv elementlari ko‘ringanda",
+  "End time under the clock": "Soat ostida tugash vaqti",
+  "When the video ends, under the clock in videos": "Video qachon tugashi, videolardagi soat ostida",
   "Top right": "Yuqori o‘ngda",
   "Most replayed": "Eng ko‘p qayta ko‘rilgan",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Bolli pleyerida ijro chizig‘i ustida odamlar eng ko‘p qayta ko‘radigan qismlar grafigi, YouTube’dan",

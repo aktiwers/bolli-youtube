@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Kas kell video kohal on kogu aeg näha või ainult koos pleieri juhtnuppudega",
   "With the controls": "Koos juhtnuppudega",
   "only while the player's controls show": "ainult siis, kui pleieri juhtnupud on näha",
+  "End time under the clock": "Lõpuaeg kella all",
+  "When the video ends, under the clock in videos": "Millal video lõpeb, videotes oleva kella all",
   "Top right": "Üleval paremal",
   "Most replayed": "Enim uuesti esitatud",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Graafik Bolli pleieri edenemisriba kohal osadest, mida inimesed kõige rohkem uuesti vaatavad, YouTube'ist",

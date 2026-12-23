@@ -1000,6 +1000,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "视频上的时钟是始终显示，还是只在显示播放器控件时显示",
   "With the controls": "随播放控件显示",
   "only while the player's controls show": "仅在显示播放器控件时",
+  "End time under the clock": "时钟下方的结束时间",
+  "When the video ends, under the clock in videos": "视频何时结束，显示在视频内时钟的下方",
   "Top right": "右上角",
   "Most replayed": "重放最多",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "在 Bolli 播放器进度条上方显示 YouTube 提供的“重放最多”曲线",

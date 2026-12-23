@@ -198,9 +198,11 @@ export function rightToLeft(): boolean {
  * keyboard's field too): seen on the 2017 TV, a text that went to its box's right edge by its letters stood apart from
  * the Latin names beside it (a row's heading at the screen's far side, a tile's counts right under its title left).
  * main.ts puts them on the page at the start as a style of its own, there before the first screen is made (a sheet
- * linked then could come after it and have that screen laid out twice). */
+ * linked then could come after it and have that screen laid out twice). The time a video ends stands among its words as
+ * a part of its own (player/video-clock.ts), so that line has no letters to take its direction from: told here. */
 export function rightToLeftRules(): string {
-    return rightToLeft() ? '* { unicode-bidi: -webkit-plaintext; unicode-bidi: plaintext; } html, input { text-align: left; }' : '';
+    return rightToLeft() ? '* { unicode-bidi: -webkit-plaintext; unicode-bidi: plaintext; } html, input { text-align: left; }' +
+        ' .by-video-ends { direction: rtl; unicode-bidi: normal; } .by-video-end { direction: ltr; }' : '';
 }
 
 /** Chooses the app's language; it applies from the next start (the caller restarts the app) */

@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Si el rellotge sobre un vídeo hi és sempre o només es mostra amb els controls del reproductor",
   "With the controls": "Amb els controls",
   "only while the player's controls show": "només mentre es mostren els controls del reproductor",
+  "End time under the clock": "Hora de final sota el rellotge",
+  "When the video ends, under the clock in videos": "Quan acaba el vídeo, sota el rellotge als vídeos",
   "Top right": "A dalt a la dreta",
   "Most replayed": "Més reproduït",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Un gràfic sobre la barra de progrés del reproductor de Bolli amb les parts que més es tornen a mirar, segons YouTube",

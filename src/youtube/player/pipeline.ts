@@ -13,6 +13,7 @@ import { unloadVideo } from './video.js';
 import { kindOf, sourceMime } from '../api/streams.js';
 import { note, ranges } from './play-log.js';
 import { pace, ScaledBuffer, timeOf, toContent, toMedia } from './pace.js';
+import { silentBeside } from './silence.js';
 import { SoundStandIn } from './sound.js';
 
 /** Fallback wait for a kept pipeline's seek to 0 to fire 'seeking' (it normally fires at once) */
@@ -38,6 +39,11 @@ export class Pipeline {
     /** Where the length was lowered to the picture's end, the sound past it (s; -1 none), until the stream's end is
      * asked again (engine.ts evenEnds: a TV that kept the sound past it is not asked again) */
     cutAt = -1;
+    /** The TV was told that the stream ends (engine.ts tellEnd): on webOS 1-2 it takes nothing more (fullBy) */
+    told = false;
+    /** The silent track beside a picture alone (silence.ts), of no engine's concern but the stream's end (engine.ts
+     * endStream); null: none */
+    silent: SourceBuffer | null = null;
 
     constructor(public video: HTMLVideoElement, public source: MediaSource, public kinds: string[], public url: string) {}
 }
@@ -111,7 +117,7 @@ export function pictureKind(): string {
 
 /** A pipeline for mimes ([video, audio]) on video, at time 0 like a new one: the kept one if its buffers fit (emptied;
  * announced as a load, its metadata already in), else a fresh one once its Media Source opens; rejects if Media Source
- * refuses the mimes */
+ * refuses the mimes. The picture's mime alone (an old engine's preview without sound): silence beside it */
 export function openPipeline(video: HTMLVideoElement, mimes: string[], seeks?: boolean): Promise<Pipeline> {
     var ask = ++asks;
     if (!fits(kindsOf(mimes))) {
@@ -220,6 +226,11 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
                 // format by: an HDR format's is not everywhere the app's own, api/streams.ts sourceMime)
                 pipe.buffers = pipe.kinds[1] === STAND_IN ? [new ScaledBuffer(source.addSourceBuffer(sourceMime(mimes[0]))) as unknown as SourceBuffer,
                     new SoundStandIn(video) as unknown as SourceBuffer] : mimes.map(function (m) { return source.addSourceBuffer(sourceMime(m)); });
+                // (the picture alone, webOS 1-2's previews without sound: with a silent track, silence.ts)
+                if (pipe.kinds.length < 2) {
+                    pipe.silent = silentBeside(source, pipe.buffers[0]);
+                    pipe.silent.addEventListener('updateend', function () { keepLength(pipe); });
+                }
             } catch (e) {
                 reject('media');
                 return;
@@ -276,7 +287,7 @@ export function setLengthSoon(pipe: Pipeline, length: number): void {
  * start: a start's window raised to a segment that ran longer than its nominal length) */
 function keepLength(pipe: Pipeline): void {
     var source = pipe.source;
-    if (!pipe.length || source.readyState !== 'open' || pipe.buffers.some(function (sb) { return sb.updating; })) {
+    if (!pipe.length || source.readyState !== 'open' || pipe.buffers.some(function (sb) { return sb.updating; }) || pipe.silent && pipe.silent.updating) {
         return;
     }
     pipe.buffers.forEach(function (sb) {

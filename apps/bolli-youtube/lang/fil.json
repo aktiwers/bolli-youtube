@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Kung laging nasa ibabaw ng video ang orasan, o lumalabas lang kasama ng mga kontrol ng player",
   "With the controls": "Kasama ng mga kontrol",
   "only while the player's controls show": "habang nakikita lang ang mga kontrol ng player",
+  "End time under the clock": "Oras ng pagtatapos sa ilalim ng orasan",
+  "When the video ends, under the clock in videos": "Kung kailan matatapos ang video, sa ilalim ng orasan sa mga video",
   "Top right": "Kanan sa itaas",
   "Most replayed": "Pinakamadalas i-replay",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Graph sa itaas ng progress bar sa player ng Bolli ng mga bahaging pinakamadalas panoorin ulit ng mga tao, mula sa YouTube",

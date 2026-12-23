@@ -437,6 +437,9 @@ youtube/player/own-player.js#OwnPlayer.peeking
 youtube/player/own-player.js#OwnPlayer.ready
 youtube/player/own-player.js#OwnPlayer.readyFor
 youtube/player/own-player.js#OwnPlayer.setClock
+youtube/player/video-clock.js#VideoClock
+youtube/player/video-clock.js#VideoClock.set
+youtube/player/video-clock.js#VideoClock.tell
 youtube/player/own-player.js#OwnPlayer.setVolume
 youtube/player/own-player.js#OwnPlayer.takeVolume
 youtube/player/own-player.js#OwnPlayer.unready

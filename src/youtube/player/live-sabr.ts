@@ -157,7 +157,8 @@ export class SabrLive {
         if (!joint) {
             // (what was asked elsewhere in the stream and not taken by both tracks is of no use any more: a jump)
             var near = this.near;
-            this.joints = this.joints.filter(function (j) { return Math.abs(j.sq - sq) <= near; });
+            // (nor the answer a track asking this one again has had: the other takes the new one, should it ask too)
+            this.joints = this.joints.filter(function (j) { return Math.abs(j.sq - sq) <= near && j.key !== key; });
             for (var n in this.spare) {
                 if (Math.abs(+n - sq) > near) {
                     delete this.spare[n];

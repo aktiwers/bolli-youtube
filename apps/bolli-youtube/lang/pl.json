@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Czy zegar na filmie jest widoczny cały czas, czy tylko razem z elementami sterującymi odtwarzacza",
   "With the controls": "Z elementami sterującymi",
   "only while the player's controls show": "tylko gdy widać elementy sterujące odtwarzacza",
+  "End time under the clock": "Godzina zakończenia pod zegarem",
+  "When the video ends, under the clock in videos": "Kiedy film się skończy, pod zegarem w filmach",
   "Top right": "U góry po prawej",
   "Streams by SABR": "Strumienie przez SABR",
   "How Bolli's player gets the videos": "Jak odtwarzacz Bolli pobiera filmy",

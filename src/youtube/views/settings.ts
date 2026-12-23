@@ -1619,6 +1619,9 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                     { value: false, name: tr('Always'), note: tr('always there, also when the controls are hidden') },
                     { value: true, name: tr('With the controls'), note: tr('only while the player\'s controls show') }
                 ]),
+            // (issue #51; the player takes it as it shows next)
+            pref(tr('End time under the clock'), tr('When the video ends, under the clock in videos'), 'clock.png',
+                'videoClockEnd', onOff(tr('the time of day it ends, at the speed it plays at'), '')),
             // (a viewer's wish, 2026-12-09: the time still to play; the bar takes it at its next time)
             pref(tr('Time in the bar'), tr('What the time beside the progress bar in Bolli\'s player shows, after where the video is'), 'clock.png',
                 'barTime', [

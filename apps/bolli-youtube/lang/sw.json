@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Kama saa juu ya video ionekane kila wakati, au ionekane tu pamoja na vidhibiti vya kicheza video",
   "With the controls": "Pamoja na vidhibiti",
   "only while the player's controls show": "tu wakati vidhibiti vya kicheza video vinaonekana",
+  "End time under the clock": "Wakati wa kuisha chini ya saa",
+  "When the video ends, under the clock in videos": "Wakati video inaisha, chini ya saa kwenye video",
   "Top right": "Juu kulia",
   "Most replayed": "Zilizochezwa tena zaidi",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Grafu juu ya upau wa maendeleo kwenye kichezaji cha Bolli ya sehemu ambazo watu hutazama tena zaidi, kutoka YouTube",

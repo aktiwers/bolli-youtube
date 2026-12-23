@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Apakah jam di atas video selalu ada, atau hanya muncul bersama kontrol pemutar",
   "With the controls": "Bersama kontrol",
   "only while the player's controls show": "hanya saat kontrol pemutar ditampilkan",
+  "End time under the clock": "Waktu selesai di bawah jam",
+  "When the video ends, under the clock in videos": "Kapan video selesai, di bawah jam dalam video",
   "Top right": "Kanan atas",
   "Most replayed": "Paling sering diputar ulang",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Grafik di atas bilah progres di pemutar Bolli tentang bagian yang paling sering ditonton ulang, dari YouTube",

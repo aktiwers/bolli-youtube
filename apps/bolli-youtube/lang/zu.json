@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Ukuthi iwashi phezu kwevidiyo lihlala likhona ngaso sonke isikhathi, noma livela kuphela nezilawuli zesidlali",
   "With the controls": "Nezilawuli",
   "only while the player's controls show": "kuphela lapho izilawuli zesidlali zibonakala",
+  "End time under the clock": "Isikhathi sokuphela ngaphansi kwewashi",
+  "When the video ends, under the clock in videos": "Ukuthi ividiyo iphela nini, ngaphansi kwewashi kumavidiyo",
   "Top right": "Phezulu kwesokudla",
   "Most replayed": "Okudlalwe kaningi kakhulu",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Igrafu ngaphezu kwebha yokuqhubeka kusidlali se-Bolli yezingxenye abantu abaziphinda kakhulu, evela ku-YouTube",

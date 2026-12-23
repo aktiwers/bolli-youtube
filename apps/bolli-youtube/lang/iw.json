@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "אם השעון מעל הסרטון מוצג כל הזמן, או רק יחד עם פקדי הנגן",
   "With the controls": "עם הפקדים",
   "only while the player's controls show": "רק כשפקדי הנגן מוצגים",
+  "End time under the clock": "שעת הסיום מתחת לשעון",
+  "When the video ends, under the clock in videos": "מתי הסרטון מסתיים, מתחת לשעון בסרטונים",
   "Top right": "למעלה מימין",
   "Streams by SABR": "הזרמה דרך SABR",
   "How Bolli's player gets the videos": "האופן שבו הנגן של Bolli מקבל את הסרטונים",

@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Om klockan över en video alltid är där, eller bara visas tillsammans med spelarens kontroller",
   "With the controls": "Med kontrollerna",
   "only while the player's controls show": "bara medan spelarens kontroller visas",
+  "End time under the clock": "Sluttid under klockan",
+  "When the video ends, under the clock in videos": "När videon slutar, under klockan i videor",
   "Top right": "Uppe till höger",
   "Most replayed": "Mest uppspelade",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "En graf ovanför förloppsindikatorn i Bollis spelare över de delar som tittas om mest, från YouTube",

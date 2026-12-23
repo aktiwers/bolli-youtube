@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Đồng hồ trên video luôn hiện, hay chỉ hiện cùng các nút điều khiển của trình phát",
   "With the controls": "Cùng các nút điều khiển",
   "only while the player's controls show": "chỉ khi các nút điều khiển của trình phát đang hiện",
+  "End time under the clock": "Giờ kết thúc dưới đồng hồ",
+  "When the video ends, under the clock in videos": "Khi nào video kết thúc, dưới đồng hồ trong video",
   "Top right": "Trên cùng bên phải",
   "Most replayed": "Phát lại nhiều nhất",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Biểu đồ trên thanh tiến trình trong trình phát của Bolli, cho thấy các đoạn được xem lại nhiều nhất, lấy từ YouTube",

@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Показувати годинник поверх відео весь час чи лише разом з елементами керування плеєра",
   "With the controls": "З елементами керування",
   "only while the player's controls show": "лише поки видно елементи керування плеєра",
+  "End time under the clock": "Час завершення під годинником",
+  "When the video ends, under the clock in videos": "Коли закінчиться відео, під годинником у відео",
   "Top right": "Праворуч угорі",
   "Most replayed": "Найчастіше відтворювані",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Графік над шкалою відтворення в плеєрі Bolli: фрагменти, які найчастіше переглядають знову (дані YouTube)",

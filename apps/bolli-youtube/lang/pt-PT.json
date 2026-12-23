@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Se o relógio sobre um vídeo fica sempre visível ou só aparece com os controlos do leitor",
   "With the controls": "Com os controlos",
   "only while the player's controls show": "só enquanto os controlos do leitor estão visíveis",
+  "End time under the clock": "Hora de fim por baixo do relógio",
+  "When the video ends, under the clock in videos": "Quando o vídeo termina, por baixo do relógio nos vídeos",
   "Top right": "Em cima à direita",
   "Most replayed": "Mais repetidos",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Um gráfico sobre a barra de progresso no leitor do Bolli com as partes que as pessoas mais voltam a ver, do YouTube",

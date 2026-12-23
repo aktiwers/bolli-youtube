@@ -61,10 +61,12 @@ export interface Tries {
     /** It is the player's own try once more before giving up for the decoder on webOS 1-2 (own-player.ts againSoon):
      * none again until the picture has played on a good while */
     again: boolean;
+    /** Fresh pipelines taken on webOS 1-2 for a piece after the stream was told to end (own-player.ts shutAnew) */
+    shuts: number;
 }
 
 export function noTries(): Tries {
-    return { heldAt: 0, renewedAt: 0, inPlaceAt: 0, lostRenewals: 0, lostTriedAt: 0, retries: 0, youtubeAt: 0, quickAgain: false, refusedAt: -1, refusedUrls: 0, jumped: false, from: -1, handedOver: false, mediaFailed: false, liveRefused: false, livePlayed: false, standsHandedAt: 0, again: false, renewing: false, switched: false, kinds: {}, unstarted: {}, roomAt: -1, roomTried: false, roomPlayed: 0 };
+    return { heldAt: 0, renewedAt: 0, inPlaceAt: 0, lostRenewals: 0, lostTriedAt: 0, retries: 0, youtubeAt: 0, quickAgain: false, refusedAt: -1, refusedUrls: 0, jumped: false, from: -1, handedOver: false, mediaFailed: false, liveRefused: false, livePlayed: false, standsHandedAt: 0, again: false, shuts: 0, renewing: false, switched: false, kinds: {}, unstarted: {}, roomAt: -1, roomTried: false, roomPlayed: 0 };
 }
 
 /** Tries a start may take for a lost line alone (within againMs of the last renewal): beyond them a line that keeps

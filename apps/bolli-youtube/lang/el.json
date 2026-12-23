@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Αν το ρολόι πάνω από ένα βίντεο είναι πάντα εκεί ή εμφανίζεται μόνο μαζί με τα στοιχεία ελέγχου της αναπαραγωγής",
   "With the controls": "Με τα στοιχεία ελέγχου",
   "only while the player's controls show": "μόνο όσο εμφανίζονται τα στοιχεία ελέγχου της αναπαραγωγής",
+  "End time under the clock": "Ώρα λήξης κάτω από το ρολόι",
+  "When the video ends, under the clock in videos": "Πότε τελειώνει το βίντεο, κάτω από το ρολόι στα βίντεο",
   "Top right": "Πάνω δεξιά",
   "Most replayed": "Με τις περισσότερες επαναλήψεις",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Ένα γράφημα πάνω από τη γραμμή προόδου στο πρόγραμμα αναπαραγωγής του Bolli με τα σημεία που ξαναβλέπουν περισσότερο οι θεατές, από το YouTube",

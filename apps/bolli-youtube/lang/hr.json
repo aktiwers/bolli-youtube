@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Je li sat preko videozapisa prikazan cijelo vrijeme ili samo uz kontrole playera",
   "With the controls": "Uz kontrole",
   "only while the player's controls show": "samo dok su kontrole playera prikazane",
+  "End time under the clock": "Vrijeme završetka ispod sata",
+  "When the video ends, under the clock in videos": "Kada videozapis završava, ispod sata u videozapisima",
   "Top right": "Gore desno",
   "Most replayed": "Najčešće ponovno reproducirano",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Grafikon iznad trake napretka u Bollijevom playeru s dijelovima koje ljudi najčešće ponovo gledaju, prema YouTubeu",

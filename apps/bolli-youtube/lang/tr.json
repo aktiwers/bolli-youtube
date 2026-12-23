@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Videonun üzerindeki saat her zaman orada mı kalsın, yoksa yalnızca oynatıcı kontrolleriyle mi görünsün",
   "With the controls": "Kontrollerle birlikte",
   "only while the player's controls show": "yalnızca oynatıcı kontrolleri görünürken",
+  "End time under the clock": "Saatin altında bitiş saati",
+  "When the video ends, under the clock in videos": "Videonun ne zaman biteceği, videolardaki saatin altında",
   "Top right": "Sağ üst",
   "Most replayed": "En çok tekrar oynatılan",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Bolli oynatıcısında ilerleme çubuğunun üstünde, insanların en çok yeniden izlediği kısımları gösteren bir grafik, YouTube'dan",

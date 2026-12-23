@@ -339,6 +339,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Om uret over en video altid er der, eller kun vises sammen med afspillerens knapper",
   "With the controls": "Med knapperne",
   "only while the player's controls show": "kun mens afspillerens knapper vises",
+  "End time under the clock": "Sluttidspunkt under uret",
+  "When the video ends, under the clock in videos": "Hvornår videoen slutter, under uret i videoer",
   "Top right": "Øverst til højre",
   "Streams by SABR": "Streams via SABR",
   "How Bolli's player gets the videos": "Hvordan Bollis afspiller henter videoerne",

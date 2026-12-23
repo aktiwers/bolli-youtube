@@ -869,6 +869,8 @@
   "Whether the clock over a video stays there all the time, or shows only with the player's controls": "Dacă ceasul peste un videoclip stă acolo tot timpul sau apare doar împreună cu comenzile playerului",
   "With the controls": "Cu comenzile",
   "only while the player's controls show": "doar cât timp comenzile playerului sunt afișate",
+  "End time under the clock": "Ora de final sub ceas",
+  "When the video ends, under the clock in videos": "Când se termină videoclipul, sub ceasul din videoclipuri",
   "Top right": "Dreapta sus",
   "Most replayed": "Cele mai redate",
   "A graph over the progress bar in Bolli's player of the parts people watch again the most, from YouTube": "Un grafic peste bara de progres din playerul Bolli cu părțile revăzute cel mai des, de la YouTube",
