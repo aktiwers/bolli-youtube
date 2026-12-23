@@ -456,6 +456,7 @@ export class WatchPage {
         this.dislikeCount = null;
         this.dislikesAsked = false;
         this.description = '';
+        this.tiles.stop();
         this.stack.setRows([]);
         this.marks.draw([], [], 0);
         this.setPaid('');
@@ -543,6 +544,7 @@ export class WatchPage {
     /** The related videos, three a line (they arrive during a start, the page hidden: tiles built once drawn), after the
      * playlist's row; their Shorts in a row after them where Shorts show there */
     private drawRows(): void {
+        this.tiles.stop();
         this.tiles = new VideoTiles();
         var self = this;
         this.tiles.shown = function () { return self.stack.rows; };
@@ -1182,8 +1184,8 @@ export class WatchPage {
     private update(): void {
         var v = this.video;
         var d = this.actions.length();
-        var t = shownTime(v);
         var span = this.actions.live();
+        var t = span ? span.at : shownTime(v);
         // The segment's or chapter's name after the time, as on YouTube; live: LIVE or how far behind, over the
         // stream's window
         setText(this.time, span ? liveTime(t, span) : dots([clock(t), this.marks.nameAt(t)]));

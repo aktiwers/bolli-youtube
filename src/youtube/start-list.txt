@@ -12,6 +12,9 @@
 # Named by hand, 2026-12-20: youtube/api/streams.js#stillWanted, playableStreams's test whether the viewer still waits, written
 # inline there before (playableStreams is listed, and may run it at any start, ahead or a viewer's).
 # Named by hand, 2026-12-20: youtube/main.js#drawRootClass, through which updateMenu writes #app's classes at every key.
+# Named by hand, 2026-12-22, what listed functions always call (tests/youtube-two-scripts.test.mjs finds such): youtube/main.js#fitUnfitted (updateMenu),
+# youtube/api/streams.js#pastGuestCut, #guestCut and #firstBySabr (playableStreams, firstStreams: a tile's video loaded ahead),
+# youtube/api/kept-pages.js#Keeper.use (Keeper.entry).
 youtube/api/accounts.js#keptProfiles
 youtube/api/accounts.js#seen
 youtube/api/aes.js#aesCtr
@@ -83,6 +86,7 @@ youtube/api/kept-pages.js#Keeper.get
 youtube/api/kept-pages.js#Keeper.kind
 youtube/api/kept-pages.js#Keeper.prune
 youtube/api/kept-pages.js#Keeper.taken
+youtube/api/kept-pages.js#Keeper.use
 youtube/api/kept-pages.js#pruneKept
 youtube/api/kept-rows.js#hash
 youtube/api/kept-rows.js#inLanguage
@@ -166,13 +170,16 @@ youtube/api/streams.js#askSigned
 youtube/api/streams.js#botBy
 youtube/api/streams.js#botOn
 youtube/api/streams.js#botStep
+youtube/api/streams.js#firstBySabr
 youtube/api/streams.js#firstStreams
+youtube/api/streams.js#guestCut
 youtube/api/streams.js#holdsNow
 youtube/api/streams.js#keep
 youtube/api/streams.js#keptAs
 youtube/api/streams.js#keptOf
 youtube/api/streams.js#knownOf
 youtube/api/streams.js#learnedNow
+youtube/api/streams.js#pastGuestCut
 youtube/api/streams.js#playableStreams
 youtube/api/streams.js#protectedAlone
 youtube/api/streams.js#sabrFirstNow
@@ -262,9 +269,12 @@ youtube/api/youtube.js#youtubeLanguage
 youtube/api/youtube.js#youtubePage
 youtube/cast.js#Cast
 youtube/cast.js#Cast.launched
+youtube/cast.js#askedIn
 youtube/cast.js#extraOf
 youtube/cast.js#launchParams
+youtube/cast.js#launchedLink
 youtube/cast.js#nothingTold
+youtube/cast.js#targetOf
 youtube/core/dom.js#atLoad
 youtube/core/dom.js#atShown
 youtube/core/dom.js#fadeInImages
@@ -356,6 +366,7 @@ youtube/main.js#dropBuilt
 youtube/main.js#feedOptions
 youtube/main.js#feedSection
 youtube/main.js#feedTexts
+youtube/main.js#fitUnfitted
 youtube/main.js#focusedTile
 youtube/main.js#hideClasses
 youtube/main.js#hidesTaken
@@ -375,6 +386,7 @@ youtube/main.js#picturesWaiting
 youtube/main.js#preloadFocused
 youtube/main.js#pressKey
 youtube/main.js#readyFocused
+youtube/main.js#titleFocused
 youtube/main.js#route
 youtube/main.js#rowSection
 youtube/main.js#runShortcut
@@ -484,6 +496,9 @@ youtube/ui/icons.js#railIcon
 youtube/ui/icons.js#setIcon
 youtube/ui/icons.js#setIconStyle
 youtube/ui/icons.js#setRailSet
+youtube/ui/long-title.js#putBack
+youtube/ui/long-title.js#restTitle
+youtube/ui/long-title.js#stopTitle
 youtube/ui/logo.js#accountNow
 youtube/ui/logo.js#byItsAddress
 youtube/ui/logo.js#drawLogo
@@ -537,6 +552,7 @@ youtube/ui/text-sizes.js#sizeIn
 youtube/ui/text-sizes.js#tileLines
 youtube/ui/text-sizes.js#tileSpace
 youtube/ui/theme.js#applyLook
+youtube/ui/theme.js#applySlides
 youtube/ui/theme.js#applyTheme
 youtube/ui/theme.js#autoText
 youtube/ui/theme.js#backgroundRules

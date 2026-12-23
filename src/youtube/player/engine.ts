@@ -13,8 +13,10 @@ import { bufferedOf, durationOf, pace, seekVideo, timeOf, toContent } from './pa
 
 /** What the player needs from an engine */
 export interface Engine {
-    /** preview: a tile's preview (an engine may then use what was fetched ahead differently) */
-    load(video: Format, audio: Format, startAt: number, preview?: boolean): void;
+    /** preview: a tile's preview (an engine may then use what was fetched ahead differently). alone: the picture without
+     * its sound, neither asked for nor given to the TV (a silent preview on webOS 1-2, own-player.ts peekStart; dash.ts and
+     * sabr-engine.ts, the engines of videos there) */
+    load(video: Format, audio: Format, startAt: number, preview?: boolean, alone?: boolean): void;
     /** Moves the playhead from from towards to (s), the one way the player moves it within a video (an engine's own
      * seek is the step inside): onto a keyframe (a video segment's start), the nearest to `to` on that side of from.
      * past: a part was skipped up to `to`: with quick jumps onto the keyframe `to` lies just after (a part ends on
@@ -224,6 +226,8 @@ export interface NativeHook {
     /** Whether it would play these streams (a start's parts fetched ahead for the player's own engines are of no use
      * to it) */
     plays(s: Streams): boolean;
+    /** Opens the connection to url's media server, for a start from there soon */
+    near(url: string): void;
     /** Its player lets go of the device's decoders: the web view's own player, or YouTube's own app, is to play (a
      * device may have one) */
     free(): void;
@@ -670,7 +674,9 @@ export function endStream(pipe: Pipeline | null, tracks: { sb: SourceBuffer | nu
     if (!pipe || pipe.source.readyState !== 'open' || anyUpdating(tracks)) {
         return length;
     }
-    var even = tracks.length > 1 ? evenEnds(pipe, tracks[0].sb, tracks[1].sb, length) : 0;
+    // (the picture alone, a silent preview's there: its length lowered to where it ends)
+    var last = tracks.length - 1;
+    var even = last >= 0 ? evenEnds(pipe, tracks[0].sb, tracks[last].sb, length) : 0;
     if (!anyUpdating(tracks)) {
         if (letGo) {
             pipe.length = 0;

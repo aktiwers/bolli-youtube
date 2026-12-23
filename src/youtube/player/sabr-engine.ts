@@ -910,6 +910,8 @@ export class SabrEngine implements Engine {
      * once the buffer said full below it) */
     private fits = FIT_MB;
     private tracks: Track[] = [];
+    /** The sound of a picture alone (load): named in its requests as ever, asked for in none */
+    private unheard: Track | null = null;
     /** How many of the start's segments the play log was told of (tell) */
     private told = 0;
     private timer = 0;
@@ -1026,16 +1028,19 @@ export class SabrEngine implements Engine {
     }
 
     /** Plays the formats from startAt (s); the first requests go out while Media Source opens */
-    load(video: Format, audio: Format, startAt: number): void {
+    load(video: Format, audio: Format, startAt: number, _preview?: boolean, alone?: boolean): void {
         var self = this;
         this.tracks = [new Track(video, PICTURE), new Track(audio, SOUND)];
+        if (alone) {
+            this.unheard = this.tracks.pop() as Track;
+        }
         // (a start this near the beginning lands on the first segment's keyframe, at 0: as a start from 0, with no
         // header to wait for before its seek and its sound)
         if (startAt < FROM_START_S) {
             startAt = 0;
         }
         this.startAt = startAt;
-        this.length = Math.max(video.duration, audio.duration) || 1;
+        this.length = Math.max(video.duration, alone ? 0 : audio.duration) || 1;
         if (startAt > 0) {
             this.pending = startAt;
             this.snap = true;
@@ -1047,7 +1052,7 @@ export class SabrEngine implements Engine {
         this.pump();
         // The pipeline the previous video left if it fits these formats, else a fresh one
         // (a start from a resume point seeks itself, once its keyframe's header is in: no seek by the pipeline before)
-        openPipeline(this.video, [video.mime, audio.mime], startAt > 0).then(function (pipe) {
+        openPipeline(this.video, alone ? [video.mime] : [video.mime, audio.mime], startAt > 0).then(function (pipe) {
             self.pipe = pipe;
             // Stopped meanwhile: kept for the next video
             if (self.stopped) {
@@ -1667,7 +1672,7 @@ export class SabrEngine implements Engine {
      * old reply's: none sent (as at a start; the requests tell what is held) */
     renew(video: Format, audio: Format, sabr?: Sabr | null): boolean {
         var tracks = this.tracks;
-        if (this.stopped || !sabr || !tracks[0] || !sameFormat(tracks[0].format, video) || !sameFormat(tracks[1].format, audio)) {
+        if (this.stopped || !sabr || tracks.length < 2 || !sameFormat(tracks[0].format, video) || !sameFormat(tracks[1].format, audio)) {
             return false;
         }
         this.sabr = sabr;
@@ -1786,7 +1791,7 @@ export class SabrEngine implements Engine {
         var askedAt = Date.now();
         var gen = track.gen;
         var video = this.tracks[0];
-        var audio = this.tracks[1];
+        var audio = this.tracks[1] || this.unheard as Track;
         var url = onNetwork(this.url) + '&rn=' + (++this.rn);
         track.rn = this.rn;
         // (a start's first video request from 0, nothing held (no preview taken over), whose answer was fetched ahead,

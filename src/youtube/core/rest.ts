@@ -36,14 +36,15 @@ interface Loader {
  * that needs anything of the rest reads all that is left at once (the name that did is kept for the TV's lab:
  * window.$$early). A start that had to read the rest before the app was even shown, and so was as slow as with one
  * script, is noted in the Error log with the name that needed it: the start list
- * (tools/tv-bench/lab/start_use.mjs) does not cover that start. One that read only the third part before it is not:
+ * (tools/tv-bench/lab/start_use.mjs) does not cover that start. One that plays a video at once (asked: main.ts
+ * startLink) needs the player, and is not noted. One that read only the third part before it is not:
  * a start on another page does that by design (the name is kept for the lab: window.$$more).
  *
  * What this calls before the last piece is in must be in the first script, which holds what the start list names;
  * and the list is made from recordings of the whole script, where nothing is read here. So everything here is in
  * this one function, and it calls the browser's own functions and what every start runs (atLoad, atShown, mark),
  * nothing else of the app's */
-export function readRest(): void {
+export function readRest(asked: boolean): void {
     var loader = window as unknown as Loader;
     atLoad(function () {
         atShown(function () {
@@ -71,7 +72,7 @@ export function readRest(): void {
                 }
                 mark('rest');
                 restHeld(held);
-                if (before) {
+                if (before && !asked) {
                     problem('info', 'start', 'The rest of the app\'s script was read before the first screen, for ' + before);
                 }
             };

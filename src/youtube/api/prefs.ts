@@ -29,6 +29,12 @@
 // core/time.ts twelveHour), not in 24 (issue #26); off by default.
 // videoClock: the time of day over a video in the app's player: 'off', 'left' or 'right' (the top corner).
 // videoClockBar: that clock only while the player's controls show, not always (a viewer's wish, issue #26); off by default.
+// cleanPicture: a pause, a jump or a start shows nothing of the player's controls over the video: only Up and Down bring them
+// (a viewer's wish, r/webos 2026-12-15; player/own-player.ts clean); off by default.
+// slides: the screens, rows and lists slide as the focus moves (issue #41); off, they are at their place at once, which
+// a slow device draws in one frame (ui/theme.ts applySlides); on by default.
+// longTitles: a title too long for its tile, on the tile the focus rests on (issue #31; ui/long-title.ts): 'unfold' (on
+// more lines), 'scroll' (it glides to its end and back) or '' (it ends in dots); off by default.
 // chaptersPause: the video pauses while its chapters are picked from (Up in the app's player); off by default (it plays on).
 // quickJumps: a jump in a video lands in a window of its own, as a start does (player/dash.ts narrow).
 // readAhead: how far ahead the app's player loads a video (s, one of READ_AHEADS; Settings › Speed › Video buffer, issue
@@ -166,6 +172,11 @@ export interface Prefs {
     /** Subtitles' size, a percentage of the stylesheet's (one of CAPTION_SIZES; Settings › Subtitle size, the player's
      * Subtitles › Size) */
     captionSize: number;
+    /** Subtitles' colours: their text's, their background's, their outline's ('' the stylesheet's own; else a colour and
+     * how see-through: ui/caption-look.ts; Settings › Subtitle colours, the player's Subtitles › Colours) */
+    captionText: string;
+    captionBack: string;
+    captionLine: string;
     /** Languages added under Settings › Subtitles › More languages (Danish and English are always listed) */
     captionLanguages: string[];
     /** The sign while a video starts in the app's player: one of ui/spinner.ts LOADING_SIGNS ('off': none) */
@@ -261,6 +272,12 @@ export interface Prefs {
     videoClock: string;
     /** The clock over a video only while the player's controls show (player/own-player.ts clockWith) */
     videoClockBar: boolean;
+    /** OK, Left, Right and a start show no controls over the video (player/own-player.ts clean) */
+    cleanPicture: boolean;
+    /** The screens, rows and lists slide as the focus moves (ui/theme.ts applySlides) */
+    slides: boolean;
+    /** A title too long for its tile, shown whole once the focus rests on it: 'unfold', 'scroll', or '' not (ui/long-title.ts) */
+    longTitles: string;
     /** The video pauses while its chapter row is open (player/own-player.ts openChapters) */
     chaptersPause: boolean;
     /** The keyboard Search and Settings' text boxes open with: 'app' (Bolli's) or 'tv' (the device's own, where it brings
@@ -573,10 +590,10 @@ var BAR_TIMES = ['length', 'remaining', 'left', 'ends'];
  * here alone: api/aislist.ts reportName falls back to it, Settings shows it from there */
 export var AI_NAME = 'anonymous-bolli-youtube-user';
 
-var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, protectedBest: false, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], autoHide: [], autoHideLeft: 16, autoHideTop: 16, captions: '', captionsPerChannel: false, speed: 1, speedPerChannel: false, speedPerVideo: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, relatedHidden: false, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
+var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, protectedBest: false, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], autoHide: [], autoHideLeft: 16, autoHideTop: 16, captions: '', captionsPerChannel: false, speed: 1, speedPerChannel: false, speedPerVideo: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionText: '', captionBack: '', captionLine: '', captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, relatedHidden: false, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
     listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', clock12: false, videoClock: 'off', videoClockBar: false, barTime: 'length', homeContinue: true, homeNext: true, homeLater: true, homeNew: true,
-    homeRowSubs: true, homeRowHome: false, homeRowLater: false, tvRows: [], chaptersPause: false, keyboard: 'app', songScreen: 'drift', songBackground: 'blur', songStill: true, shortsRing: 'fades', shortsGlow: false, jumpOn: 'press', quickJumps: true, readAhead: 20, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
+    homeRowSubs: true, homeRowHome: false, homeRowLater: false, tvRows: [], cleanPicture: false, slides: true, longTitles: '', chaptersPause: false, keyboard: 'app', songScreen: 'drift', songBackground: 'blur', songStill: true, shortsRing: 'fades', shortsGlow: false, jumpOn: 'press', quickJumps: true, readAhead: 20, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
     progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '', aiList: '', aiMaybe: '', aiLabel: '', aiInSubs: false, aiChannels: [], aiNever: [], aiName: '', aiReport: true,
     dearrowOptions: ['thumbnails', 'frames', 'tidy'], keyboardRecent: [], colourRecent: [], shortcuts: SHORTCUTS,
     screenOff: 'iris', castWakes: false, screenWake: 'any', versionCheck: 'notify',
@@ -682,7 +699,7 @@ export function prefs(): Prefs {
     }))) {
         delete stored.tvRows;
     }
-    ['homeContinue', 'homeNext', 'homeLater', 'homeNew', 'homeRowSubs', 'homeRowHome', 'homeRowLater'].forEach(function (name) {
+    ['homeContinue', 'homeNext', 'homeLater', 'homeNew', 'homeRowSubs', 'homeRowHome', 'homeRowLater', 'slides'].forEach(function (name) {
         if (typeof stored[name] !== 'boolean') {
             delete stored[name];
         }

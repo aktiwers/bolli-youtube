@@ -64,6 +64,8 @@ export interface VideoShell {
     stop(): void;
     /** The video and the decoders let go: the web view's own player is to play */
     free(): void;
+    /** Opens the connection to url's media server */
+    near(url: string, key: string): void;
 }
 
 /** A format as the shell takes it: by its address, or, by SABR, as that names it (itag, lmt, xtags; an audio one's
@@ -1041,6 +1043,9 @@ export function install(): void {
     w.BolliNative = {
         engine: function (video, s, failed, licence, ahead) {
             return new NativeEngine(video, shell, s, failed, licence, ahead);
+        },
+        near: function (url) {
+            shell.near(url, key);
         },
         free: function () {
             if (holding) {

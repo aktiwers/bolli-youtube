@@ -695,7 +695,8 @@ export class ShortsView {
             this.hinted = true;
             setShown(this.hint, false);
         }
-        if (press) {
+        // (Settings › Speed › Slide animations off: none, drawn after the key's frame as a held key's repeats are: go)
+        if (press && prefs().slides) {
             this.slideColumn(by > 0 ? 'up' : 'down');
         }
         this.mark();
@@ -851,7 +852,7 @@ export class ShortsView {
     // ---- what shows
 
     /** The column's texts slide out (dir: 'up', as Down; 'down'), are drawn anew once out of sight (COLUMN_MS) and slide
-     * back in: each half its layer moved whole, its texts drawn once between them */
+     * back in: each half its layer moved whole, its texts drawn once between them. */
     private slideColumn(dir: string): void {
         this.columnWay = dir;
         setClass(this.column, COLUMN_CLASSES['out-' + dir]);

@@ -228,6 +228,12 @@ html, body { background: #0f0f0f; }
 /* (and a title alone, Settings › Theme › Tile size's Text under tiles: bd-page--title below) */
 .bd-tile-title.bd-tile-title--word, .bd-page--title .bd-row:not(.bd-row--wide) .bd-tile-title { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .bd-tile--focused .bd-tile-title { color: #f3f3f3; }
+/* A title too long for its tile gliding to its end and back once the focus rests on it (Settings › Screens › Long titles,
+   ui/long-title.ts, which sets how long): its box as it was, the text moved whole on a layer of its own. The waits are
+   the transition's own: before it goes, and at its end */
+.bd-tile-title.bd-tile-title--runs { display: block; }
+.bd-tile-title-run { -webkit-transition: -webkit-transform 0s linear .7s; }
+.bd-tile-title-run--back { -webkit-transition-delay: 2s; }
 /* A Short's tile (bd-row--short): its upright picture narrower, so its title smaller, as on YouTube's Shorts shelves */
 .bd-row--short .bd-tile-title { margin-top: 12px; font-size: 20px; line-height: 26px; max-height: 52px; }
 .bd-tile-line { font-size: 16px; line-height: 24px; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -623,7 +629,12 @@ html, body { background: #0f0f0f; }
 .by-colours-swatches { height: 42px; margin-bottom: 8px; white-space: nowrap; font-size: 0; }
 .by-colours-swatch { display: inline-block; position: relative; width: 40px; height: 40px; margin-right: 14px; border-radius: 20px;
                      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); }
-.by-colours-swatch--same { background: repeating-linear-gradient(135deg, #444 0, #444 5px, #2c2c2c 5px, #2c2c2c 10px) !important; color: #f1f1f1 !important; }
+.by-colours-swatch--same { background-image: repeating-linear-gradient(135deg, #444 0, #444 5px, #2c2c2c 5px, #2c2c2c 10px); color: #f1f1f1 !important; }
+/* (the subtitles': no styles' row; the highlight's swatch striped in the highlight itself) */
+.by-colours--captions > .by-colours-group--style { display: none; }
+/* (its dot in a ring: seen on the stripes, whatever the highlight) */
+.by-colours--captions .by-colours-swatch--same.by-colours--set:before { background: #0f0f0f; box-shadow: 0 0 0 3px #f1f1f1; }
+.by-colours--captions .by-colours-swatch--same { background-image: repeating-linear-gradient(135deg, transparent 0, transparent 7px, rgba(0, 0, 0, .55) 7px, rgba(0, 0, 0, .55) 10px); }
 .by-colours-slider-name { width: 460px; margin: 4px 0 6px; font-size: 14px; line-height: 20px; color: #aaa; }
 .by-colours-degrees { float: right; color: #f1f1f1; }
 .by-colours-track { position: relative; width: 460px; height: 26px; margin-bottom: 16px; border-radius: 13px;
@@ -645,9 +656,21 @@ html, body { background: #0f0f0f; }
 /* (the text's switch, "Sidebar too", in the styles' place: as the code's button, ticked while on) */
 .by-colours-toggle { margin-top: 10px; }
 .by-colours-toggle--on:after { content: '  \2713'; }
+/* (the subtitles' colours alone: how see-through, its track the part's colour fading out over a chequered ground; Reset) */
+.by-colours-track--clear { overflow: visible; background-color: #ccc;
+                           background-image: linear-gradient(45deg, #777 25%, transparent 25%, transparent 75%, #777 75%), linear-gradient(45deg, #777 25%, transparent 25%, transparent 75%, #777 75%);
+                           background-size: 14px 14px; background-position: 0 0, 7px 7px; }
+.by-colours-track-fill { position: absolute; left: 0; top: 0; right: 0; bottom: 0; border-radius: 13px;
+                         -webkit-mask-image: linear-gradient(to right, #000, transparent); }
+.by-colours-reset { margin-left: 12px; }
+.by-colours:not(.by-colours--captions) .by-colours-clear, .by-colours:not(.by-colours--captions) .by-colours-reset { display: none; }
 .by-colours-now { display: inline-block; vertical-align: middle; width: 30px; height: 30px; margin-left: 24px; border-radius: 8px;
                   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
 .by-colours-now-text { display: inline-block; vertical-align: middle; margin-left: 10px; font-size: 16px; }
+/* (the subtitles': two buttons there, so the colour's name on a line under them, whatever its length) */
+.by-colours--captions .by-colours-foot { position: relative; margin-top: 26px; }
+.by-colours--captions .by-colours-now, .by-colours--captions .by-colours-now-text { position: absolute; left: 0; top: 60px; margin: 0; line-height: 30px; }
+.by-colours--captions .by-colours-now-text { left: 42px; }
 /* (the focus: a ring round a swatch, a shade or the slider; the code's button white, as a focused button) */
 .by-colours-swatch.by-colours--focused:after { content: ''; position: absolute; left: -7px; top: -7px; right: -7px; bottom: -7px;
                                                border-radius: 27px; box-shadow: 0 0 0 3px #f1f1f1; }
@@ -818,6 +841,14 @@ html, body { background: #0f0f0f; }
 .by-colours-sign-name { position: absolute; left: 0; right: 0; top: 476px; text-align: center; font-size: 18px; line-height: 26px; color: #aaa; }
 .by-colours-sign-note { position: absolute; left: 80px; right: 80px; top: 96px; text-align: center; font-size: 18px; line-height: 26px; color: #aaa;
                         white-space: normal; }
+/* (a subtitle over a bright picture and a dark one, side by side: colours alone, as the others' pictures; its text in the
+   player's own class, .subtitle-text) */
+.by-colours-day, .by-colours-night { position: absolute; top: 0; width: 310px; height: 672px; }
+.by-colours-day { left: 0; background: radial-gradient(circle at 92px 130px, #fff3b0 0, #fff3b0 45px, rgba(255, 243, 176, 0) 47px),
+                                       linear-gradient(to bottom, #a9d8f0 0, #d9edf7 440px, #f4fafd 442px, #fff 672px); }
+.by-colours-night { right: 0; background: radial-gradient(circle at 220px 120px, #e8ecff 0, #e8ecff 29px, rgba(232, 236, 255, 0) 31px),
+                                          linear-gradient(to bottom, #0a1230 0, #1c2750 440px, #0e1530 442px, #070b1c 672px); }
+.by-colours-caption { position: absolute; left: 24px; right: 24px; bottom: 60px; text-align: center; }
 /* (the watch page: its round buttons over the video, its comments at the right, each a card: lines for its words) */
 .by-colours-panels-buttons { position: absolute; left: 32px; bottom: 40px; font-size: 0; }
 .by-colours-panels-button { display: inline-block; width: 48px; height: 48px; margin-right: 10px; padding: 12px; box-sizing: border-box; border-radius: 24px;

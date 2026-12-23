@@ -857,9 +857,10 @@ export class DashEngine implements Engine {
     }
 
     /** Plays the formats from startAt (s); preview: prefetched heads are only read, left for the player's start */
-    load(video: Format, audio: Format, startAt: number, preview?: boolean): void {
+    load(video: Format, audio: Format, startAt: number, preview?: boolean, alone?: boolean): void {
         var self = this;
-        var tracks = [new Track(video), new Track(audio)];
+        var formats = alone ? [video] : [video, audio];
+        var tracks = formats.map(function (f) { return new Track(f); });
         this.tracks = tracks;
         // (a preview's appends are not written: TRACE_APPENDS)
         if (preview) {
@@ -923,7 +924,7 @@ export class DashEngine implements Engine {
         // Reuse the previous video's pipeline if it takes these formats, else open a fresh one (a start that seeks
         // does so itself: no seek by the pipeline before it, open)
         this.startDue = startAt > 0 ? startAt : -1;
-        var opened = openPipeline(this.video, [video.mime, audio.mime], startAt > 0).then(function (pipe) {
+        var opened = openPipeline(this.video, formats.map(function (f) { return f.mime; }), startAt > 0).then(function (pipe) {
             self.pipe = pipe;
             // Stopped meanwhile: keep it for the next video
             if (self.stopped) {
@@ -1331,7 +1332,8 @@ export class DashEngine implements Engine {
             if (startAt > 0) {
                 startAt = this.startAt(startAt);
             }
-            this.length = Math.max(tracks[0].segments[tracks[0].segments.length - 1].end, tracks[1].segments[tracks[1].segments.length - 1].end);
+            // (the longest track's end: of two, or of the picture alone)
+            this.length = Math.max.apply(null, tracks.map(function (track) { return track.segments[track.segments.length - 1].end; }));
             this.window = windowEnd(tracks[0].segments, startAt, this.length);
             for (var i = 0; i < tracks.length; i++) {
                 var track = tracks[i];

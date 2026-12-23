@@ -162,10 +162,12 @@ export class TilePreview {
                 if (gen !== self.gen || !format || !chosen || !at.width || !at.height || !document.body.contains(frame)) {
                     return;
                 }
-                self.id = id;
                 // (the tile's picture, laid over the video until it moves)
                 var picture = (frame.tagName === 'IMG' ? frame : frame.querySelector('.bd-tile-img')) as HTMLImageElement | null;
-                self.player.peekStart(id, s, format, chosen.video, chosen.track, start.t, at, sound, stopped, how, picture && picture.getAttribute('src') || '');
+                if (!self.player.peekStart(id, s, format, chosen.video, chosen.track, start.t, at, sound, stopped, how, picture && picture.getAttribute('src') || '')) {
+                    return;
+                }
+                self.id = id;
                 self.playsWhole = !!how.whole;
                 // The whole video (its end tells), else until PREVIEW_MS or the video's end if that comes first
                 if (!how.whole) {

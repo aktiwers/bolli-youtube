@@ -431,15 +431,19 @@ export class SubscriptionsView extends FeedHost implements View {
         return true;
     }
 
+    /** (a channel's list in sight too: nothing more asked for it behind a video, its next tiles once back) */
     cover(covered: boolean): void {
         this.feed.cover(covered);
-        if (covered) {
-            this.putChannels();
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.cover(covered);
         }
     }
 
     putFresh(): void {
         this.feed.putFresh();
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.putFresh();
+        }
         this.putChannels();
     }
 

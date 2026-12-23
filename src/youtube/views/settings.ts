@@ -64,7 +64,7 @@ import { NOT_PICTURE, TOO_BIG, TOO_LARGE, TOO_LARGE_BY_ADDRESS } from '../ui/pic
 import { PROBLEM, toast } from '../ui/toast.js';
 import { screenOff } from '../ui/screen-off.js';
 import { LOADING_SIGNS } from '../ui/signs.js';
-import { allLooks, applyLookSoon, applyTheme, customLook, keepCustom, lookApplied, lookOf, lookPart, lookParts, matchingLook, MINE, SAVED,
+import { allLooks, applyLookSoon, applySlides, applyTheme, customLook, keepCustom, lookApplied, lookOf, lookPart, lookParts, matchingLook, MINE, SAVED,
     savedLooks, setLook, setLookPart, subsLayout, themes, TOPICS, tryLook, tryWholeLook } from '../ui/theme.js';
 import { ColourMode, ColourPage } from './colour-page.js';
 import { IconPage } from './icon-page.js';
@@ -1152,7 +1152,7 @@ interface Brand {
     address(take: (url: string) => Promise<unknown>): void;
     name(): void;
     chosen(e?: Error): void;
-    /** Opens the colour picker (views/colour-page.ts) on the look's colours or the home screen tile's */
+    /** Opens the colour picker (views/colour-page.ts) on the look's colours, the home screen tile's or the subtitles' */
     colours(mode: ColourMode): void;
     /** Saves the look as it is as a theme, under a name typed */
     saveLook(): void;
@@ -1242,6 +1242,13 @@ function homeColorSetting(brand: Brand): Setting {
 function coloursSetting(brand: Brand): Setting {
     return pageSetting(tr('Colours'), tr('The background, the sidebar and the highlight, picked on the app'), 'black.png', function () { brand.colours('look'); },
         tr('Colours'), function () { return tr('press OK to pick them on the app'); });
+}
+
+/** The subtitles' colours (Settings › Language & subtitles; also the player's Subtitles › Colours): their page over a
+ * sample (views/colour-page.ts) */
+function captionColoursSetting(brand: Brand): Setting {
+    return pageSetting(tr('Subtitle colours'), tr('The colour of the text, its background and its outline, each as see-through as you like'), pic('language'),
+        function () { brand.colours('captions'); }, tr('Subtitle colours'), function () { return tr('press OK to pick them'); });
 }
 
 /** The app's font (Settings › Theme › Font), over the app, OK's font drawn on it: YouTube's Roboto, one of the app's
@@ -1508,6 +1515,7 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             pref(tr('Subtitle size'), tr('How big subtitles are in Bolli\'s player'), pic('language'), 'captionSize', CAPTION_SIZES.map(function (size) {
                 return { value: size, name: size + ' %', note: size === 100 ? tr('as YouTube shows them') : '' };
             })),
+            captionColoursSetting(brand),
             audioLanguage(more)
         ] },
         { title: tr('Speed'), settings: [
@@ -1539,7 +1547,10 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                 { value: 'sharpest', name: tr('Sharpest'), note: tr('the clearest pictures; they take the most memory (about 30 MB more while a video plays)') },
                 { value: 'sharp', name: tr('Sharp'), note: tr('clearer pictures, a little more memory') },
                 { value: 'standard', name: tr('Standard'), note: tr('YouTube\'s small pictures: softer on this screen, the least memory') }
-            ])
+            ]),
+            // (issue #41: on a slow device the slide is what takes the time, every frame of it a whole screen drawn)
+            pref(tr('Slide animations'), tr('How the screens, rows and lists move when you press the arrows'), pic('send_feedback'), 'slides',
+                onOff(tr('they slide to their place'), tr('they jump straight to their place: less to draw on a slow device')), applySlides)
         ]) },
         { title: tr('Theme'), settings: theme },
         { title: tr('Screens'), settings: ([
@@ -1589,6 +1600,9 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                 ]),
             // (what is drawn over a video: moved here from Playback)
             tr('Player'),
+            // (a viewer's wish, r/webos 2026-12-15; the player asks it at each key)
+            pref(tr('Clean picture'), tr('Pause and jump in a video without the player\'s controls over it'), pic('clear_watch_history'), 'cleanPicture',
+                onOff(tr('only Up and Down show the controls; subtitles stay'), tr('the controls show at every pause and jump'))),
             pref(tr('Clock in videos'), tr('The time of day in a corner of the picture while a video plays in Bolli\'s player'), 'clock.png',
                 'videoClock', function () {
                     var shows = prefs().videoClockBar ? tr('only while the player\'s controls show') : tr('always there, also when the controls are hidden');
@@ -1654,6 +1668,11 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                 { value: 'sound', name: tr('With sound'), note: '' },
                 { value: 'muted', name: tr('Without sound'), note: '' },
                 { value: 'off', name: tr('Off'), note: '' }
+            ]),
+            pref(tr('Long titles'), tr('A title too long for its tile, on the tile you rest on'), pic('send_feedback'), 'longTitles', [
+                { value: '', name: tr('Off'), note: tr('it ends in dots') },
+                { value: 'unfold', name: tr('Unfold'), note: tr('all of it shows at once, on more lines') },
+                { value: 'scroll', name: tr('Scroll'), note: tr('it glides to its end and back') }
             ]),
             tr('Playlist page')
         ] as (Setting | string)[]).concat(listPage(), homeScreen()) },
@@ -2743,7 +2762,7 @@ export class SettingsView implements View {
         });
     }
 
-    /** Settings › Theme › Colours (mode 'look') or Branding › Tile colour ('tile'): its page at the right over the app,
+    /** Settings › Theme › Colours (mode 'look'), Branding › Tile colour ('tile') or Subtitle colours ('captions'): its page at the right over the app,
      * the screen behind in view as for the Theme settings (onPreview); closed: Settings as it was, the lines anew */
     private openColours(mode: ColourMode): void {
         var self = this;

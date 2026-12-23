@@ -405,9 +405,10 @@ export interface Box {
  * as far out and as large on a 4K TV with webOS 26 (issue 37), a press on the progress bar aimed beside the pointer
  * and the pictures in the screen's right and lower third counted as out of sight. The engine's own box where the
  * page is not zoomed, or the engine is an older one: nothing made */
-export function layoutBox(el: Element): Box {
+export function layoutBox(el: Element | Range): Box {
     var box = el.getBoundingClientRect();
-    var zoom = (el as { currentCSSZoom?: number }).currentCSSZoom;
+    // (a range's box in the units of the element it begins in)
+    var zoom = ((el as Range).startContainer as { currentCSSZoom?: number } || el).currentCSSZoom;
     if (!zoom || zoom === 1) {
         return box;
     }

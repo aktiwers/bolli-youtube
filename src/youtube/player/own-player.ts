@@ -56,6 +56,7 @@ import { PanelLine, SidePanel } from '../ui/side-panel.js';
 import { logo, logoRound } from '../ui/logo.js';
 import { isSpinner, Spinner } from '../ui/spinner.js';
 import { lookPart } from '../ui/theme.js';
+import { ColourPage } from '../views/colour-page.js';
 import { copied, startPicture } from '../views/tiles.js';
 import { CAPTION_STYLES, Captions, loadCaptions, restyledFrom, restyles, translationsRefused } from './captions.js';
 import { DashEngine, dropAhead, prefetchHeads } from './dash.js';
@@ -122,10 +123,10 @@ var WAY_MS = 1100;
 /** A video loaded ahead (ready) buffers this much until it is taken (s): what the TV decodes before its first picture
  * (~3 s), not the AHEAD a playing video keeps */
 var READY_AHEAD_S = 4;
-/** The picture over a starting video (its poster, a start's frame, a preview's tile picture) fades out once the time
- * has moved this far past where it began to play (s; its first frame stands still a moment, which would flash between
- * the two), over COVER_FADE_MS */
-var COVER_MOVE_S = 0.15;
+/** The picture over a starting video (its poster, a start's frame, a preview's tile picture) fades out once the time has
+ * moved this far past where it began to play (s; its first frame stands still a moment, which would flash between the
+ * two; under the 0.15 the 2017 TV's clock often steps by first, its next step 0.2 s later), over COVER_FADE_MS */
+var COVER_MOVE_S = 0.14;
 var COVER_FADE_MS = 300;
 /** After a video of another shape the picture stays at least this long from when the video shows (ms): the TV shows
  * a new video in the shape of the one it held before (a 16:9 one narrow between black bars after a 4:3 one) until it
@@ -213,8 +214,8 @@ var SKIP_NEAR_S = 0.05;
 var SUBTITLE_AHEAD_MS = 350;
 var SUBTITLE_NEAR_MS = 15;
 var SUBTITLE_TRIES = 4;
-/** subtitleTime: the element's time is not gone back to by less than this from the even time the subtitles last went
- * by (s: it lies up to ~0.3 s behind on the TV; a sentence just shown would give way to the one before) */
+/** subtitleTime: the time the subtitles last went by, an even one, is not gone back from by less than this (s: the
+ * element's lies up to ~0.3 s behind on the TV; a sentence just shown would give way to the one before) */
 var SUBTITLE_BACK_S = 0.5;
 /** The TV's pipeline may stop at a video's very end without ending it (seen where the picture track ends a little
  * before the sound): the time standing this near the end this long ends it here */
@@ -356,6 +357,8 @@ interface Taken {
     engine: Engine;
     /** A preview's: its video's loaded ahead (ready), standing where its start would be before it shows */
     ahead?: boolean;
+    /** A preview's: the picture alone (peekStart), so no start plays on in it (peekTaken) */
+    silent?: boolean;
 }
 
 /** A video loaded paused in the <video>: Up next's (next), the one the viewer closed (left) or a rested tile's (ahead);
@@ -595,8 +598,11 @@ export class OwnPlayer {
     /** The player's own of Settings › Playback's Playlists in the player (views/settings.ts, set by main.ts: what Down
      * shows, the list at the side), in the settings list while a playlist's video plays */
     playlistSettings: () => ChoiceSetting[] = function () { return []; };
-    /** Live chat settings over the stream (built on first open); take the keys while open */
+    /** Live chat settings, and the subtitles' colours (each built on first open), and the one opened last: a page of its
+     * own over the video, which takes the keys while open */
     private chatSettings: ChatSettings | null = null;
+    private captionPage: ColourPage | null = null;
+    private over: ChatSettings | ColourPage | null = null;
     private engine: Engine | null = null;
     private want: Want | null = null;
     /** The video's streams, and the format playing */
@@ -1027,7 +1033,8 @@ export class OwnPlayer {
             if (self.chapterRow.open) {
                 return { key: KEY.BACK };
             }
-            if (self.osd.shown) {
+            // (Clean picture: OK at once, but where OK is an open list's or the waiting screen's)
+            if (self.osd.shown || self.clean() && !self.listPanel.shown && !self.upcoming) {
                 return {};
             }
             self.showOsd(false);
@@ -1114,8 +1121,8 @@ export class OwnPlayer {
         });
         this.video.addEventListener('durationchange', function () { self.drawParts(); });
         // The next part to skip is timed from where it plays and how fast: anew when either changes. The subtitles'
-        // next change too (sentence by sentence), by a clock that starts afresh where the video's jumps or stops (off
-        // while it does not run on: evenRun) and as it plays again (after a stall its readings went on: what the
+        // next change too, by a clock that starts afresh where the video's jumps or stops (off while it does not run on:
+        // evenRun) and as it plays again (after a stall its readings went on: what the
         // element says in its first moments is not taken, counted from here)
         ['playing', 'pause', 'seeking', 'seeked', 'ratechange'].forEach(function (type) {
             self.video.addEventListener(type, function () {
@@ -1250,14 +1257,14 @@ export class OwnPlayer {
         return this.shortsOn ? this.shorts.commentsOpen : !!this.watchPage && this.watchPage.commentsOpen;
     }
 
-    /** Live chat settings, or the watch page's comments or panel, while open (null: none; the pointer's layer:
-     * core/pointer.ts) */
+    /** The subtitles' colours, Live chat settings, or the watch page's comments or panel, while open (null: none; the
+     * pointer's layer: core/pointer.ts) */
     layer(): HTMLElement | null {
+        if (this.over && this.over.shown) {
+            return this.over.layer();
+        }
         if (this.shortsOn) {
             return this.shorts.layer();
-        }
-        if (this.chatSettings && this.chatSettings.shown) {
-            return this.chatSettings.layer();
         }
         return this.watchPage && this.watchPage.shown ? this.watchPage.layer() : null;
     }
@@ -1404,18 +1411,23 @@ export class OwnPlayer {
 
     /** Preview id in this player's video at rect (the tile's picture box) from (s), with or without sound, looking as
      * look says. target: the player's format (same codec, so a take-over switches in place); stopped: called at its end
-     * or on failure; picture: the tile's (over the video until it moves). Ignored while a video is active. */
+     * or on failure; picture: the tile's (over the video until it moves). Ignored while a video is active.
+     * Without sound on webOS 1-2 only the picture is loaded: their old player plays a muted video's sound all the same, at
+     * volume 0 too (issue #20: a 2014 LG, webOS 1.4). So none loaded ahead is taken, OK starts the video anew where the
+     * preview was, and a live stream or a protected video (their engines play both or none) is left as its tile's picture.
+     * False: none plays */
     peekStart(id: string, s: Streams, video: Format, target: Format, audio: AudioTrack, from: number, rect: Box, sound: boolean, stopped: (ended: boolean) => void,
-        look: PeekLook, picture?: string): void {
-        if (this.want) {
-            return;
+        look: PeekLook, picture?: string): boolean {
+        var silent = !sound && oldEngine();
+        if (this.want || silent && (s.live || s.drm)) {
+            return false;
         }
         this.takeVolume();
         this.peekStop();
         // Its video loaded ahead (ready) plays here as it is, at the start's quality for as long as the preview plays
         // (a lower picture put in its buffer could not be taken back once the TV holds it, and would show after an
         // OK); another one loaded ahead, or the closed one kept, goes
-        var ahead = this.primed && this.primed.kind === 'ahead' && this.primed.id === id ? this.primed : null;
+        var ahead = !silent && this.primed && this.primed.kind === 'ahead' && this.primed.id === id ? this.primed : null;
         // (not one loaded in a sound of another type than Settings name now: primedFor)
         if (ahead && primedSound(ahead) === null) {
             ahead = null;
@@ -1433,20 +1445,21 @@ export class OwnPlayer {
         }
         var engine: Engine = ahead ? ahead.engine : engineFor(this.video, s, function (why) { self.engineFailed(engine, why); });
         this.peek = ahead ? { id: id, streams: ahead.streams, video: ahead.video, target: ahead.target, audio: ahead.audio, engine: engine, ahead: true } :
-            { id: id, streams: s, video: video, target: target, audio: audio, engine: engine };
-        note('preview', id + (ahead ? ' (loaded ahead)' : ''));
+            { id: id, streams: s, video: video, target: target, audio: audio, engine: engine, silent: silent };
+        note('preview', id + (ahead ? ' (loaded ahead)' : silent ? ' (the picture alone)' : ''));
         this.peekShow(rect, sound, stopped, look, picture || '');
         if (!ahead) {
-            engine.load(video, audioOf(audio), from, true);
+            engine.load(video, audioOf(audio), from, true, silent);
         }
         playVideo(this.video);
+        return true;
     }
 
     /** The closed video kept loaded (id) plays on as a preview at rect from where it was closed, at its quality (a
      * playlist's frame after Back); it stays the video to resume (OK takes the preview over with its choices: comeBack);
-     * false: not kept */
+     * false: not kept, or to be silent on webOS 1-2, which it would not be (peekStart): kept as it is */
     peekKept(id: string, rect: Box, sound: boolean, stopped: (ended: boolean) => void, look: PeekLook): boolean {
-        var kept = !this.want && this.primed && this.primed.kind === 'left' && this.primed.id === id ? this.primed : null;
+        var kept = !this.want && (sound || !oldEngine()) && this.primed && this.primed.kind === 'left' && this.primed.id === id ? this.primed : null;
         // (its sound as primedFor's: Settings' sound changed while it was kept)
         var keptSound = kept ? primedSound(kept) : null;
         if (!kept || keptSound === null) {
@@ -1486,11 +1499,6 @@ export class OwnPlayer {
             toggleClass(this.poster, 'by-player-poster--round', !look.square);
         }
         this.video.muted = !sound;
-        // (webOS 1-2: a silent preview at volume 0 too, should the TV's old player take its volume before its mute: a
-        // moment of sound was heard as each preview began on a 2014 LG, issue #20; unpeek gives it back)
-        if (!sound && oldEngine()) {
-            this.video.volume = 0;
-        }
         toggleClass(this.el, 'by-player--peek', true);
         toggleClass(this.el, 'by-player--under', !!look.under);
         toggleClass(this.ring, 'by-peek-ring--on', !look.square);
@@ -1674,11 +1682,11 @@ export class OwnPlayer {
     /** Whether a preview of id (a Short's: shorts) is playing in the codec of the format a start would switch it to
      * (target), at the pace its start plays at (paced): only then can the start take it over in place; a preview in the
      * kept pipeline's other codec (player/preview.ts shownFormat), or of a video with a speed of its own on webOS, is
-     * stopped and the video started */
+     * stopped and the video started; so is one of the picture alone (silent) */
     peekTaken(id: string, shorts?: boolean): boolean {
         // (one loaded ahead too before it shows, its first quarter second: stopped, nothing readied would be left)
         var peek = this.peeking(id) || this.peek && this.peek.id === id && this.peek.ahead && !this.video.ended ? this.peek : null;
-        return !!peek && kindOf(peek.video.mime) === kindOf(peek.target.mime) && this.paced(id, peek.streams, shorts);
+        return !!peek && !peek.silent && kindOf(peek.video.mime) === kindOf(peek.target.mime) && this.paced(id, peek.streams, shorts);
     }
 
     /** Whether its video element holds a pipeline (playing, paused or kept for the next start) */
@@ -2027,7 +2035,7 @@ export class OwnPlayer {
     /** Fades the preview's sound out over ms, reaching silence as it ends (down a curve: steeper at the end, as the
      * ear hears it) */
     peekFade(ms: number): void {
-        // (a silent preview has nothing to fade, and its fade would raise the volume 0 it has on webOS 1-2: peekShow)
+        // (a silent preview has nothing to fade)
         if (this.video.muted) {
             return;
         }
@@ -2069,8 +2077,8 @@ export class OwnPlayer {
             this.act('close');
             return true;
         }
-        if (this.chatSettings && this.chatSettings.shown) {
-            this.chatSettings.onKey(code);
+        // (the subtitles' colours leave the media keys to the video: a pause on the picture they are picked on)
+        if (this.over && this.over.shown && this.over.onKey(code)) {
             return true;
         }
         // A live stream's waiting screen: Back closes it, Play asks for it now, its buttons take the rest (OK on Play asks
@@ -2141,8 +2149,12 @@ export class OwnPlayer {
                 if (this.osd.asked) {
                     this.osd.hide();
                 } else {
+                    var clean = this.clean();
                     // With the watch page's line under the title (its dislikes asked for now, as when the page shows)
                     this.showOsd(true);
+                    if (clean) {
+                        this.markAimed();
+                    }
                     this.watch.askDislikes();
                     this.openChapters();
                 }
@@ -2606,9 +2618,7 @@ export class OwnPlayer {
         } else {
             this.resume();
         }
-        if (!this.watch.shown) {
-            this.showOsd(false);
-        }
+        this.showBar();
     }
 
     /** The Shorts screen's play or pause sign beside the bar (app.css): paused as the player holds it or the video
@@ -2656,7 +2666,8 @@ export class OwnPlayer {
      * at once (the TV decodes ~1.3 s after any jump: waiting for more presses only added to it), a held key's once its
      * repeats stop (the marker shows on the watch page's bar while shown, else on the info bar). onOk: Left and Right's
      * (the player's, the watch page's), which with Jump on OK (Settings › Playback › Left and Right) wait for OK
-     * (okWait); the remote's own jump keys and the Shorts screen's jump at once */
+     * (okWait), but with no bar to see the place on (Clean picture); the remote's own jump keys and the Shorts screen's
+     * jump at once */
     private jump(seconds: number, onOk?: boolean): void {
         var w = this.jumpWindow();
         if (!w) {
@@ -2666,7 +2677,8 @@ export class OwnPlayer {
         // (from a jump still on its way: where it goes)
         var t = pressAim(this.presses, seconds, Date.now(), this.position(), this.aimedAt(),
             w, chapters);
-        this.aim(t, onOk && prefs().jumpOn === 'ok' ? ON_OK : pressWait(this.presses));
+        var onBar = this.watch.shown || !this.clean();
+        this.aim(t, onOk && onBar && prefs().jumpOn === 'ok' ? ON_OK : pressWait(this.presses));
     }
 
     /** No jump pending: its timer stopped, its wait for OK ended */
@@ -2698,12 +2710,8 @@ export class OwnPlayer {
         this.target = t;
         this.okWait = wait === ON_OK;
         // (The info bar first: the preview over it measures the bar once it shows)
-        if (!this.watch.shown) {
-            this.showOsd(false);
-        }
-        var span = this.liveSpan();
-        // (the video's own length is a window's end while a jump's window is up: the engine's then)
-        this.setMarker(span ? liveShare(t, span) : t / (this.windowLength() || durationOf(this.video)));
+        this.showBar(wait < 0);
+        this.mark(t);
         clearTimeout(this.jumpTimer);
         if (wait < 0) {
             return;
@@ -2727,13 +2735,9 @@ export class OwnPlayer {
         // Aimed into a part skipped: it lands at the part's end, its marker and frame shown there (they stayed where it
         // was aimed, a next press counting from the end)
         if (this.landing && this.jumpedTo !== to) {
-            this.target = this.jumpedTo;
-            this.setMarker(this.jumpedTo / (this.windowLength() || durationOf(this.video)));
-            this.target = -1;
+            this.mark(this.jumpedTo);
         }
-        if (!this.watch.shown) {
-            this.showOsd(false);
-        }
+        this.showBar();
     }
 
     /** Moves the playhead to `to` (s) now: the one way it is moved within a video, the viewer's jumps (aim, jumpNow:
@@ -2795,7 +2799,28 @@ export class OwnPlayer {
         return !!e && !!e.seekTarget && e.seekTarget() >= 0;
     }
 
-    private setMarker(share: number): void {
+    /** The marker and the frame of a jump to t (s) */
+    private mark(t: number): void {
+        var span = this.liveSpan();
+        // (the video's own length is a window's end while a jump's window is up: the engine's then)
+        this.setMarker(span ? liveShare(t, span) : t / (this.windowLength() || durationOf(this.video)), t);
+    }
+
+    /** A jump still on its way that had no bar to be marked on (Clean picture): marked on the one a key just brought.
+     * Asked once that shows: its tick may have landed the jump, and nothing would take the marker away again */
+    private markAimed(): void {
+        var to = this.aimedAt();
+        if (to >= 0) {
+            this.mark(to);
+        }
+    }
+
+    /** The marker and the frame of a jump to t (s) on the bar that shows (share of the bar; under 0: none); with Clean
+     * picture and no bar, none */
+    private setMarker(share: number, t = -1): void {
+        if (share >= 0 && !this.watch.shown && this.clean()) {
+            share = -1;
+        }
         this.osd.setMarker(share);
         this.watch.setMarker(share);
         // The frame where a pending jump lands, over the bar that shows; the info bar's channel and title hidden
@@ -2805,8 +2830,8 @@ export class OwnPlayer {
         if (share >= 0) {
             // YouTube's "Most replayed" label where it shows it
             var label = this.replays && this.replays.label;
-            var named = label && this.target >= label.from && this.target <= label.to ? label.text : '';
-            (this.watch.shown ? this.watch.seek : this.osdSeek).show(this.target, this.length(), named);
+            var named = label && t >= label.from && t <= label.to ? label.text : '';
+            (this.watch.shown ? this.watch.seek : this.osdSeek).show(t, this.length(), named);
         }
         toggleClass(this.el, 'by-player--seeking', share >= 0 && !this.watch.shown && this.osdSeek.ready);
     }
@@ -2872,12 +2897,16 @@ export class OwnPlayer {
 
     /** Open the watch page over the video (requesting its details if needed) */
     private openWatch(): void {
+        var clean = this.clean();
         this.listPanel.close();
         this.osd.hide();
         // The watch page shows its own under the title
         this.hideNotices();
         this.askInfo();
         this.watch.show();
+        if (clean) {
+            this.markAimed();
+        }
         if (this.layLater()) {
             this.onChange();
         }
@@ -3315,7 +3344,9 @@ export class OwnPlayer {
                     }
                 });
             }
-            self.showOsd(false);
+            if (!self.clean()) {
+                self.showOsd(false);
+            }
             self.showHeld();
         };
         var later = this.textsDue = !taken;
@@ -3644,8 +3675,8 @@ export class OwnPlayer {
         }
     }
 
-    /** The video shows: the picture over it (a preview's shown now) fades out once its time moves COVER_MOVE_S, counted
-     * from the last jump (a skip, a seek), so only playing on moves it; a fade under way goes on */
+    /** The video shows: the picture over it (a preview's shown now) fades out once its time moves COVER_MOVE_S from the
+     * last jump (not a small step back: the TV's clock put right), so only playing on moves it; a fade under way goes on */
     private uncoverOnMove(): void {
         this.frameFor = -1;
         var poster = !!this.poster.getAttribute('src');
@@ -3671,9 +3702,7 @@ export class OwnPlayer {
                 return;
             }
             var t = timeOf(v);
-            if (v.seeking || t < last || t > last + 1) {
-                from = t;
-            }
+            from = v.seeking || Math.abs(t - last) > 1 ? t : Math.min(from, t);
             last = t;
             if (t <= from + COVER_MOVE_S) {
                 return;
@@ -4206,7 +4235,7 @@ export class OwnPlayer {
         var v = this.video;
         var span = this.liveSpan();
         var whole = this.moving ? this.length() : this.format ? this.format.duration : 0;
-        this.setLoaded(span ? liveShare(bufferedEnd(bufferedOf(v), timeOf(v), 1), span) : whole ? bufferedEnd(bufferedOf(v), this.position(), 1) / whole : 0);
+        this.setLoaded(span ? liveShare(bufferedEnd(bufferedOf(v), span.at, 1), span) : whole ? bufferedEnd(bufferedOf(v), this.position(), 1) / whole : 0);
     }
 
     /** While paused with the info bar up, its loaded stretch follows what still comes in (no timeupdate then), until
@@ -5586,7 +5615,7 @@ export class OwnPlayer {
 
     /** Runs run ms after a start's picture began to move, if that start still plays (nor was begun anew in place,
      * playFormat: its own steps follow) */
-    private afterMoving(ms: number, run: () => void): void {
+    afterMoving(ms: number, run: () => void): void {
         var self = this;
         var gen = this.gen;
         var movedAt = this.movedAt;
@@ -5841,8 +5870,8 @@ export class OwnPlayer {
         this.outage++;
         this.restStalls();
         this.chat.stop();
-        if (this.chatSettings) {
-            this.chatSettings.close();
+        if (this.over) {
+            this.over.close();
         }
         this.clearJump();
         this.jumping = false;
@@ -6055,6 +6084,20 @@ export class OwnPlayer {
         return !v.seeking && (!!v.error || !bufferedOf(v).length);
     }
 
+    /** Clean picture (Settings › Screens › Player): OK, Left, Right and a start leave the video as it is, no info bar for
+     * them. False while the bar shows (Up brought it, or an error's text): they go on it as ever; nor on the Shorts screen */
+    private clean(): boolean {
+        return prefs().cleanPicture && !this.osd.shown && !this.shortsOn;
+    }
+
+    /** The info bar as a key or a jump shows it: not over the watch page, nor with Clean picture but for a jump aimed on
+     * the bar itself (onIt: it may hide by itself under a finger or a pointer held still) */
+    private showBar(onIt?: boolean): void {
+        if (!this.watch.shown && (onIt || !this.clean())) {
+            this.showOsd(false);
+        }
+    }
+
     private showOsd(withText: boolean): void {
         // (Android: the quality tag a hidden bar was not told)
         if (android()) {
@@ -6180,7 +6223,7 @@ export class OwnPlayer {
     /** Live chat settings over the stream (the watch page closed: the chat shows each change behind them) */
     private openChatSettings(): void {
         var self = this;
-        this.chatSettings = this.chatSettings || new ChatSettings(this.el, this.chat, function () { self.applyChat(); });
+        this.over = this.chatSettings = this.chatSettings || new ChatSettings(this.el, this.chat, function () { self.applyChat(); });
         this.watch.hide();
         this.chatSettings.open();
     }
@@ -6459,7 +6502,7 @@ export class OwnPlayer {
         } }, { label: tr('Size'), under: prefs().captionSize + ' %', stay: true, action: function () {
             self.sizing(true);
             panel.push(tr('Subtitle size'), function () { return self.sizeLines(); }, -1, function () { self.sizing(false); });
-        } }];
+        } }, { label: tr('Colours'), stay: true, action: function () { self.openCaptionColours(); } }];
         // (the chosen line says so where it is its channel's own choice: Subtitles per channel)
         var own = this.streams ? channelCaptions(this.streams.channelId) : null;
         [null as Caption | null].concat(all).forEach(function (c) {
@@ -6490,12 +6533,21 @@ export class OwnPlayer {
         });
     }
 
-    /** While a subtitle size is being chosen (on): the page under the video steps aside for the picture, its menu stays,
-     * and the subtitles show beside the menu (a sample where the video shows none now); after (off): as before, at the
-     * size chosen */
-    private sizing(on: boolean): void {
+    /** The subtitles' colours (shared with Settings), picked on the video's own subtitles, over the menu they were opened
+     * from: it waits under the page, and the video's end with it */
+    private openCaptionColours(): void {
+        var self = this;
+        this.over = this.captionPage = this.captionPage || new ColourPage(this.el);
+        this.sizing(true, tr('This is how your subtitles look'));
+        this.captionPage.open('captions', function () { self.sizing(false); }, function () { self.subtitleView.setLook(); });
+    }
+
+    /** While a subtitle size (or their colours) is being chosen (on): the page under the video steps aside for the
+     * picture, its menu stays, and the subtitles show beside the menu (sample where the video shows none now); after
+     * (off): as before, at the size chosen */
+    private sizing(on: boolean, sample?: string): void {
         toggleClass(this.el, 'by-player--sizing', on);
-        this.subtitleView.setSample(on ? tr('Subtitles look like this at this size') : null);
+        this.subtitleView.setSample(on ? sample || tr('Subtitles look like this at this size') : null);
         if (!on) {
             this.subtitleView.setSize(prefs().captionSize);
             // (sentence by sentence: as long as fit the size chosen)
@@ -6512,10 +6564,10 @@ export class OwnPlayer {
             return { label: one.name, under: one.note, chosen: prefs().captionStyle === one.value, back: true, action: function () {
                 var was = prefs().captionStyle;
                 setPref('captionStyle', one.value);
-                // Reload only when the style affects them (auto-generated subtitles; any, to or from sentences: those
-                // made again from the file already here, not asked for again)
+                // Only when the style affects them (auto-generated subtitles; any, to or from sentences): made again
+                // from the file already here, or loaded again (restyledFrom)
                 if (self.caption && self.track && restyles(self.track, was, one.value)) {
-                    var again = restyledFrom(self.track, was, one.value, !!(self.streams && self.streams.live), function () {
+                    var again = restyledFrom(self.track, one.value, !!(self.streams && self.streams.live), function () {
                         return self.subtitleTime();
                     });
                     if (again) {
@@ -7082,10 +7134,11 @@ export class OwnPlayer {
         return span ? { from: span.from, to: span.edge } : { from: 0, to: this.length() };
     }
 
-    /** A live stream's window (null: a video, or not known yet) */
+    /** A live stream's window (null: a video, or not known yet), and the picture's place in it (while a jump opens a
+     * fresh pipeline, its playhead at 0, where the jump goes: live-engine.ts reopen) */
     private liveSpan(): LiveSpan | null {
         var e = liveOf(this.engine);
-        return e && e.edge > 0 ? { from: e.oldest, edge: e.edge, over: e.over } : null;
+        return e && e.edge > 0 ? { at: timeOf(this.video) || this.position(), from: e.oldest, edge: e.edge, over: e.over } : null;
     }
 
     /** The video's length (s; 0 unknown): its format's, as a kept pipeline reports the previous video's until the new
@@ -7147,7 +7200,8 @@ export class OwnPlayer {
         }
         this.evenLast = -1;
         this.captionAsked = false;
-        // (the size chosen, here or in Settings)
+        // (the size and the colours chosen, here or in Settings)
+        this.subtitleView.setLook();
         this.subtitleView.setSize(prefs().captionSize);
         this.subtitleView.show(null);
         this.watch.setSubtitles(!!c);
@@ -7189,23 +7243,26 @@ export class OwnPlayer {
     }
 
     /** Where the video plays, for its subtitles: by the even clock where it runs (evenWanted), else as shown. The
-     * element's own time, taken again after it (a pause, a stall), is not gone back to by its lag behind it */
+     * element's own time, taken again after it (a pause, a stall), is not gone back to by its lag behind it, nor the even
+     * one by a fit moved a little (a word just shown went, and came again) */
     private subtitleTime(): number {
-        var t = shownTime(this.video);
         var even = this.even ? this.even.time() : NaN;
+        var t = even === even ? even : shownTime(this.video);
+        if (t < this.evenLast && this.evenLast - t < SUBTITLE_BACK_S) {
+            return this.evenLast;
+        }
         if (even === even) {
             this.evenLast = even;
-            return even;
         }
-        return t < this.evenLast && this.evenLast - t < SUBTITLE_BACK_S ? this.evenLast : t;
+        return t;
     }
 
-    /** Whether the video's time is read evenly: subtitles are on that have something to show on time (timed), and it
-     * plays on by itself at normal speed (paced, the sound's clock is the even one: shownTime; a rate of the element's
+    /** Whether the video's time is read evenly: subtitles are on whose text changes yet (nextAt), and it plays
+     * on by itself at normal speed (paced, the sound's clock is the even one: shownTime; a rate of the element's
      * own is not this clock's) */
     private evenWanted(): boolean {
         var track = this.track;
-        return !!(track && track.timed && track.timed()) && this.runsOn() && pace() === 1 && rateOf(this.video) === 1;
+        return !!track && this.runsOn() && pace() === 1 && rateOf(this.video) === 1 && track.nextAt(timeOf(this.video)) >= 0;
     }
 
     /** The even clock reads on while it is wanted (made the first time it is), and not otherwise */
@@ -7527,7 +7584,7 @@ export class OwnPlayer {
         }
         if (this.osd.shown && span) {
             // Live: LIVE, or how far behind the head (a pending jump's), on a bar over the stream's window
-            this.osd.setTime(liveTime(this.target >= 0 ? this.target : timeOf(v), span), liveShare(timeOf(v), span));
+            this.osd.setTime(liveTime(this.target >= 0 ? this.target : span.at, span), liveShare(span.at, span));
             this.showLoaded();
         } else if (this.osd.shown) {
             this.showTime(length);
@@ -7624,7 +7681,7 @@ export class OwnPlayer {
         }, due - Date.now()) as unknown as number;
     }
 
-    /** Subtitles that tell when their text changes next (sentence by sentence: captions.ts nextAt) show the change then,
+    /** Subtitles that tell when their text changes next (captions.ts nextAt) show the change then,
      * not at the time update after (a quarter second late at most: a sentence shown after its first word is said). As
      * armSkip: a timer from where it plays and at its speed, set when the change is nearer than SUBTITLE_AHEAD_MS (else
      * a time update comes first and sets it), looked at anew at each time update, pause, seek and change of speed. Run
@@ -7640,7 +7697,7 @@ export class OwnPlayer {
             this.evenRun();
         }
         var t = at === undefined ? this.subtitleTime() : at;
-        var next = track && track.nextAt && this.runsOn() ? track.nextAt(t) : -1;
+        var next = track && this.runsOn() ? track.nextAt(t) : -1;
         var wait = next >= 0 ? (next - t) * 1000 / rateOf(v) : -1;
         var due = wait >= 0 && wait < SUBTITLE_AHEAD_MS ? Date.now() + wait : 0;
         if (!byTimer) {
@@ -7727,7 +7784,8 @@ export class OwnPlayer {
                 return;
             }
             var t = timeOf(v);
-            if (self.tries.roomAt >= 0) {
+            // (played: not a picture that stands, nor a jump under way)
+            if (self.tries.roomAt >= 0 && t !== last && !v.seeking && v.readyState >= 3) {
                 self.roomPassed();
             }
             var buffered = bufferedOf(v);
@@ -8042,7 +8100,16 @@ function firstOf(s: Streams, itag: number | undefined, audioId: string | undefin
 
 /** What asked brings, or otherwise once ms have passed */
 function within<T>(asked: Promise<T>, ms: number, otherwise: T): Promise<T> {
-    return Promise.race([asked, new Promise<T>(function (ok) { setTimeout(function () { ok(otherwise); }, ms); })]);
+    return new Promise<T>(function (ok, no) {
+        var timer = setTimeout(function () { ok(otherwise); }, ms);
+        asked.then(function (got) {
+            clearTimeout(timer);
+            ok(got);
+        }, function (e) {
+            clearTimeout(timer);
+            no(e);
+        });
+    });
 }
 
 /** A start of video id at t as the player makes it, so preload, previews and Up next prepare what it takes: the streams

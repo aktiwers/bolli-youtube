@@ -254,9 +254,9 @@ final class Numbered {
     synchronized void report(StringBuilder s) {
         long edge = edgeUs();
         long from = Math.max(0, edge - dvrUs);
-        // (of a stream that has ended: not before its first segment; nor before what the server serves: SABR's window,
-        // so the bar takes no jump to where nothing comes)
-        long oldest = over && first >= 0 ? Math.max(from, edge - (head - firstPlayed(head) + 1) * lengthUs) : from;
+        // (not before the stream's first segment, nor before what the server serves: SABR's window, so the bar takes no
+        // jump to where nothing comes)
+        long oldest = first >= 0 ? Math.max(from, edge - (head - firstPlayed(head) + 1) * lengthUs) : from;
         if (served >= 0 && first >= 0) {
             oldest = Math.max(oldest, edge - (head - served + 1) * lengthUs);
         }

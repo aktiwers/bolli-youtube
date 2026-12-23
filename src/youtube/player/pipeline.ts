@@ -150,6 +150,17 @@ export function openPipeline(video: HTMLVideoElement, mimes: string[], seeks?: b
     });
 }
 
+/** A fresh pipeline in place of the one an engine plays on (its buffers cannot be emptied: live-engine.ts reopen). The
+ * element, paused as its source is replaced, plays on where it did; a viewer's pause stays */
+export function replacePipeline(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
+    var plays = !video.paused;
+    var opening = openPipeline(video, mimes);
+    if (plays) {
+        play(video);
+    }
+    return opening;
+}
+
 /** The start to come seeks first thing itself: the player's word (own-player.ts start: a start's place is known
  * before its streams are, and its engine asks for the pipeline only once they have come), given right after the last
  * engine's stop. The emptying under way then makes no seek back to the start for it, as for an engine that asks

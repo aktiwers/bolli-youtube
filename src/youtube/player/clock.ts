@@ -256,7 +256,7 @@ export class ContextTime {
 }
 
 /** A video's time at normal speed, read evenly: for what is shown at a time of its own and not at the element's next
- * time update (subtitles sentence by sentence, own-player.ts armSubtitle). On the TV the element's time steps every
+ * time update (subtitles, own-player.ts armSubtitle). On the TV the element's time steps every
  * ~0.2 s and lies up to ~0.3 s behind (2026-12-15: a sentence set by it showed 0.2-0.23 s after its first word, at the
  * median); a MediaClock read while on gives the time between the steps. While the video is paced the sound's clock
  * does (sound.ts shownTime), and this one is off */

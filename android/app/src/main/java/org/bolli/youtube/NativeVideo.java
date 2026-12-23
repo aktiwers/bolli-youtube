@@ -1029,6 +1029,14 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             });
         }
 
+        /** A tile rests whose video plays from url: the connection opened (Net.near) */
+        @JavascriptInterface
+        public void near(String url, String k) {
+            if (key.equals(k)) {
+                new Thread(() -> Net.near(url, agent), "bolli-near").start();
+            }
+        }
+
         @JavascriptInterface
         public void load(String json) {
             main.post(() -> begin(json));
