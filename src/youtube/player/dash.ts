@@ -22,9 +22,9 @@ import { Format } from '../api/streams.js';
 import { framesFrom, parseCues, parseSidx, Segment, trackScale } from './containers.js';
 import { oldEngine } from '../core/platform.js';
 import { AHEAD_MB, aheadPace, endStream, keptFrom, Pieces, fullRested, bufferedEnd, decodeLoad, Engine, HandedPiece, Handover, hopStalled, jumpTarget, KEYFRAME_IN, LET_GO_S, medianSpeed, SWAP_S, SWITCH_MIN_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, roomAhead, seekTold, Skip, skipLanding, SPEED_BYTES, TICK_MS, TIMEOUT_MS, wholeIn, WINDOW_S, windowFrom, sameFormat, listen, Listeners, unlistenAll, retriesRested, failedWait, joinedSkips, SKIP_IN_S } from './engine.js';
-import { bufferedOf, durationOf, pace, rateOf, timeOf, toContent } from './pace.js';
+import { bufferedOf, contentIn, dropsPast, durationOf, pace, rateOf, timeOf } from './pace.js';
 import { onLost, onNetwork } from './networks.js';
-import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, sourceClosed, spoilingFail } from './pipeline.js';
+import { jumpWaits, keepPipeline, openPipeline, Pipeline, quieting, setLength, setLengthSoon, sourceClosed, spoilingFail } from './pipeline.js';
 import { note, ranges } from './play-log.js';
 import { aheadMb, behindMb, bufferedMb, memoryTried, oldLetsGo, refused, roomGone, triedAppend } from './room.js';
 
@@ -38,14 +38,18 @@ var FULL_SEEK_MS = 1500;
 /** A request fetches about CHUNK_S of the format (CHUNK_MIN to CHUNK_MAX bytes); the first after a start or a
  * seek FIRST_SHARE of that, for a faster first frame: this TV shows a start's picture with ~0.18 s of video in (not
  * with 0.13 s), and a dense 4K keyframe with those frames is up to 0.4 of a request (measured: 1.35-1.45 MB of 3.6;
- * with less, the picture waits for a whole request more, ~0.7 s). In a start's
- * or a seek's window the requests stay that small until FIRST_S of video are in where it starts (short) */
+ * with less, the picture waits for a whole request more, ~0.7 s). In a window the requests stay that small until
+ * FIRST_S of video are in where it begins, in a heavy video's start START_S (short; or until the window lifts): its
+ * picture moves on the first piece, and the TV's forced collection of garbage soon after holds the page for 0.35-0.8 s,
+ * nothing going in meanwhile. A 4K60's next 1.2 s as one piece of 3.6 MB came too late for it at times, and the
+ * picture, dry at 0.2 s, stood 1.3 s; YouTube's web player hands over what came every 32 KB */
 var CHUNK_S = 1.2;
 var CHUNK_MIN = 1024 * 1024;
 var CHUNK_MAX = 4 * 1024 * 1024;
 var FIRST_MIN = 384 * 1024;
 var FIRST_SHARE = 0.42;
 var FIRST_S = 0.2;
+var START_S = 1;
 /** A format switch (switchVideo, switchAudio) takes effect about this far ahead of the playhead (s); video never
  * nearer than SWITCH_MIN_S (engine.ts: what the TV has taken in), nor than the distance the caller asks (the new format's
  * first segment has that long to come: the old format's data from the switch point is removed, and a picture that
@@ -601,6 +605,9 @@ export class DashEngine implements Engine {
             this.widen();
         }
         this.pending = t;
+        if (this.pipe) {
+            this.pipe.waits = false;
+        }
         this.landing(t);
         this.settle();
     }
@@ -827,7 +834,7 @@ export class DashEngine implements Engine {
         }
         var s = track.segments;
         var from = Math.min(segmentAt(s, t), s.length - 1);
-        var to = Math.min(segmentAt(s, w + toContent(WINDOW_S)), s.length - 1);
+        var to = Math.min(segmentAt(s, w + contentIn(WINDOW_S)), s.length - 1);
         return speed < QUICK_SPEED * pace() * (s[to].to - s[from].from + 1) * 8 / (s[to].end - s[from].start);
     }
 
@@ -1075,7 +1082,7 @@ export class DashEngine implements Engine {
             this.placeSwitch(track, 0, f, parts, ahead, asked);
             return;
         }
-        var least = timeOf(this.video) + toContent(SWITCH_MIN_S) + waitS * rateOf(this.video);
+        var least = timeOf(this.video) + contentIn(SWITCH_MIN_S) + waitS * rateOf(this.video);
         var i = 0;
         while (i < segments.length && segments[i].start < least) {
             i++;
@@ -1124,7 +1131,7 @@ export class DashEngine implements Engine {
         }
         var from = parts.segments[i].start;
         var now = timeOf(this.video);
-        if (from < now + toContent(SWITCH_MIN_S)) {
+        if (from < now + contentIn(SWITCH_MIN_S)) {
             this.switchSoon(track, f, parts, ahead, asked, tries + 1, wait);
             return;
         }
@@ -1187,7 +1194,7 @@ export class DashEngine implements Engine {
      * the distance asked, also the least for video; none: SWITCH_S) */
     private placeSwitch(track: Track, index: number, f: Format, parts: { segments: Segment[]; init: ArrayBuffer }, ahead: number | undefined, asked: number): void {
         var aheadS = ahead || SWITCH_S;
-        var least = Math.max(toContent(SWITCH_MIN_S), ahead || 0);
+        var least = Math.max(contentIn(SWITCH_MIN_S), ahead || 0);
         var self = this;
         var segments = parts.segments;
         if (this.stopped || this.tracks[index] !== track || track.switchAsked !== asked) {
@@ -1457,7 +1464,7 @@ export class DashEngine implements Engine {
         // Not before the buffers are attached: a kept pipeline has the previous video's metadata, and a seek
         // requested meanwhile becomes the start position
         var first = this.tracks[0];
-        if (this.pending < 0 || this.video.readyState < 1 || !first || !first.sb) {
+        if (this.pending < 0 || this.video.readyState < 1 || !first || !first.sb || quieting(this.pipe)) {
             return;
         }
         for (var i = 0; i < this.tracks.length; i++) {
@@ -1466,6 +1473,9 @@ export class DashEngine implements Engine {
                 // Retried on the buffer's updateend
                 return;
             }
+        }
+        if (jumpWaits(this.pipe as Pipeline, this.pending, false)) {
+            return;
         }
         // A seek's window, decided now that the seek can run (windowFor; not for a start's own seek, whose window is
         // up): what is buffered past it out first (clear: the buffers update, on at their updateend)
@@ -1729,7 +1739,7 @@ export class DashEngine implements Engine {
         // A seek pending with metadata in: load nothing more at the old place (the tracks move once it runs), unless it
         // waits for the seek on its way to end (waitSeek), which needs what loads for it
         var waited = this.waits > 0;
-        if (this.pending >= 0 && !waited && this.video.readyState >= 1) {
+        if (this.pending >= 0 && !waited && this.video.readyState >= 1 && !(this.pipe as Pipeline).waits) {
             return;
         }
         // The playhead, or the target of the start's seek (a start from a resume point, not from 0)
@@ -1789,7 +1799,8 @@ export class DashEngine implements Engine {
         if (this.window && segment.start >= this.window) {
             return;
         }
-        var to = Math.min(segment.to, track.pos + (track.fresh || this.short(track, now) ? pieceOf(track.chunk) : track.chunk) - 1);
+        var more = !track.fresh && this.short(track, now);
+        var to = Math.min(segment.to, track.pos + (track.fresh || more ? pieceOf(track.chunk) : track.chunk) - 1);
         if (track.pos === segment.from) {
             track.over = bufferedEnd(b, segment.start + 0.01, 0.001) > segment.start + 0.05;
         }
@@ -1818,8 +1829,9 @@ export class DashEngine implements Engine {
         var gen = track.gen;
         var urls = this.urls;
         var asked = early ? early.at : Date.now();
-        // (its speed counts unless it is a switch's first part or shared the line with one)
-        var timed = !(early && early.part) && !track.soon;
+        // (its speed counts unless it is a switch's first part or shared the line with one, or a start's small one after
+        // the first: held up by the TV's hold on the page, it would tell a line a third as fast)
+        var timed = !(early && early.part) && !track.soon && !(more && this.landed < 0);
         var soons = track.soons;
         var req = early ? early.req : fetchBytes(track.format.url, track.pos, to, track.timeNear(track.pos));
         // (one asked ahead may have its answer already)
@@ -1892,10 +1904,17 @@ export class DashEngine implements Engine {
         });
     }
 
-    /** The video has under FIRST_S buffered at now, where a start's or a seek's window begins: too little for the TV to
-     * show the picture (a keyframe took the first request): what it asks next is small again, there the sooner */
+    /** The video has little in where a window begins: what it asks next is small again, there the sooner. A seek's: under
+     * FIRST_S at now, too little for the TV to show the picture (a keyframe took the first request); a start's of a
+     * format whose full request is over the least: under START_S from where it began to play (not from a playhead that
+     * moves on as the pieces come: one more small one or not would be a matter of a frame) */
     private short(track: Track, now: number): boolean {
-        return track === this.tracks[0] && this.window > 0 && bufferedEnd((track.sb as SourceBuffer).buffered, now, 0.1) - now < FIRST_S;
+        if (track !== this.tracks[0] || !this.window) {
+            return false;
+        }
+        var start = this.landed < 0;
+        var from = start && this.played ? this.playedFrom : now;
+        return bufferedEnd((track.sb as SourceBuffer).buffered, from, 0.1) - from < (start && track.chunk > CHUNK_MIN ? START_S : FIRST_S);
     }
 
     /** The parts the player will skip, as loading goes past them (joined). With quick jumps each ends where the jump
@@ -1948,6 +1967,10 @@ export class DashEngine implements Engine {
         var stuck = track.full && v.seeking && this.pending < 0 && Date.now() - this.soughtAt >= FULL_SEEK_MS;
         if (!b.length || !stuck && (v.seeking || this.pending >= 0) || !track.full && track.next < segments.length && track.pos !== segments[track.next].from) {
             return false;
+        }
+        // (what a speed picked left behind: pace.ts dropsPast)
+        if (!stuck && !only && dropsPast(track.sb)) {
+            return true;
         }
         var now = timeOf(v);
         var start = b.start(0);
@@ -2042,6 +2065,24 @@ export class DashEngine implements Engine {
         return true;
     }
 
+    letPast(full: { full: boolean }): boolean {
+        var self = this;
+        var to = this.pending >= 0 ? this.pending : timeOf(this.video);
+        return this.tracks.filter(function (track) {
+            // (half tells of the piece refused alone: the other track by where it loads, as trim)
+            if (track !== full && track.next < track.segments.length && track.pos !== track.segments[track.next].from) {
+                return false;
+            }
+            var half = track.half >= 0;
+            var goes = dropsPast(track.sb, half);
+            if (goes && half) {
+                self.drop(track);
+                track.at(track.pieceAt(to));
+            }
+            return goes;
+        }).length > 0;
+    }
+
     /** Drops whatever the track has in flight (on a seek or stop) */
     private drop(track: Track): void {
         track.gen++;
@@ -2093,9 +2134,13 @@ export class DashEngine implements Engine {
             // (no append under way to write after)
             track.tracing = false;
             // Buffer full: retried on the next tick, once there is more behind to trim
+            var gen = track.gen;
             if (refused(this, this.pipe, track, e as Error, video, data.byteLength, this.onFail)) {
                 track.fullRests = this.video.paused;
-                track.waiting = data;
+                // (let go with its segment: letPast)
+                track.waiting = track.gen === gen ? data : null;
+                // (a jump waiting for more: jumpWaits)
+                this.settle();
             }
         }
     }

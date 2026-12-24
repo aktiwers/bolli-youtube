@@ -178,10 +178,9 @@ export function debugHooks(app: DebugApp): void {
     // (how 'quota', the default), failed as the decoder's ('media') or dropped as a TV making room by itself would
     // ('evict'): a smaller TV's buffer (player/room.ts); memoryTry(null): none again; memoryTry({forget: 1}): none, and
     // the room learned forgotten. Gives the knob and the room in force (MB; 0: none)
-    // keySystem(name, prefixed): copy-protected videos played by that key system first from now on ('playready',
-    // 'widevine', 'ytplayready': YouTube's own PlayReady, a trial's; '' as ever: Widevine, then PlayReady), by the older prefixed interface alone where prefixed is true
-    // (after an app start: the browser refuses mixing the two interfaces on one video, either way round, so after
-    // a prefixed one keySystem(name) needs an app start too); the choice asked again at the next protected video
+    // keySystem(name): copy-protected videos played by that key system first from now on ('playready', 'widevine',
+    // 'ytplayready': YouTube's own PlayReady, a trial's; '' as ever: Widevine, then PlayReady); the choice asked again at
+    // the next protected video
     debug.keySystem = keySystemFirst;
     // keysRefused(name): YouTube's licence refused for that key system from now on, as its service refuses one
     // ('widevine', 'playready'; '' none): the player's ladder then takes the next key system (its 'keys' step)

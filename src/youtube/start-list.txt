@@ -314,6 +314,9 @@ youtube/core/keys.js#initKeys
 youtube/core/keys.js#isTyping
 youtube/core/keys.js#keyCame
 youtube/core/keys.js#lastKeyAt
+youtube/core/keys.js#okHeldBy
+youtube/core/keys.js#okReleased
+youtube/core/keys.js#okTakenBy
 youtube/core/keys.js#ownPress
 youtube/core/keys.js#press
 youtube/core/keys.js#releaseOk
@@ -501,6 +504,7 @@ youtube/ui/icons.js#setIconStyle
 youtube/ui/icons.js#setRailSet
 youtube/ui/long-title.js#putBack
 youtube/ui/long-title.js#restTitle
+youtube/ui/long-title.js#setTitle
 youtube/ui/long-title.js#stopTitle
 youtube/ui/logo.js#accountNow
 youtube/ui/logo.js#byItsAddress

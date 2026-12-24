@@ -19,7 +19,7 @@
 
 import { fakedPlayer, fakedStreams } from '../core/fake-net.js';
 import { ABORTED, abortSent, getText, HttpError, query } from '../core/http.js';
-import { keySystemFor, keySystemOf, keysPrefixed, prefixedHere, standardHere } from './key-system.js';
+import { keySystemFor, keySystemOf, standardHere } from './key-system.js';
 import { language, tr } from '../core/i18n.js';
 import { android, AndroidShell, nativeLayer } from '../core/platform.js';
 import { problem, quiet, rawOf, wasTold } from '../core/problems.js';
@@ -937,15 +937,12 @@ export interface Drm {
     cpn: string;
     /** When the reply came (ms): the media server holds a playback's first pieces about 3 s counted from then */
     at: number;
-    /** The key system it plays by (api/key-system.ts: 'playready'; none named: Widevine), and whether by the older
-     * prefixed interface (player/keys.ts) */
+    /** The key system it plays by (api/key-system.ts: 'playready'; none named: Widevine) */
     system?: string;
-    prefixed?: boolean;
 }
 
-/** Whether this device plays copy-protected formats itself: a browser with a key system interface (the standard one,
- * or the older prefixed one: api/key-system.ts) and Media Source (webOS 3 and later; webOS 1-2 have neither key
- * interface); on Android its own player, where it is on in
+/** Whether this device plays copy-protected formats itself: a browser with the standard key system
+ * interface (api/key-system.ts) and Media Source (webOS 3 and later); on Android its own player, where it is on in
  * Settings and the APK's shell has a key system's way (android/native.ts drm: Android's Widevine; the web view's
  * refuses the key system, seen 2026-12-01 on the emulator: such a video goes to YouTube's player there, as before) */
 export function drmHere(): boolean {
@@ -953,7 +950,7 @@ export function drmHere(): boolean {
         var layer = nativeLayer() as { drm?: boolean } | undefined;
         return !!layer && !!layer.drm && prefs().nativePlayer;
     }
-    return (standardHere() || prefixedHere()) && typeof MediaSource !== 'undefined';
+    return standardHere() && typeof MediaSource !== 'undefined';
 }
 
 /** Whether every format of a protected reply has an address: of its own (as most have), or signed (signatureCipher:
@@ -1045,7 +1042,7 @@ function protectedBy(system: string, id: string, reply: any, script: PlayerScrip
         });
     })).then(function () {
         var s = streamsOf(reply, true, function (f) { return drmPlayable(f, system); });
-        s.drm = { id: id, params: reply.streamingData.drmParams || '', cver: cver, cpn: newCpn(), at: at, system: system, prefixed: keysPrefixed() };
+        s.drm = { id: id, params: reply.streamingData.drmParams || '', cver: cver, cpn: newCpn(), at: at, system: system };
         return s;
     }, function (e: Error) {
         throw (sigFailed ? { status: 'PROTECTED', reason: 'YouTube sent the account copy-protected formats only, signed (their signature: ' + e.message + ')' } :

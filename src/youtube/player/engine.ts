@@ -8,8 +8,8 @@ import { nativeLayer, oldEngine } from '../core/platform.js';
 import { problem } from '../core/problems.js';
 import { Drm, Format, reachOf, Sabr, Streams } from '../api/streams.js';
 import { APPEND_REFUSED, note, noteOnce, ranges } from './play-log.js';
-import { OFF_START_S, Pipeline, setLength, setLengthSoon } from './pipeline.js';
-import { bufferedOf, durationOf, pace, seekVideo, timeOf, toContent } from './pace.js';
+import { OFF_START_S, Pipeline, quieting, setLength, setLengthSoon } from './pipeline.js';
+import { bufferedOf, contentIn, durationOf, pace, seekVideo, timeOf, toContent } from './pace.js';
 
 /** What the player needs from an engine */
 export interface Engine {
@@ -96,6 +96,10 @@ export interface Engine {
     /** The megabytes the video's buffer holds (none: not told), for a decoder failure with much held (own-player.ts
      * failed: tried again under a smaller room, room.ts) */
     heldMb?(): number;
+    /** track's buffer refused a piece: what a pace before left in it goes at once (pace.ts dropsPast; with a segment half in
+     * it loads again from where the picture goes), and in the other's, where none is half in. False: there is none of it
+     * (room.ts refused) */
+    letPast?(track: { full: boolean }): boolean;
     /** webOS 1-2: the failure told ('media') is a piece refused as the stream had been told to end (fullBy): the same
      * again on a fresh pipeline cures it (own-player.ts shutAnew) */
     shut?: boolean;
@@ -359,7 +363,7 @@ export var WINDOW_S = 9.5;
 /** Where a start's window may end (s; 0: none, for a start this near the end) */
 export function windowFrom(start: number, length: number): number {
     // (the TV's measure is its media's seconds: content seconds at the pace in force, pace.ts)
-    var w = toContent(WINDOW_S);
+    var w = contentIn(WINDOW_S);
     return length - start > w + 1 ? start + w : 0;
 }
 /** A seek's window (quick jumps, Engine.quick): as a start's, the TV is told the video ends within WINDOW_S of where
@@ -565,7 +569,7 @@ var EVEN_S = 0.1;
  * it was (own-player.ts END_EARLY_S: issue #19's stops came 1.3-1.8 s before the end) */
 var EVEN_MOST_S = 2.5;
 
-/** On webOS 1-2 only (core/platform.ts oldEngine), at normal speed (paced, the pipeline has no sound of its own: pace.ts),
+/** On webOS 1-2 only (core/platform.ts oldEngine), at normal speed (paced, the sound is no buffer's of the pipeline: pace.ts),
  * where an engine ends the stream (endStream): the second measure for videos that stood 1.3-1.8 s before their end, all
  * of them loaded (issue #19; the first: endFar). There the picture ends while the sound runs on past it; a newer TV
  * needs nothing (the 2017 C7, 2026-12-09, tools/tv-bench/lab/even-ends: its clock stands only while the sound plays
@@ -650,13 +654,13 @@ export function endFar(pipe: Pipeline): boolean {
  * length dropped with it, so pipeline.ts keepLength does not put it back over the end when an append opens the source
  * again. The engine's length (s) from then on: length, or less where the TV was told the video ends sooner */
 export function endStream(pipe: Pipeline | null, tracks: { sb: SourceBuffer | null }[], length: number, letGo?: boolean): number {
-    if (!pipe || pipe.source.readyState !== 'open' || anyUpdating(tracks) || pipe.silent && pipe.silent.updating || endFar(pipe)) {
+    if (!pipe || pipe.source.readyState !== 'open' || anyUpdating(tracks) || quieting(pipe) || endFar(pipe)) {
         return length;
     }
     // (the picture alone, a silent preview's there: its length lowered to where it ends)
     var last = tracks.length - 1;
     var even = last >= 0 ? evenEnds(pipe, tracks[0].sb, tracks[last].sb, length) : 0;
-    if (!anyUpdating(tracks) && !(pipe.silent && pipe.silent.updating)) {
+    if (!anyUpdating(tracks) && !quieting(pipe)) {
         if (letGo) {
             pipe.length = 0;
         }

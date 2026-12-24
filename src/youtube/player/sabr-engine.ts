@@ -57,10 +57,10 @@ import { Format, Sabr } from '../api/streams.js';
 import { youtubePage } from '../api/youtube.js';
 import { oldEngine } from '../core/platform.js';
 import { END_SKIP_S, aheadPace, anyUpdating, endStream, keptFrom, Pieces, SABR_AHEAD_MB, bufferedEnd, decodeLoad, Engine, HandedPiece, Handover, hopStalled, jumpTarget, sameFormat, KEYFRAME_IN, landingBetween, LET_GO_S, LIFT_END_S, LIFT_MS, LIFT_S, MB, medianSpeed, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, resetParser, RETRIES, roomAhead, joinedSkips, Skip, SKIP_IN_S, seekTold, SPEED_BYTES, STILL_AHEAD, SWITCH_MIN_S, TICK_MS, TIMEOUT_MS, windowFrom, listen, Listeners, unlistenAll, failedWait, LOSS_MAX_S } from './engine.js';
-import { bufferedOf, durationOf, pace, timeOf, toContent } from './pace.js';
+import { bufferedOf, contentIn, dropsPast, durationOf, pace, plainTimes, timeOf } from './pace.js';
 import { framesFrom, trackScale, wholeFrames } from './containers.js';
 import { lineAnswered, networkFailed, onNetwork, stallWatch } from './networks.js';
-import { keepPipeline, openPipeline, Pipeline, setLength, setLengthSoon, sourceClosed, spoilingFail } from './pipeline.js';
+import { jumpWaits, keepPipeline, openPipeline, Pipeline, quieting, setLength, setLengthSoon, sourceClosed, spoilingFail } from './pipeline.js';
 import { note } from './play-log.js';
 import { aheadMb, behindMb, bufferedMb, memoryTried, oldLetsGo, refused, roomGone, roomShare, triedAppend } from './room.js';
 
@@ -1413,7 +1413,7 @@ export class SabrEngine implements Engine {
         var cut = last ? last.endMs / 1000 : t;
         if (!this.switchAfter) {
             for (var i = 0; i < track.pieces.length; i++) {
-                if (track.pieces[i].startMs / 1000 >= t + toContent(SWITCH_MIN_S)) {
+                if (track.pieces[i].startMs / 1000 >= t + contentIn(SWITCH_MIN_S)) {
                     cut = track.pieces[i].startMs / 1000;
                     break;
                 }
@@ -2506,7 +2506,7 @@ export class SabrEngine implements Engine {
         }
         // (a start's own seek goes first where the element takes one, a kept pipeline: settle, at its keyframe's
         // header; a jump's into a segment coming in by its parts before the first of them: its window's removals)
-        if (this.video.readyState >= 1 && (this.startSeek() || track.kind === PICTURE && this.jumpAhead())) {
+        if (this.video.readyState >= 1 && (this.startSeek() && !this.pipe!.waits || track.kind === PICTURE && this.jumpAhead())) {
             return;
         }
         if (track.torn) {
@@ -2845,7 +2845,7 @@ export class SabrEngine implements Engine {
         var t = this.pending;
         var v = this.video;
         // Not before the pipeline is in: a kept one has the previous video's metadata (nor once it has closed: sourceClosed)
-        if (t < 0 || v.readyState < 1 || this.snap || !this.pipe || sourceClosed(this.pipe)) {
+        if (t < 0 || v.readyState < 1 || this.snap || !this.pipe || sourceClosed(this.pipe) || quieting(this.pipe)) {
             return;
         }
         // A start's own seek is asked as soon as where it lands is known, before its media is in, as the guest
@@ -2859,6 +2859,9 @@ export class SabrEngine implements Engine {
             if (track.sb && track.sb.updating || !ahead && (!track.covers(t) || track.streamed && !track.started())) {
                 return;
             }
+        }
+        if (jumpWaits(this.pipe, t, this.going)) {
+            return;
         }
         this.ahead = ahead;
         // (room first for what the seek lands on, where that is still to go into the buffer: makeRoom)
@@ -3112,6 +3115,10 @@ export class SabrEngine implements Engine {
             return;
         }
         this.tracks.forEach(function (track) {
+            // (what a speed picked left behind: pace.ts dropsPast)
+            if (!plainTimes() && !track.halfIn() && dropsPast(track.sb)) {
+                return;
+            }
             // The buffer full with a segment half in, coming by its parts: nothing may be removed then, and its rest
             // would never go in, nor anything behind it. Let go (asked again, whole: what fits is counted lower from
             // here, carriesOn), so that what lies behind can be removed
@@ -3159,6 +3166,19 @@ export class SabrEngine implements Engine {
         resetParser(sb);
         sb.remove(from, to);
         note('sabr full', 'its first part removed, ' + from.toFixed(2) + '-' + to.toFixed(2));
+    }
+
+    letPast(full: { full: boolean }): boolean {
+        return this.tracks.filter(function (track) {
+            var half = track.halfIn();
+            var goes = (!half || track === full) && dropsPast(track.sb, half);
+            if (goes && half) {
+                track.restart();
+                track.torn = false;
+                track.pieces = [];
+            }
+            return goes;
+        }).length > 0;
     }
 
     /** track's buffer where something may be removed from it now (null: not): it holds something, is not updating,

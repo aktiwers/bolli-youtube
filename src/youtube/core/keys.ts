@@ -71,6 +71,15 @@ var holdOk = false;
 var okDown = false;
 var okTimer = 0;
 var okHeld = false;
+/** Who has the OK that is down, from its key down to its release (main.ts okFirst): 'hold' (this file: its release or
+ * the hold acts), 'now' (it acted as it went down), '' none. webOS 1 sends repeats as plain key downs, so only the
+ * release tells a new press; one can be lost (a panel of the TV's over the app), so OK_LOST_MS after the last key down
+ * the press is over (okLost 0). Keys that waited while the page was busy have OK_QUEUE_MS more to be read first (webOS
+ * 1.2, 2026-12-24: a repeat sent at 0.5 s was read at 0.85, behind the menu drawn, and chose its Play) */
+var okBy = '';
+var okLost = 0;
+var OK_LOST_MS = 800;
+var OK_QUEUE_MS = 100;
 /** When a key last reached the app (keyCame; the app's start before any) */
 var keyAt = Date.now();
 /** Whether the key being handled is a press of its own, not a held key's repeat nor one of quick taps (ownPress):
@@ -103,6 +112,9 @@ export function setTyping(taken: ((code: number) => boolean) | null): void {
 /** The key held down now (pressed and not let go since; -1: none): a text field opened by OK knows its repeats. OK
  * acting on its release (holdOk) is held only while it is down: a hold not taken as one acts while still down */
 export function heldKey(): number {
+    if (okLost) {
+        return KEY.OK;
+    }
     return released || holdOk && lastCode === KEY.OK && !okDown ? -1 : lastCode;
 }
 
@@ -189,6 +201,40 @@ export function initKeys(): void {
 function releaseOk(): void {
     clearTimeout(okTimer);
     okDown = false;
+}
+
+/** No repeat of a held OK for OK_LOST_MS: its release was lost, once a repeat still queued has had its chance (okHeldBy) */
+function okLate(): void {
+    okLost = setTimeout(okOver, OK_QUEUE_MS) as unknown as number;
+}
+
+function okOver(): void {
+    okLost = 0;
+}
+
+/** An OK goes down: who has it already, as it is held ('': a press of its own, for okTakenBy) */
+export function okHeldBy(): string {
+    var by = okLost ? okBy : '';
+    clearTimeout(okLost);
+    okLost = setTimeout(okLate, OK_LOST_MS) as unknown as number;
+    if (!by) {
+        // (one whose release was lost is let go, so that this press is not dropped as its repeat: down)
+        releaseOk();
+    }
+    return by;
+}
+
+export function okTakenBy(by: string): void {
+    okBy = by;
+}
+
+/** The OK let go, or lost with the screen (who had it) */
+export function okReleased(): string {
+    var by = okBy;
+    okBy = '';
+    clearTimeout(okLost);
+    okLost = 0;
+    return by;
 }
 
 /** A key reached the app: the remote's, the pointer's click or a casting phone's arrow (main.ts pressKey, which gets

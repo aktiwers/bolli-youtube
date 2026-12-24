@@ -1,18 +1,23 @@
-// The silent sound track of a picture played alone on webOS 1-2: a tile's preview without sound (own-player.ts peekStart).
-// Their old player plays a muted video's sound all the same, so none of it is loaded; but a Media Source with no sound
-// buffer at all made a webOS 1.4 TV load the whole app anew some 50 ms after the picture moved (issue #20,
-// 2026-12-23). So the pipeline gets a sound buffer beside the picture's (pipeline.ts), and in it
-// silence made here, no byte of it asked of anyone: for as far as the picture's buffer reaches, more after each append
-// there. A frame of silence is 6 bytes, a second 260.
+// The silent sound track beside a picture whose sound the TV does not play (pipeline.ts dress):
+// - a picture alone on webOS 1-2, a tile's preview without sound (own-player.ts peekStart). Their old player plays a
+//   muted video's sound all the same, so none of it is loaded; but a Media Source with no sound buffer at all made a
+//   webOS 1.4 TV load the whole app anew some 50 ms after the picture moved (issue #20, 2026-12-23);
+// - a video at another speed, its sound the stand-in's (sound.ts), from its start too: the pipeline has both its buffers
+//   at every speed, so that one picked, to normal and from it too, goes on in it (pace.ts).
+// Its silence is made here, no byte of it asked of anyone: for as far as the picture's buffer reaches, more after each
+// append there. A frame of silence is 6 bytes, a second 260.
 
 import { base64Bytes } from '../api/sabr.js';
 import { dropped } from '../core/problems.js';
+import { bufferedEnd } from './engine.js';
 
 /** The sound's kind: AAC in MP4, as YouTube's own */
-var MIME = 'audio/mp4; codecs="mp4a.40.2"';
+export var SILENT_MIME = 'audio/mp4; codecs="mp4a.40.2"';
 /** Its samples a second, and a frame's */
 var RATE = 44100;
 var FRAME = 1024;
+/** How far the silence may reach out beside the picture: whole frames, and what the TV rounds */
+var SLACK = 4 * FRAME / RATE;
 /** Its header (ftyp and moov: one track of AAC-LC, stereo), as ffmpeg writes it for a silent source, and a silent frame */
 var HEAD = 'AAAAHGZ0eXBpc281AAACAGlzbzVpc282bXA0MQAAAlttb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAAAABAAABAAAAAAAAAAAAAAAAAQ' +
     'AAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAABv3RyYWsAAABcdGtoZAAAAAMA' +
@@ -43,33 +48,52 @@ export function silence(from: number, frames: number, first: boolean): ArrayBuff
     return data.buffer as ArrayBuffer;
 }
 
-/** A sound buffer added to source beside the picture's, silent for as far as that reaches */
-export function silentBeside(source: MediaSource, picture: SourceBuffer): SourceBuffer {
-    var sb = source.addSourceBuffer(MIME);
-    // The next frame (-1: none given yet)
-    var next = -1;
-    var more = function (): void {
+/** What keeps silence in sound beside picture, two buffers of source, from media second `from` on: to be called after
+ * each update of either. Each look gives the first stretch the picture has and the sound has not, one append at a time;
+ * follows: what the picture has no more goes first (left there, a jump's told length cut it with the seek on its way) */
+export function silenceBeside(source: MediaSource, picture: SourceBuffer, sound: SourceBuffer, from: number, follows: boolean): () => void {
+    // The frame the last silence was given to, and from (none yet: its header goes first)
+    var upTo = -1;
+    var last = -1;
+    // (the last stretch removed: not again, should the TV keep some of it)
+    var cut = '';
+    return function (): void {
         // (closed or ended meanwhile: its buffers are gone, or whole)
-        if (source.readyState !== 'open' || sb.updating) {
+        if (source.readyState !== 'open' || sound.updating) {
             return;
         }
         try {
             var b = picture.buffered;
-            if (!b.length) {
-                return;
+            var held = sound.buffered;
+            if (follows && held.length) {
+                var start = b.length ? b.start(0) : Infinity;
+                var past = b.length ? b.end(b.length - 1) : 0;
+                var heldTo = held.end(held.length - 1);
+                var out = held.start(0) < start - SLACK ? [0, Math.min(start, heldTo + 1)] : heldTo > past + SLACK ? [past + FRAME / RATE, heldTo + 1] : null;
+                if (out && out.join() !== cut) {
+                    cut = out.join();
+                    sound.remove(out[0], out[1]);
+                    return;
+                }
             }
-            var from = next < 0 ? Math.floor(b.start(0) * RATE / FRAME) : next;
-            var to = Math.ceil(b.end(b.length - 1) * RATE / FRAME);
-            if (to > from) {
-                sb.appendBuffer(silence(from, to - from, next < 0));
-                next = to;
+            for (var i = 0; i < b.length; i++) {
+                var at = Math.max(b.start(i), from);
+                var had = bufferedEnd(held, at, FRAME / RATE);
+                // (going on from a frame's end, else from the frame the picture begins in)
+                var first = had > at ? Math.round(had * RATE / FRAME) : Math.floor(at * RATE / FRAME);
+                // (follows: not past the picture, for the same reason)
+                var end = follows ? Math.floor(b.end(i) * RATE / FRAME + 0.01) : Math.ceil(b.end(i) * RATE / FRAME - 0.01);
+                // (given already and not kept by the TV: not again until the picture has more)
+                if (end > first && !(first === last && end === upTo)) {
+                    sound.appendBuffer(silence(first, end - first, upTo < 0));
+                    last = first;
+                    upTo = end;
+                    return;
+                }
             }
         } catch (e) {
             // (its buffer full just now: at the next append of the picture's)
-            dropped('player', 'a silent preview\'s silence', e);
+            dropped('player', 'the silence beside a picture', e);
         }
     };
-    picture.addEventListener('updateend', more);
-    sb.addEventListener('updateend', more);
-    return sb;
 }

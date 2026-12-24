@@ -41,7 +41,7 @@ import { android, oldEngine } from '../core/platform.js';
 import { problem, quiet } from '../core/problems.js';
 import { pieceTimes } from './containers.js';
 import { AHEAD_MB, keptFrom, Pieces, bufferedEnd, endStream, Engine, hopHole, jumpTarget, KEYFRAME_IN, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, RETRIES, roomAhead, seekNudged, SPEED_BYTES, TICK_MS, TIMEOUT_MS, windowFrom, listen, Listeners, unlistenAll, retriesRested, failedWait } from './engine.js';
-import { closeAhead, freshKeys, initDataOf, keySession, keysOn, mediaKeys, playedWithKeys, prefixedKeysOn, releaseSessions } from './keys.js';
+import { closeAhead, freshKeys, initDataOf, keySession, keysOn, mediaKeys, playedWithKeys, releaseSessions } from './keys.js';
 import { durationOf } from './pace.js';
 import { keepPipeline, openPipeline, Pipeline, setLengthSoon, sourceClosed, spoilingFail, takesKept } from './pipeline.js';
 import { note } from './play-log.js';
@@ -310,8 +310,7 @@ export function prefetchDrm(video: Format, audio: Format, s: Streams, still: () 
                 dropEarly();
             }
         }, EARLY_MS) as unknown as number;
-        // (not by the prefixed interface: its sessions are those of the video's media, made as it asks: keys.ts)
-        var keyed = !drm.prefixed && (!playedWithKeys() || takesKept([video.mime, audio.mime], true));
+        var keyed = !playedWithKeys() || takesKept([video.mime, audio.mime], true);
         var inits = [video, audio].map(function (f) {
             var init = ask(f, 0);
             if (!at) {
@@ -532,7 +531,7 @@ export class DrmEngine implements Engine {
         var ahead = this.early = takeEarly(this.drm.id);
         this.initsNow(video, audio);
         note('drm', this.drm.id + ': ' + video.height + 'p ' + (/webm/.test(video.mime) ? 'VP9' : 'H.264') + ' by ' + keySystemOf(this.drm.system).label +
-            (this.drm.prefixed ? ' (the old prefixed interface)' : '') + ', the reply ' + (Date.now() - this.drm.at) + ' ms old' +
+            ', the reply ' + (Date.now() - this.drm.at) + ' ms old' +
             (ahead ? ', its start fetched ahead' : ''));
         var mimes = [video.mime, audio.mime];
         // (a fresh pipeline after one played with keys: new keys on the video, the pipeline let go first: keys.ts)
@@ -560,20 +559,13 @@ export class DrmEngine implements Engine {
             still();
             return openPipeline(self.video, mimes);
         };
-        var opened: Promise<Pipeline>;
-        if (this.drm.prefixed) {
-            // (the prefixed interface: nothing put on the video first, its pipeline opened at once: keys.ts prefixedKeysOn)
-            this.keys = prefixedKeysOn(this.video, this.drm);
-            opened = openPipeline(this.video, mimes);
-        } else {
-            opened = (fresh ? newKeys() : mediaKeys(this.drm.system).then(put)).then(open).then(function (pipe) {
-                // (the kept pipeline not taken after all, a fresh one opened with the old keys: new keys, and opened anew)
-                if (keyed && !fresh && !freshFor && pipe.uses === 1 && !self.stopped) {
-                    return newKeys().then(open);
-                }
-                return pipe;
-            });
-        }
+        var opened = (fresh ? newKeys() : mediaKeys(this.drm.system).then(put)).then(open).then(function (pipe) {
+            // (the kept pipeline not taken after all, a fresh one opened with the old keys: new keys, and opened anew)
+            if (keyed && !fresh && !freshFor && pipe.uses === 1 && !self.stopped) {
+                return newKeys().then(open);
+            }
+            return pipe;
+        });
         opened.then(function (pipe) {
             self.pipe = pipe;
             if (self.stopped) {
@@ -633,7 +625,7 @@ export class DrmEngine implements Engine {
                 self.endIfDone();
             }
         };
-        listen(this.video, this.listeners, this.drm.prefixed ? 'webkitneedkey' : 'encrypted', function (e) { self.encrypted(e as any); });
+        listen(this.video, this.listeners, 'encrypted', function (e) { self.encrypted(e as any); });
         listen(this.video, this.listeners, 'error', function () { self.onFail('media'); });
         // (a landing that waited for this seek: the window this seek had is over, the picture plays on under the
         // video's own length until the landing is made; then the removal that waited, and the landing behind it)
@@ -667,15 +659,13 @@ export class DrmEngine implements Engine {
         this.pump();
     }
 
-    /** The media's init data: its key session (one held already, maybe made ahead). The prefixed interface's event
-     * names no type: a WebM's is a key id (16 bytes), an MP4's its pssh boxes */
-    private encrypted(e: { initDataType?: string; initData: ArrayBuffer | Uint8Array | null }): void {
+    /** The media's init data: its key session (one held already, maybe made ahead) */
+    private encrypted(e: { initDataType: string; initData: ArrayBuffer | null }): void {
         var self = this;
         if (!e.initData || !this.keys) {
             return;
         }
-        var data = new Uint8Array(e.initData as ArrayBuffer);
-        keySession(this.keys, this.drm, e.initDataType || (data.length === 16 ? 'webm' : 'cenc'), data, function (why) {
+        keySession(this.keys, this.drm, e.initDataType, new Uint8Array(e.initData), function (why) {
             if (!self.stopped) {
                 self.onFail(why);
             }

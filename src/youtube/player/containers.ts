@@ -687,7 +687,7 @@ function boxType(view: DataView, at: number): string {
 }
 
 /** An init section rescaled for playback at s times the pace (player/pace.ts): an MP4's media timescale (moov > trak >
- * mdia > mdhd) and movie timescale (mvhd) times s, in place; a WebM's TimecodeScale (Segment > Info) over s, and its
+ * mdia > mdhd) and movie timescale (mvhd) times s; a WebM's TimecodeScale (Segment > Info) over s, and its
  * tracks' DefaultDuration (nanoseconds, not the scale's ticks) over s. Every time in it and in the segments after it
  * (decode times, durations, the edit list, a cluster's timecode, a block's offset and its frame's length) then counts
  * 1/s as many seconds, and the TV's Media Source, which plays only at 1x, plays the content s times as fast. A frame's
@@ -695,28 +695,25 @@ function boxType(view: DataView, at: number): string {
  * apart, the picture standing) and overlapping above it. The new scale is a whole number, so the factor it makes is s
  * only to its rounding: that exact factor is returned (the media timescale's new over its old, a WebM's old scale over
  * its new) and is the one every time told to or read from the element is converted by; factor 0: not an init (a media
- * segment, the usual) or nothing found to scale, the bytes untouched. bytes: the init rescaled, the same array changed
- * unless a WebM's number needed more bytes than it had (then a copy, the sizes of the elements around it grown with
- * it). The init begins the bytes (an append may carry a segment behind it). */
-export function rescaleInit(bytes: Uint8Array, s: number): { bytes: Uint8Array; factor: number } {
-    var none = { bytes: bytes, factor: 0 };
-    if (bytes.length < 8) {
-        return none;
-    }
-    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+ * segment, the usual) or nothing found to scale. bytes: the init rescaled, a copy (an engine may append its init again;
+ * where a WebM's number needed more bytes than it had, the sizes of the elements around it grown with it). The init begins the bytes (an append may carry a segment behind it). */
+export function rescaleInit(data: Uint8Array, s: number): { bytes: Uint8Array; factor: number } {
+    var none = { bytes: data, factor: 0 };
     try {
-        return view.getUint32(0) === 0x1A45DFA3 ? rescaleWebm(bytes, s) : { bytes: bytes, factor: rescaleMp4(view, s) };
+        var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        var webm = isWebm(data);
+        if (!webm && !/ftyp|moov/.test(boxType(view, 0))) {
+            return none;
+        }
+        var bytes = new Uint8Array(data);
+        return webm ? rescaleWebm(bytes, s) : { bytes: bytes, factor: rescaleMp4(new DataView(bytes.buffer), s) };
     } catch (e) {
-        // (a box cut short: not one to scale)
+        // (under 8 bytes, or a box cut short: not one to scale)
         return none;
     }
 }
 
 function rescaleMp4(view: DataView, s: number): number {
-    var first = boxType(view, 0);
-    if (first !== 'ftyp' && first !== 'moov') {
-        return 0;
-    }
     var moov = findBox(view, 0, view.byteLength, 'moov');
     if (!moov || moov.at + moov.size > view.byteLength) {
         return 0;

@@ -14,7 +14,7 @@ import { afterFrame, atLoad, atShown, fadeInImages, h, isStandingBy, LAYOUT_HEIG
 import { lunaAsk } from './core/luna.js';
 import { screenAgain, signedAhead, takeScreenHdr } from './api/streams.js';
 import { language, rightToLeftRules, setLanguage, tr } from './core/i18n.js';
-import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, ownPress, sendKey, setActive, setHoldOk } from './core/keys.js';
+import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, okHeldBy, okReleased, okTakenBy, ownPress, sendKey, setActive, setHoldOk } from './core/keys.js';
 import { initPerf, mark, noteKey } from './core/perf.js';
 import { readRest } from './core/rest.js';
 import { dropped, watchScripts } from './core/problems.js';
@@ -3405,50 +3405,46 @@ var UNUSED: { [code: number]: boolean } = {};
 // OK where holding it means nothing (all but a video tile's menu and what a screen holds: screenHolds) acts as it
 // goes down, not at its release: decided by what has the focus then (ahead of keys.ts, which keeps the hold's press),
 // the press's repeats and release dropped
-var okTaken = '';
-var okAt = 0;
-var okRepeated = false;
-/** The remote's first repeat of a held key comes ~0.5 s after the press, the next every ~0.12 s: an OK later than
- * this (ms) after the one before is a new press (its release was lost: one press at most is taken for a repeat) */
-var OK_FIRST_REPEAT_MS = 800;
-var OK_REPEAT_MS = 400;
 function okFirst(code: number, isUp: boolean): boolean {
     if (code !== KEY.OK) {
         return false;
     }
-    var now = Date.now();
     if (isUp) {
-        var mine = okTaken === 'now';
-        okTaken = '';
         // (also where keys.ts drops the press: its release after a hold was lost)
         unpressTile();
-        return mine;
+        return okReleased() === 'now';
     }
     // A repeat while held: whoever took the press keeps it (a tile menu opened by the hold must not get the repeats)
-    if (okTaken && now - okAt < (okRepeated ? OK_REPEAT_MS : OK_FIRST_REPEAT_MS)) {
-        okAt = now;
-        okRepeated = true;
-        return okTaken === 'now';
+    var by = okHeldBy();
+    if (by) {
+        return by === 'now';
     }
-    okAt = now;
-    okRepeated = false;
     var tile = holdTile();
     if (tile || screenHolds()) {
-        okTaken = 'hold';
+        okTakenBy('hold');
         if (tile) {
             pressTile(tile);
         }
         return false;
     }
-    okTaken = 'now';
+    okTakenBy('now');
+    var now = Date.now();
     pressKey(KEY.OK);
     noteKey(KEY.OK, now);
     return true;
 }
 ['keydown', 'keyup'].forEach(function (type) {
     window.addEventListener(type, function (e: Event) {
-        // (a real text field has the keys: core/keys.ts setTyping)
-        if (!isTyping() && okFirst((e as KeyboardEvent).keyCode, type === 'keyup')) {
+        var code = (e as KeyboardEvent).keyCode;
+        if (isTyping()) {
+            // (a real text field has the keys: core/keys.ts setTyping. An OK down in it is no new press as the field closes)
+            if (code === KEY.OK && type === 'keyup') {
+                okReleased();
+            } else if (code === KEY.OK) {
+                okHeldBy();
+                okTakenBy('now');
+            }
+        } else if (okFirst(code, type === 'keyup')) {
             e.preventDefault();
             e.stopPropagation();
         }
@@ -3458,12 +3454,16 @@ function okFirst(code: number, isUp: boolean): boolean {
 var shell = window as unknown as { bolliKey: BolliKey };
 var shellKey = shell.bolliKey;
 shell.bolliKey = function (code: number, isUp?: boolean, pressed?: boolean) {
+    if (pressed && code === KEY.OK) {
+        // (Android tells a press from a repeat: one before it whose release was lost is over)
+        okReleased();
+    }
     if (!okFirst(code, !!isUp)) {
         shellKey(code, isUp, pressed);
     }
 };
 document.addEventListener('visibilitychange', function () {
-    okTaken = '';
+    okReleased();
     unpressTile();
     if (document.hidden) {
         own.unready();

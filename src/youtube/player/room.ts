@@ -151,6 +151,11 @@ export function refused(engine: Engine, pipe: Pipeline | null, track: { full: bo
         onFail('media');
         return false;
     }
+    // (with what a pace before left in it yet, pace.ts: no measure. That goes now, and the jump off it waits for no more)
+    if (pipe && engine.letPast && engine.letPast(track)) {
+        pipe.waits = false;
+        return true;
+    }
     if (video && !track.full && engine.heldMb) {
         learnRoom(engine.heldMb(), 'the buffer refused more' + (run ? ' during copy-protected playback' : ''), run);
     }
