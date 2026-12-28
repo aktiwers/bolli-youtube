@@ -95,18 +95,23 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private static final SecureRandom RANDOM = new SecureRandom();
     /** A licence the page is asked for is waited for this long (ms): two requests to YouTube's licence service */
     private static final long LICENCE_MS = 20000;
-    /** Prefers the OS/SoC hardware decoder OMX.amlogic.avc.decoder.awesome first when available, then other hardware
-     * video decoders before software decoders, preserving fallback and platform order within each tier. */
+    /** Prefers the OS/SoC hardware decoder OMX.amlogic.avc.decoder.awesome first, then hardware AVC/AAC decoders,
+     * and avoids falling back to software AV1/VP9 decoders when hardware decoding is available for the MIME type. */
     private static final MediaCodecSelector HARDWARE_FIRST_SELECTOR = (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
         List<MediaCodecInfo> infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
-        if (!MimeTypes.isVideo(mimeType) || infos.size() <= 1) {
+        if (infos.size() <= 1) {
+            return infos;
+        }
+        boolean isVideo = MimeTypes.isVideo(mimeType);
+        boolean isAudio = MimeTypes.isAudio(mimeType);
+        if (!isVideo && !isAudio) {
             return infos;
         }
         List<MediaCodecInfo> preferred = new ArrayList<>();
         List<MediaCodecInfo> hardware = new ArrayList<>();
         List<MediaCodecInfo> software = new ArrayList<>();
         for (MediaCodecInfo info : infos) {
-            if (info.name.equalsIgnoreCase(MainActivity.PREFERRED_VIDEO_DECODER)) {
+            if (isVideo && info.name.equalsIgnoreCase(MainActivity.PREFERRED_VIDEO_DECODER)) {
                 preferred.add(info);
             } else if (info.hardwareAccelerated || MainActivity.isHardwareDecoderName(info.name)) {
                 hardware.add(info);
@@ -117,7 +122,12 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         List<MediaCodecInfo> ordered = new ArrayList<>(infos.size());
         ordered.addAll(preferred);
         ordered.addAll(hardware);
-        ordered.addAll(software);
+        // Avoid software AV1/VP9 fallback when hardware decoding is available
+        if (ordered.isEmpty()) {
+            ordered.addAll(software);
+        } else if (!isVideo || (!MimeTypes.VIDEO_AV1.equalsIgnoreCase(mimeType) && !MimeTypes.VIDEO_VP9.equalsIgnoreCase(mimeType))) {
+            ordered.addAll(software);
+        }
         return ordered;
     };
 
@@ -227,6 +237,8 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     @Override
     public void stop() {
         free();
+        MediaCache.release();
+        PoTokenProvider.destroyActive();
     }
 
     /** The video let go (the page's stop): the layer gone, the web view opaque again; the decoders stay for the
@@ -291,6 +303,8 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             player.release();
             player = null;
         }
+        MediaCache.release();
+        PoTokenProvider.destroyActive();
         // (on a thread of its own: one being made holds its lock for the service's start)
         new Thread(() -> {
             synchronized (keySystemLock) {
@@ -315,13 +329,17 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         // (by the layer's client: no data for Net.STALL_MS a stall, the next request to another of the video's
         // networks; a host's addresses tried at almost the same time)
         HttpDataSource.Factory http = new OkHttpDataSource.Factory(Net.client()).setUserAgent(agent);
-        requests = () -> new Ranged(http.createDataSource(), this);
+        requests = MediaCache.wrap(activity, () -> new Ranged(http.createDataSource(), this));
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(activity)
                 .setEnableDecoderFallback(true)
                 .setMediaCodecSelector(HARDWARE_FIRST_SELECTOR);
         ExoPlayer made = new ExoPlayer.Builder(activity, renderers)
                 .setTrackSelector(picker).setLoadControl(loading).setLooper(Looper.getMainLooper()).setUsePlatformDiagnostics(false).build();
-        for (String kind : new String[] { "video/x-vnd.on2.vp9", "video/avc", "video/av01", "audio/mp4a-latm", "audio/opus" }) {
+        made.setTrackSelectionParameters(made.getTrackSelectionParameters().buildUpon()
+                .setMaxVideoSize(Picker.MAX_VIDEO_WIDTH, Picker.MAX_VIDEO_HEIGHT)
+                .setMaxVideoFrameRate((int) Picker.MAX_VIDEO_FPS)
+                .build());
+        for (String kind : new String[] { "video/avc", "audio/mp4a-latm", "video/x-vnd.on2.vp9", "video/av01", "audio/opus" }) {
             MediaCodecUtil.warmDecoderInfoCache(kind, false, false);
         }
         player = made;
@@ -528,6 +546,11 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         synchronized (downloads) {
             downloads.add(new long[] { bytes, ms });
         }
+    }
+
+    @Override
+    public String poToken() {
+        return web != null ? PoTokenProvider.getCachedPoToken(web.getContext()) : "";
     }
 
     /** The picture in its box: whole and in its own shape in the middle of it, the box in the web view's own pixels */

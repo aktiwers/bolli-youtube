@@ -38,6 +38,21 @@ var PLAYER = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 var VISITOR = 'https://www.youtube.com/sw.js_data';
 var VISITOR_KEY = 'youtube.visitor';
 var VISITOR_DAYS = 7;
+var POT_KEY = 'youtube.pot';
+var POT_HOURS = 6;
+/** Configurable TV client profile (used when prefs().guestClient === 'tv') */
+var TV_PROFILE = {
+    clientName: 'TVHTML5',
+    clientVersion: '7.20260401.16.00',
+    deviceMake: 'LG',
+    deviceModel: 'OLED55C7V-Z',
+    osName: 'webOS',
+    osVersion: '3.9',
+    hl: 'en',
+    timeZone: 'UTC',
+    utcOffsetMinutes: 0
+};
+var TV_NAME = '7';
 var CLIENT = {
     clientName: 'VISIONOS',
     clientVersion: '1.02',
@@ -296,6 +311,110 @@ export interface NoStreams {
     /** A tile's length lookup's refusal (iosLeft) where nobody is signed in: a start of the same video asks for itself
      * (a guest's start asks the iOS client at once: keep) */
     lookup?: boolean;
+}
+
+interface GuestSession {
+    visitorData: string;
+    poToken: string;
+    at: number;
+}
+var lastPoToken = '';
+var sessionFetching: Promise<GuestSession> | null = null;
+
+function withPot(url: string, poToken: string): string {
+    if (!url || !poToken || url.indexOf('pot=') >= 0) {
+        return url;
+    }
+    return url + (url.indexOf('?') >= 0 ? '&pot=' : '?pot=') + encodeURIComponent(poToken);
+}
+
+function readNativeSession(forceRefresh: boolean): Promise<{ visitorData: string; poToken: string } | null> {
+    var shell = typeof window !== 'undefined' ? android() : null;
+    if (!shell || !shell.guestSession) {
+        return Promise.resolve(null);
+    }
+    if (!forceRefresh) {
+        try {
+            var raw = JSON.parse(shell.guestSession() || '{}');
+            if (raw && raw.visitorData && raw.poToken) {
+                return Promise.resolve({ visitorData: String(raw.visitorData), poToken: String(raw.poToken) });
+            }
+        } catch (e) {
+            // Fall through to async WebView fetch
+        }
+    }
+    if (!shell.refreshGuestSession) {
+        return Promise.resolve(null);
+    }
+    var profile = prefs().guestClient || 'auto';
+    return new Promise<{ visitorData: string; poToken: string } | null>(function (resolve) {
+        var settled = false;
+        var w = window as unknown as { bolliGuestSession?: (json: string) => void };
+        var timer = setTimeout(function () {
+            if (!settled) {
+                settled = true;
+                resolve(null);
+            }
+        }, 12000);
+        w.bolliGuestSession = function (json: string) {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            clearTimeout(timer);
+            try {
+                var data = JSON.parse(json || '{}');
+                resolve({ visitorData: String(data.visitorData || ''), poToken: String(data.poToken || '') });
+            } catch (e) {
+                resolve(null);
+            }
+        };
+        shell!.refreshGuestSession!(forceRefresh, profile);
+    });
+}
+
+/** Invalidate cached visitorData + PO token so the next /v1/player call fetches a fresh guest session */
+export function refreshGuestSession(): Promise<GuestSession> {
+    save(VISITOR_KEY, null);
+    save(POT_KEY, null);
+    lastPoToken = '';
+    return guestSession(true);
+}
+
+/** Cached guest session: visitorData (7d) + PO token (6h) fetched via short-lived Android WebView when available */
+function guestSession(fresh: boolean): Promise<GuestSession> {
+    var storedV = load<{ id: string; at: number }>(VISITOR_KEY);
+    var storedP = load<{ token: string; at: number }>(POT_KEY);
+    var vFresh = !fresh && !!storedV && !!storedV.id && Date.now() - storedV.at < VISITOR_DAYS * 24 * 3600 * 1000;
+    var pFresh = !fresh && !!storedP && !!storedP.token && Date.now() - storedP.at < POT_HOURS * 3600 * 1000;
+    if (vFresh && (pFresh || !(typeof window !== 'undefined' && android() && android()!.refreshGuestSession))) {
+        lastPoToken = pFresh ? storedP!.token : '';
+        return Promise.resolve({ visitorData: storedV!.id, poToken: lastPoToken, at: storedV!.at });
+    }
+    if (!sessionFetching) {
+        var asked = sessionFetching = readNativeSession(fresh).then(function (got) {
+            var token = got && got.poToken || '';
+            if (token) {
+                save(POT_KEY, { token: token, at: Date.now() });
+                lastPoToken = token;
+            }
+            if (got && got.visitorData) {
+                var at = Date.now();
+                save(VISITOR_KEY, { id: got.visitorData, at: at });
+                return { visitorData: got.visitorData, poToken: lastPoToken, at: at };
+            }
+            return visitor(fresh).then(function (visitorId) {
+                return { visitorData: visitorId, poToken: lastPoToken, at: Date.now() };
+            });
+        });
+        var done = function (): void {
+            if (sessionFetching === asked) {
+                sessionFetching = null;
+            }
+        };
+        asked.then(done, done);
+    }
+    return sessionFetching;
 }
 
 /** The visitor id: the stored one while recent (unless fresh), else a new one */
@@ -1971,36 +2090,45 @@ function noStreams(e: NoStreams | { message: string }): NoStreams {
 
 /** The guest's /player request for a video, its texts in language hl (CLIENT's: English, as its reasons are read here),
  * as VISIONOS (or as the iOS client: ios) */
-function askPlayer(id: string, visitorId: string, hl: string, ios?: boolean): Promise<any> {
+function askPlayer(id: string, visitorId: string, hl: string, ios?: boolean, poToken?: string): Promise<any> {
     // (a TV test's reply in place of YouTube's, its bot check's refusal: core/fake-net.ts)
     var faked = fakedPlayer();
     if (faked) {
         return faked;
     }
-    var as: { [name: string]: unknown } = ios ? IOS : CLIENT;
+    var profile = prefs().guestClient || 'auto';
+    var useTv = !ios && profile === 'tv';
+    var useIos = ios || profile === 'ios';
+    var as: { [name: string]: unknown } = useTv ? TV_PROFILE : useIos ? IOS : CLIENT;
     var client: { [name: string]: unknown } = { visitorData: visitorId };
     for (var name in as) {
         client[name] = as[name];
     }
     client.hl = hl;
-    return postYouTubeJson<any>(PLAYER, {
+    var body: { [name: string]: unknown } = {
         context: { client: client },
         videoId: id,
         playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
         contentCheckOk: true,
         racyCheckOk: true
-    }, { 'X-YouTube-Client-Name': ios ? IOS_NAME : CLIENT_NAME, 'X-YouTube-Client-Version': String(as.clientVersion), 'X-Goog-Visitor-Id': visitorId }, ASKED + id);
+    };
+    if (poToken) {
+        body.serviceIntegrityDimensions = { poToken: poToken };
+    }
+    var playerUrl = poToken ? PLAYER + '&pot=' + encodeURIComponent(poToken) : PLAYER;
+    var clientNumber = useTv ? TV_NAME : useIos ? IOS_NAME : CLIENT_NAME;
+    return postYouTubeJson<any>(playerUrl, body, { 'X-YouTube-Client-Name': clientNumber, 'X-YouTube-Client-Version': String(as.clientVersion), 'X-Goog-Visitor-Id': visitorId }, ASKED + id);
 }
 
-/** Fetch a video's streams as VISIONOS, or as the iOS client (ios) (again: retry with a new visitor id after a bot
- * check). One VISIONOS refuses as unplayable (made for kids): a guest's from the iOS client at once; with an account
- * signed in its way first, and for a tile's length (lookup) nothing more (iosLeft) */
+/** Fetch a video's streams as VISIONOS, TV, or iOS client (again: retry with refreshed visitorData + PO token after a
+ * bot check or session error). One VISIONOS refuses as unplayable (made for kids): a guest's from the iOS client at
+ * once; with an account signed in its way first, and for a tile's length (lookup) nothing more (iosLeft) */
 function ask(id: string, again: boolean, ios?: boolean, lookup?: boolean): Promise<Streams> {
     var began = Date.now();
     var sent = 0;
-    return visitor(again).then(function (visitorId) {
+    return guestSession(again).then(function (session) {
         sent = Date.now();
-        return askPlayer(id, visitorId, CLIENT.hl, ios);
+        return askPlayer(id, session.visitorData, CLIENT.hl, ios, session.poToken);
     }).then(function (reply) {
         var answered = Date.now();
         var playable = reply && reply.playabilityStatus || {};
@@ -3032,8 +3160,8 @@ export function preferred(videos: Format[]): Format[] {
 var MAX_LINES = 1080;
 /** Auto's highest (the quality setting's ceiling): 1080p */
 export var AUTO_LINES = 1080;
-/** The highest frame rate the player plays: capped at 30 fps */
-var MAX_FPS = 30;
+/** The highest frame rate the player plays: capped at 60 fps for smooth 1080p60 */
+var MAX_FPS = 60;
 /** A song's art track (its picture the album's cover, standing still) plays no higher than this: its picture is under
  * the player's music screen (player/own-player.ts showMusic), and a tile's preview of it still looks clean */
 export var MUSIC_LINES = 360;
@@ -3260,7 +3388,7 @@ function formatOf(f: any): Format {
     var eotf = eotfOf(f);
     return {
         itag: f.itag,
-        url: f.url,
+        url: withPot(f.url, lastPoToken),
         mime: f.mimeType + (eotf ? '; eotf=' + eotf : ''),
         width: f.width || 0,
         height: f.height || 0,

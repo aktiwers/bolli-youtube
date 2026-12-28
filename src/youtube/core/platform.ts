@@ -28,6 +28,13 @@ export interface AndroidShell {
     /** The preferred read-only OS/SoC hardware video decoder name if provided by this device ("" otherwise).
      * Missing in shells built before it */
     preferredDecoder?(): string;
+    /** Cached guest session JSON ({ visitorData, poToken, at, clientProfile }). Missing in older shells */
+    guestSession?(): string;
+    /** Triggers short-lived WebView refresh of visitorData + PO token, answered via window.bolliGuestSession */
+    refreshGuestSession?(forceRefresh: boolean, clientProfile: string): void;
+    /** Configurable client profile ("auto", "tv", "visionos", "ios"). Missing in older shells */
+    getClientProfile?(): string;
+    setClientProfile?(profile: string): void;
     /** The HDR ranges the screen shows in its mode now, commas between: hdr10, hlg, hdr10+, dv ('' none, and before
      * Android 7.0). Missing in shells built before it */
     hdrTypes?(): string;

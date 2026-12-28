@@ -1486,14 +1486,14 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
     return [
         { title: tr('Playback'), settings: ([
             autoplay(),
-            pref(tr('Video quality'), tr('The quality videos start at (capped at 1080p / 30 fps)'), pic('clear_search_history'), 'quality', [
-                { value: 0, name: tr('Auto'), note: tr('as good as the video and the connection allow, up to 1080p / 30 fps') },
-                { value: HIGHEST, name: '1080p (HD)', note: tr('maximum allowed resolution (up to 30 fps)') },
+            pref(tr('Video quality'), tr('The quality videos start at (capped at 1080p / 60 fps)'), pic('clear_search_history'), 'quality', [
+                { value: 0, name: tr('Auto'), note: tr('as good as the video and the connection allow, up to 1080p / 60 fps') },
+                { value: HIGHEST, name: '1080p (HD)', note: tr('maximum allowed resolution (up to 60 fps)') },
                 { value: 720, name: '720p', note: tr('or the closest below it') },
                 { value: 480, name: '480p', note: tr('or the closest below it') }
             ]),
-            pref(tr('Max frame rate'), tr('Maximum video frame rate (capped at 30 fps)'), pic('clear_search_history'), 'maxFps', MAX_FPS_CHOICES.map(function (fps) {
-                return { value: fps, name: tr('{1} fps', fps), note: tr('maximum allowed frame rate') };
+            pref(tr('Max frame rate'), tr('Maximum video frame rate (up to 60 fps)'), pic('clear_search_history'), 'maxFps', MAX_FPS_CHOICES.map(function (fps) {
+                return { value: fps, name: tr('{1} fps', fps), note: fps === 60 ? tr('smooth 1080p60 playback') : tr('limit to 30 fps') };
             })),
             pref(tr('Video codec'), tr('The codec videos start in, chosen before the quality'), pic('clear_search_history'), 'codec', codecChoices),
             hardwareDecoder(),

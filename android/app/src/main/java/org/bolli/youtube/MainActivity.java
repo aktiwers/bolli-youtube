@@ -241,6 +241,7 @@ public class MainActivity extends Activity {
         // (back from whatever was over the app, speech recognition too)
         listening = false;
         leaving = false;
+        web.resumeTimers();
         web.onResume();
     }
 
@@ -267,6 +268,12 @@ public class MainActivity extends Activity {
         if (extra != null) {
             extra.stop();
         }
+        PoTokenProvider.destroyActive();
+        if (web != null) {
+            web.stopLoading();
+            web.pauseTimers();
+            web.onPause();
+        }
     }
 
     @Override
@@ -274,6 +281,7 @@ public class MainActivity extends Activity {
         if (extra != null) {
             extra.destroy();
         }
+        PoTokenProvider.destroyActive();
         if (recognizer != null) {
             recognizer.destroy();
         }
@@ -1249,6 +1257,34 @@ public class MainActivity extends Activity {
                 }
             }
             return "";
+        }
+
+        /** Cached guest session JSON ({ visitorData, poToken, at, clientProfile }) */
+        @JavascriptInterface
+        public String guestSession() {
+            return PoTokenProvider.getCachedJson(MainActivity.this);
+        }
+
+        /** Triggers a short-lived WebView refresh of visitorData + PO token and posts result to window.bolliGuestSession */
+        @JavascriptInterface
+        public void refreshGuestSession(boolean forceRefresh, String clientProfile) {
+            PoTokenProvider.fetchAsync(MainActivity.this, forceRefresh, clientProfile, json ->
+                    runOnUiThread(() -> {
+                        if (web != null) {
+                            web.evaluateJavascript("window.bolliGuestSession&&bolliGuestSession(" + JSONObject.quote(json) + ")", null);
+                        }
+                    }));
+        }
+
+        /** Configurable client profile ("auto", "tv", "visionos", "ios") */
+        @JavascriptInterface
+        public String getClientProfile() {
+            return PoTokenProvider.getClientProfile(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void setClientProfile(String profile) {
+            PoTokenProvider.setClientProfile(MainActivity.this, profile);
         }
 
         /** The HDR ranges the screen shows in its mode now (src/core/platform.ts hdrTypes): hdr10, hlg, hdr10+, dv,
