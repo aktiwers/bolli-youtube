@@ -63,7 +63,7 @@ final class Picker extends MappingTrackSelector {
             }
             Wish wish = type == C.TRACK_TYPE_VIDEO ? video : audio;
             TrackGroup group = groups.get(0);
-            int[] tracks = playable(group, supports[i][0], wish.id);
+            int[] tracks = playable(group, supports[i][0], wish.id, type == C.TRACK_TYPE_VIDEO);
             String[] ids = new String[tracks.length];
             for (int t = 0; t < tracks.length; t++) {
                 ids[t] = group.getFormat(tracks[t]).id;
@@ -75,14 +75,35 @@ final class Picker extends MappingTrackSelector {
         return Pair.create(configurations, selections);
     }
 
-    /** The group's tracks the device plays (the decoder is set up for the largest of them), and the wanted one in any
-     * case */
-    private static int[] playable(TrackGroup group, int[] supports, String wanted) {
+    /** Max video resolution (short side, lines) and frame rate enforced by the player */
+    private static final int MAX_VIDEO_LINES = 1080;
+    private static final float MAX_VIDEO_FPS = 30f;
+
+    /** Whether a video format stays within the 1080p / 30 fps player limit */
+    private static boolean withinVideoLimit(Format format) {
+        int shortSide = format.width > 0 && format.height > 0 ? Math.min(format.width, format.height) : format.height;
+        boolean underLines = shortSide <= 0 || shortSide <= MAX_VIDEO_LINES;
+        boolean underFps = format.frameRate <= 0f || Math.floor(format.frameRate) <= MAX_VIDEO_FPS;
+        return underLines && underFps;
+    }
+
+    /** The group's tracks the device plays within the video limit (the decoder is set up for the largest of them), and
+     * the wanted one when within the limit; falls back to supported tracks if none meet the limit */
+    private static int[] playable(TrackGroup group, int[] supports, String wanted, boolean isVideo) {
         int[] tracks = new int[group.length];
         int count = 0;
         for (int i = 0; i < group.length; i++) {
-            if (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || wanted.equals(group.getFormat(i).id)) {
+            Format format = group.getFormat(i);
+            boolean allowed = !isVideo || withinVideoLimit(format);
+            if (allowed && (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || wanted.equals(format.id))) {
                 tracks[count++] = i;
+            }
+        }
+        if (count == 0 && isVideo) {
+            for (int i = 0; i < group.length; i++) {
+                if (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || wanted.equals(group.getFormat(i).id)) {
+                    tracks[count++] = i;
+                }
             }
         }
         // (none: the first, which fails as a format the device does not play)

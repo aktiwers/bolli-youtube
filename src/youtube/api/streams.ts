@@ -3028,10 +3028,12 @@ export function preferred(videos: Format[]): Format[] {
     return pacedVideos(mine.length ? mine : videos);
 }
 
-/** The most lines the player plays: 8K, where the device plays it (supported, shown) */
-var MAX_LINES = 4320;
-/** Auto's highest (the quality setting's default): 4K, as 8K takes ~80 Mbit/s */
-export var AUTO_LINES = 2160;
+/** The most lines the player plays: capped at 1080p */
+var MAX_LINES = 1080;
+/** Auto's highest (the quality setting's ceiling): 1080p */
+export var AUTO_LINES = 1080;
+/** The highest frame rate the player plays: capped at 30 fps */
+var MAX_FPS = 30;
 /** A song's art track (its picture the album's cover, standing still) plays no higher than this: its picture is under
  * the player's music screen (player/own-player.ts showMusic), and a tile's preview of it still looks clean */
 export var MUSIC_LINES = 360;
@@ -3072,17 +3074,16 @@ export function musicArtists(s: { channel: string; description: string }): strin
 /** The highest lines a start may pick and Auto may reach for s: the quality setting's (Auto: AUTO_LINES), an art
  * track's no higher than MUSIC_LINES whatever the setting (its picture is under the music screen) */
 export function linesFor(s: { channel: string; description: string }): number {
-    var lines = prefs().quality || AUTO_LINES;
+    var lines = Math.min(MAX_LINES, prefs().quality || AUTO_LINES);
     return musicTrack(s) ? Math.min(lines, MUSIC_LINES) : lines;
 }
-/** Whether the device should get this format: up to MAX_LINES, by the short side so portrait videos count by width.
- * On Android the decoders alone decide each size and frame rate (supported: BolliAndroid.decodes). The display's
- * lines capped it before: a box whose display modes say 720 (set to 720p output, or drawing its UI at 1280x720)
- * stopped every video at 720p, "Highest available" too (a viewer's report, 2026-12-05); the frame drops that cap was
- * put in for (4K on a 1080 display, 2026-11-02) were the emulator's software decoder, a day before the decoders were
- * asked. A 4K picture on a 1080p screen is also the sharper one: YouTube gives it several times the bitrate */
+/** Whether the device should get this format: up to MAX_LINES (1080p, by the short side so portrait videos count by
+ * width) and up to MAX_FPS (30 fps). */
 function shown(f: any): boolean {
-    return !f.height || Math.min(f.width || f.height, f.height) <= MAX_LINES;
+    var maxFps = Math.min(MAX_FPS, prefs().maxFps || MAX_FPS);
+    var underLines = !f.height || Math.min(f.width || f.height, f.height) <= MAX_LINES;
+    var underFps = !f.fps || Math.floor(f.fps) <= maxFps;
+    return underLines && underFps;
 }
 
 /** The sharpest storyboard level of a /player reply's storyboards (spec: "base|w#h#count#cols#rows#interval#name#sigh|..."),
@@ -3327,8 +3328,10 @@ export function upscaledOf(f: { mimeType?: string; xtags?: string }): boolean {
  * the lowest. At the same quality and frame rate, prefer kind (the codec of the current pipeline, so it can be reused:
  * player/pipeline.ts) */
 export function pickFormat(videos: Format[], maxHeight: number, kind?: string): Format | null {
+    var limit = maxHeight ? Math.min(maxHeight, MAX_LINES) : MAX_LINES;
+    var maxFps = Math.min(MAX_FPS, prefs().maxFps || MAX_FPS);
     for (var i = 0; i < videos.length; i++) {
-        if (!maxHeight || reachOf(videos[i]) <= maxHeight) {
+        if (reachOf(videos[i]) <= limit && (!videos[i].fps || Math.floor(videos[i].fps) <= maxFps)) {
             var first = videos[i];
             // (the kept pipeline's kind only where it is the first's range: a video that starts in HDR is not taken
             // back to SDR to save a pipeline, nor the other way)

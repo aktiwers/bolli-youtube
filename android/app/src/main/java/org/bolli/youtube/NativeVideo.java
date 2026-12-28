@@ -32,6 +32,7 @@ import android.widget.FrameLayout;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -49,6 +50,8 @@ import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
 import androidx.media3.exoplayer.drm.ExoMediaDrm;
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
 import androidx.media3.exoplayer.drm.UnsupportedDrmException;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
@@ -92,6 +95,31 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private static final SecureRandom RANDOM = new SecureRandom();
     /** A licence the page is asked for is waited for this long (ms): two requests to YouTube's licence service */
     private static final long LICENCE_MS = 20000;
+    /** Prefers the OS/SoC hardware decoder OMX.amlogic.avc.decoder.awesome first when available, then other hardware
+     * video decoders before software decoders, preserving fallback and platform order within each tier. */
+    private static final MediaCodecSelector HARDWARE_FIRST_SELECTOR = (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+        List<MediaCodecInfo> infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+        if (!MimeTypes.isVideo(mimeType) || infos.size() <= 1) {
+            return infos;
+        }
+        List<MediaCodecInfo> preferred = new ArrayList<>();
+        List<MediaCodecInfo> hardware = new ArrayList<>();
+        List<MediaCodecInfo> software = new ArrayList<>();
+        for (MediaCodecInfo info : infos) {
+            if (info.name.equalsIgnoreCase(MainActivity.PREFERRED_VIDEO_DECODER)) {
+                preferred.add(info);
+            } else if (info.hardwareAccelerated || MainActivity.isHardwareDecoderName(info.name)) {
+                hardware.add(info);
+            } else {
+                software.add(info);
+            }
+        }
+        List<MediaCodecInfo> ordered = new ArrayList<>(infos.size());
+        ordered.addAll(preferred);
+        ordered.addAll(hardware);
+        ordered.addAll(software);
+        return ordered;
+    };
 
     private WebView web;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -288,7 +316,10 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         // networks; a host's addresses tried at almost the same time)
         HttpDataSource.Factory http = new OkHttpDataSource.Factory(Net.client()).setUserAgent(agent);
         requests = () -> new Ranged(http.createDataSource(), this);
-        ExoPlayer made = new ExoPlayer.Builder(activity, new DefaultRenderersFactory(activity).setEnableDecoderFallback(true))
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(activity)
+                .setEnableDecoderFallback(true)
+                .setMediaCodecSelector(HARDWARE_FIRST_SELECTOR);
+        ExoPlayer made = new ExoPlayer.Builder(activity, renderers)
                 .setTrackSelector(picker).setLoadControl(loading).setLooper(Looper.getMainLooper()).setUsePlatformDiagnostics(false).build();
         for (String kind : new String[] { "video/x-vnd.on2.vp9", "video/avc", "video/av01", "audio/mp4a-latm", "audio/opus" }) {
             MediaCodecUtil.warmDecoderInfoCache(kind, false, false);

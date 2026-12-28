@@ -40,7 +40,7 @@ import { FilterScreen } from '../api/filters.js';
 import { ALWAYS, audioLanguages, languageName, offeredLanguages } from '../api/languages.js';
 import { channelChanges, ChannelCaptions, channelList, forgetChannels, setChannel } from '../api/channel-captions.js';
 import { forgetSpeeds, keptCount, KeptSpeed, keptSpeeds, setKeptSpeed, speedChanges, speedName, SPEEDS, SpeedsOf } from '../api/speeds.js';
-import { AI_NAME, CAPTION_SIZES, Choice, CLOCK_STYLES, Choices, ChoiceSetting, HIGHEST, HomeRow, MARGINS, prefDefault, prefs, Prefs, READ_AHEADS, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
+import { AI_NAME, CAPTION_SIZES, Choice, CLOCK_STYLES, Choices, ChoiceSetting, HIGHEST, HomeRow, MARGINS, MAX_FPS_CHOICES, prefDefault, prefs, Prefs, READ_AHEADS, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
 import { keyName, shortcutOf, shortcuts } from '../api/shortcuts.js';
 import { PARTS } from '../api/sponsorblock.js';
 import { codecPlays, codecUntried, hdrBlocked, hdrState, routeState, soundName, soundPlays, SOUNDS } from '../api/streams.js';
@@ -1082,6 +1082,25 @@ export function codecChoices(): Choice[] {
     }));
 }
 
+/** Read-only hardware OMX video decoder row (OS/SoC-provided, enabled by default) */
+function hardwareDecoder(): Setting {
+    var shell = android();
+    var name = (shell && shell.preferredDecoder && shell.preferredDecoder()) || 'OMX.amlogic.avc.decoder.awesome';
+    return {
+        label: tr('Video decoder'),
+        summary: name + ' · ' + tr('Hardware OMX decoder (read-only, OS/SoC-provided)'),
+        picture: pic('clear_search_history'),
+        info: function () {
+            return [
+                tr('Video decoder: {1}', name),
+                tr('Type: Hardware OMX decoder'),
+                tr('Mode: Read-only (OS/SoC-provided)'),
+                tr('Hardware decoding is enabled and set as the default.')
+            ];
+        }
+    };
+}
+
 /** HDR's choices: On (where this device plays no HDR, api/streams.ts hdrBlocked, it says why: chosen, videos play in
  * SDR) and Off. The TV is named only where its screen shows no HDR; on Android also a decoder that takes none, Android's
  * own video player switched off (the one player there that shows it), or an app here that has no such player */
@@ -1467,16 +1486,17 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
     return [
         { title: tr('Playback'), settings: ([
             autoplay(),
-            pref(tr('Video quality'), tr('The quality videos start at'), pic('clear_search_history'), 'quality', [
-                { value: 0, name: tr('Auto'), note: tr('as good as the video and the connection allow, up to 4K') },
-                { value: HIGHEST, name: tr('Highest available'), note: tr('the best the video has, up to 8K where the TV plays it') },
-                { value: 2160, name: '4K (2160p)', note: tr('or the closest below it') },
-                { value: 1440, name: '1440p (2K)', note: tr('or the closest below it') },
-                { value: 1080, name: '1080p (HD)', note: tr('or the closest below it') },
+            pref(tr('Video quality'), tr('The quality videos start at (capped at 1080p / 30 fps)'), pic('clear_search_history'), 'quality', [
+                { value: 0, name: tr('Auto'), note: tr('as good as the video and the connection allow, up to 1080p / 30 fps') },
+                { value: HIGHEST, name: '1080p (HD)', note: tr('maximum allowed resolution (up to 30 fps)') },
                 { value: 720, name: '720p', note: tr('or the closest below it') },
                 { value: 480, name: '480p', note: tr('or the closest below it') }
             ]),
+            pref(tr('Max frame rate'), tr('Maximum video frame rate (capped at 30 fps)'), pic('clear_search_history'), 'maxFps', MAX_FPS_CHOICES.map(function (fps) {
+                return { value: fps, name: tr('{1} fps', fps), note: tr('maximum allowed frame rate') };
+            })),
             pref(tr('Video codec'), tr('The codec videos start in, chosen before the quality'), pic('clear_search_history'), 'codec', codecChoices),
+            hardwareDecoder(),
             pref('HDR', tr('Brighter highlights and more colours, where a video has them'), pic('clear_search_history'), 'hdr', hdrChoices),
             pref(tr('Super resolution'), tr('YouTube\'s sharper copies of videos uploaded in low resolution'), pic('clear_search_history'), 'upscaled',
                 onOff(tr('a video that has upscaled copies plays the sharpest'), tr('videos play no higher than they were uploaded'))),

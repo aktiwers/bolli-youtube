@@ -54,6 +54,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 public class MainActivity extends Activity {
@@ -796,13 +797,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Preferred OS/SoC hardware video decoder (read-only, enabled by default when provided by the device) */
+    static final String PREFERRED_VIDEO_DECODER = "OMX.amlogic.avc.decoder.awesome";
+
+    /** Whether a decoder name identifies a hardware decoder (or the preferred Amlogic OMX decoder) */
+    static boolean isHardwareDecoderName(String name) {
+        if (name == null) {
+            return false;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.equals(PREFERRED_VIDEO_DECODER.toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        return !lower.startsWith("omx.google.") && !lower.startsWith("c2.android.") && !lower.contains(".sw.");
+    }
+
     /** A decoder in hardware: Android 10 says so; before, Android's own software decoders are known by name */
-    private static boolean inHardware(MediaCodecInfo info) {
+    static boolean inHardware(MediaCodecInfo info) {
+        String name = info.getName();
+        if (name != null && name.equalsIgnoreCase(PREFERRED_VIDEO_DECODER)) {
+            return true;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             return info.isHardwareAccelerated();
         }
-        String name = info.getName().toLowerCase();
-        return !name.startsWith("omx.google.") && !name.startsWith("c2.android.") && !name.contains(".sw.");
+        return isHardwareDecoderName(name);
     }
 
     /** The TV's screen */
@@ -900,13 +919,15 @@ public class MainActivity extends Activity {
     /** The video types the page asks about, as Android names them (videoType) */
     private static final String[] VIDEO_TYPES = { "video/avc", "video/x-vnd.on2.vp9", "video/av01" };
 
-    /** A decoder of one of those types: whether it is in hardware, and what it takes */
+    /** A decoder of one of those types: its name, whether it is in hardware, and what it takes */
     private static final class Decoder {
+        final String name;
         final String type;
         final boolean hardware;
         final MediaCodecInfo.CodecCapabilities caps;
 
-        Decoder(String type, boolean hardware, MediaCodecInfo.CodecCapabilities caps) {
+        Decoder(String name, String type, boolean hardware, MediaCodecInfo.CodecCapabilities caps) {
+            this.name = name;
             this.type = type;
             this.hardware = hardware;
             this.caps = caps;
@@ -929,7 +950,7 @@ public class MainActivity extends Activity {
                 for (String type : info.getSupportedTypes()) {
                     for (String asked : VIDEO_TYPES) {
                         if (type.equalsIgnoreCase(asked)) {
-                            found.add(new Decoder(asked, inHardware(info), info.getCapabilitiesForType(type)));
+                            found.add(new Decoder(info.getName(), asked, inHardware(info), info.getCapabilitiesForType(type)));
                         }
                     }
                 }
@@ -1217,6 +1238,17 @@ public class MainActivity extends Activity {
         public boolean decodes(String codec, int width, int height, double fps) {
             String type = videoType(codec);
             return decoder(type, type.equals("video/av01") || Math.min(width, height) > SOFTWARE_LINES, new int[0], width, height, fps, false);
+        }
+
+        /** The preferred read-only OS/SoC hardware video decoder name if provided by this device ("" otherwise) */
+        @JavascriptInterface
+        public String preferredDecoder() {
+            for (Decoder d : decoders()) {
+                if (d.name != null && d.name.equalsIgnoreCase(PREFERRED_VIDEO_DECODER)) {
+                    return d.name;
+                }
+            }
+            return "";
         }
 
         /** The HDR ranges the screen shows in its mode now (src/core/platform.ts hdrTypes): hdr10, hlg, hdr10+, dv,
