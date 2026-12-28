@@ -1025,13 +1025,14 @@ function toldLength(s: Streams): number {
 export function install(): void {
     var w = window as unknown as { BolliVideo?: VideoShell; BolliNative?: Hook };
     var shell = w.BolliVideo as VideoShell;
-    // (a web view before Chrome 55 cuts no shape out of an element by clip-path, asked in the form cut() writes;
-    // -webkit-clip-path showed a boxed video as noise on Android 6.0's web view 44, and the shell gives Android before
-    // 7.0 no player: NativeVideo.attach. A web view that cuts shapes also has a <video>'s members on its prototype,
-    // where they can be shadowed and given back. The web view's own player plays every video there)
+    // Allow Android 6.0 / older WebView builds that expose BolliVideo even if clip-path supports() returns false.
     var css = (window as unknown as { CSS?: { supports?: (property: string, value: string) => boolean } }).CSS;
-    if (!shell || !css || !css.supports || !css.supports('clip-path', 'polygon(evenodd, 0 0, 1px 0, 1px 1px)')) {
+    var clipOk = !!(css && css.supports && css.supports('clip-path', 'polygon(evenodd, 0 0, 1px 0, 1px 1px)'));
+    if (!shell) {
         return;
+    }
+    if (!clipOk) {
+        note('native', 'clip-path check bypassed for legacy WebView');
     }
     // (a page that starts anew, the app's restart: what the page before it left in the shell's player is let go)
     shell.stop();
