@@ -84,7 +84,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private static final long REPORT_MS = 1000;
     /** The player is made this long after the app's start (ms: past the first screen's own work), once the page has
      * said hello: where its script takes no video from the shell (a web view before Chrome 55), or the page is not
-     * given the player (Android before 7.0), none is made */
+     * given the player (Android before 6.0 / API 23), none is made */
     private static final long MAKE_MS = 2500;
     /** A request that fails is tried again, RETRY_MS later for each time it has failed (RETRY_MOST_MS at most), for
      * as long as the picture has media to play; with none left, its failure after RETRIES tries again is the player's
@@ -217,11 +217,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         this.web = web;
         // As the page's own requests name the app (YouTube serves a client by it)
         agent = web.getSettings().getUserAgentString();
-        // (Android before 7.0 is not given the player: on the emulator's Android 6.0, web view 44, a video in a box (a
-        // tile's preview, a channel's header) came out as noise where a full-screen one played; whether Android's or
-        // the web view's doing is not known, so the page's script leaves such a web view out too (native.ts install).
-        // The web view's own player plays everything there, as in the builds without this layer)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        // Enabled for Android 6.0 (API 23 / Marshmallow) and newer so low-RAM TV boxes can hand playback to Media3;
+        // monitor boxed previews on older WebView builds for any surface/compositing glitches.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             web.addJavascriptInterface(new Bridge(), "BolliVideo");
         }
         makeAt = SystemClock.uptimeMillis() + MAKE_MS;
