@@ -171,17 +171,6 @@ var MISS_MS = 8000;
 var MISSES = 2;
 /** Failures the shell tells that are not its player's own: the licence, an address, the line (Report.err) */
 var NOT_OWN = ['protection', 'expired', 'network'];
-/** The shell's player given up is tried again: the web view's plays for this long (ms) after the first time, twice
- * as long after each time more, and after TRIES times for the rest of the run of the app. The best player first
- * again where what failed it has passed (it had stayed given up until the app was started anew, which on a TV can be
- * days); a device where it cannot play pays one start more at 10, 30 and 70 minutes, then none. Tried again, one
- * start without a picture gives it up (not MISSES in a row: it has failed before) */
-var BACK_MS = 10 * 60 * 1000;
-var TRIES = 3;
-
-/** The engine playing here (the element answers for it, the shell's reports are its), and the count of loads */
-var active: NativeEngine | null = null;
-var loads = 0;
 /** The engine playing here (the element answers for it, the shell's reports are its), and the count of loads */
 var active: NativeEngine | null = null;
 var loads = 0;
