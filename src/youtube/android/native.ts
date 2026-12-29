@@ -812,11 +812,11 @@ export class NativeEngine implements LivePlays {
         note(NATIVE_FAILED, why + (text ? ': ' + text : ''));
         this.notOwn = this.notOwn || NOT_OWN.indexOf(why) >= 0;
         this.stand();
-        // The shell's player itself (not the line, an address, a file or a decoder, which the page's ladder answers as
-        // its own engines'): the web view's plays the videos from here on, this one started anew where it stood from
-        // the streams in hand, told as 'player' (the account's streams alone where it was those it could not read)
-        if (why === 'player') {
-            note(NATIVE_OFF, (this.s.sabr ? 'the account\'s streams: ' : '') + giveUp(!!this.s.sabr));
+        // Strict Android AVC mode: a native decoder/media failure must not start WebView video.
+        if (why === 'player' || why === 'media') {
+            note(NATIVE_OFF, 'strict native AVC playback stopped; WebView fallback disabled');
+            this.onFail('native-required');
+            return;
         }
         this.onFail(why);
     }
