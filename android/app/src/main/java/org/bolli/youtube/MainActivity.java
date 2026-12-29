@@ -1244,8 +1244,17 @@ public class MainActivity extends Activity {
          * names (4K VP9 in the emulator's software decoder dropped frames, 2026-11-02) */
         @JavascriptInterface
         public boolean decodes(String codec, int width, int height, double fps) {
-            String type = videoType(codec);
-            return decoder(type, type.equals("video/av01") || Math.min(width, height) > SOFTWARE_LINES, new int[0], width, height, fps, false);
+            // The native playback path is intentionally AVC-only and tied to the preferred Amlogic decoder.
+            if (codec == null || !(codec.startsWith("avc1") || codec.startsWith("avc3"))) {
+                return false;
+            }
+            for (Decoder d : decoders()) {
+                if (d.name != null && d.name.equalsIgnoreCase(PREFERRED_VIDEO_DECODER)
+                        && "video/avc".equals(d.type)) {
+                    return takes(d.caps.getVideoCapabilities(), width, height, fps, false);
+                }
+            }
+            return false;
         }
 
         /** The preferred read-only OS/SoC hardware video decoder name if provided by this device ("" otherwise) */
