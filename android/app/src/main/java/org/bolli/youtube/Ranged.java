@@ -21,6 +21,9 @@ final class Ranged extends BaseDataSource {
         Sent of(Uri address);
 
         void loaded(long bytes, long ms);
+
+        /** Active PO token to attach to GVS requests ("" if none) */
+        String poToken();
     }
 
     private final HttpDataSource http;
@@ -70,7 +73,7 @@ final class Ranged extends BaseDataSource {
         // (timed from when it is sent, its answer's wait included: as the page's engines time theirs)
         since = SystemClock.elapsedRealtime();
         for (;;) {
-            asked = Net.on(format.url);
+            asked = withPot(Net.on(format.url), table.poToken());
             try {
                 http.open(new DataSpec.Builder().setUri(asked + "&range=" + position + '-' + (position + size - 1)).build());
                 break;
@@ -83,6 +86,13 @@ final class Ranged extends BaseDataSource {
             }
         }
         left = size;
+    }
+
+    private static String withPot(String url, String poToken) {
+        if (poToken == null || poToken.isEmpty() || url.contains("pot=")) {
+            return url;
+        }
+        return url + (url.indexOf('?') >= 0 ? "&pot=" : "?pot=") + Uri.encode(poToken);
     }
 
     @Override

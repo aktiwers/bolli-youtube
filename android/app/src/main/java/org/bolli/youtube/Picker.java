@@ -6,6 +6,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackGroup;
+import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.exoplayer.RendererCapabilities;
 import androidx.media3.exoplayer.RendererConfiguration;
 import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId;
@@ -38,6 +39,26 @@ final class Picker extends MappingTrackSelector {
     /** The video's SABR session, where its streams come that way (null: a guest's, a live stream's, a protected one's) */
     volatile Sabr session;
     final Wish audio = new Wish();
+    private volatile TrackSelectionParameters parameters = new TrackSelectionParameters.Builder()
+            .setMaxVideoSize(MAX_VIDEO_WIDTH, MAX_VIDEO_HEIGHT)
+            .setMaxVideoFrameRate((int) MAX_VIDEO_FPS)
+            .build();
+
+    @Override
+    public boolean isSetParametersSupported() {
+        return true;
+    }
+
+    @Override
+    public TrackSelectionParameters getParameters() {
+        return parameters;
+    }
+
+    @Override
+    public void setParameters(TrackSelectionParameters parameters) {
+        this.parameters = parameters;
+        invalidate();
+    }
 
     /** A wish's format was set: one the player does not choose among (the device is not known to play it) has it
      * choose anew, with that one in (its stream of that kind made again: a stand, where a format among them is taken
@@ -63,7 +84,11 @@ final class Picker extends MappingTrackSelector {
             }
             Wish wish = type == C.TRACK_TYPE_VIDEO ? video : audio;
             TrackGroup group = groups.get(0);
-            int[] tracks = playable(group, supports[i][0], wish.id);
+            int[] tracks = playable(group, supports[i][0], wish.id, type == C.TRACK_TYPE_VIDEO, parameters);
+            // No AVC track means no video selection. Never construct a selection from a VP9/AV1 fallback.
+            if (tracks.length == 0) {
+                continue;
+            }
             String[] ids = new String[tracks.length];
             for (int t = 0; t < tracks.length; t++) {
                 ids[t] = group.getFormat(tracks[t]).id;
@@ -75,20 +100,59 @@ final class Picker extends MappingTrackSelector {
         return Pair.create(configurations, selections);
     }
 
-    /** The group's tracks the device plays (the decoder is set up for the largest of them), and the wanted one in any
-     * case */
-    private static int[] playable(TrackGroup group, int[] supports, String wanted) {
+    /** Max video resolution (1920x1080) and frame rate (60 fps) enforced via TrackSelectionParameters */
+    static final int MAX_VIDEO_WIDTH = 1920;
+    static final int MAX_VIDEO_HEIGHT = 1080;
+    static final float MAX_VIDEO_FPS = 60f;
+
+    /** Whether a video format stays within the configured TrackSelectionParameters limit */
+    private static boolean withinVideoLimit(Format format, TrackSelectionParameters params) {
+        int maxW = params.maxVideoWidth > 0 && params.maxVideoWidth < Integer.MAX_VALUE ? params.maxVideoWidth : MAX_VIDEO_WIDTH;
+        int maxH = params.maxVideoHeight > 0 && params.maxVideoHeight < Integer.MAX_VALUE ? params.maxVideoHeight : MAX_VIDEO_HEIGHT;
+        int maxFps = params.maxVideoFrameRate > 0 && params.maxVideoFrameRate < Integer.MAX_VALUE ? params.maxVideoFrameRate : (int) MAX_VIDEO_FPS;
+        int maxShort = Math.min(maxW, maxH);
+        int maxLong = Math.max(maxW, maxH);
+        boolean underSize = true;
+        if (format.width > 0 && format.height > 0) {
+            int shortSide = Math.min(format.width, format.height);
+            int longSide = Math.max(format.width, format.height);
+            underSize = shortSide <= maxShort && longSide <= maxLong;
+        } else if (format.height > 0) {
+            underSize = format.height <= maxShort;
+        }
+        boolean underFps = format.frameRate <= 0f || Math.floor(format.frameRate) <= maxFps;
+        return underSize && underFps;
+    }
+
+    private static boolean isPreferredHardwareCodec(Format format, boolean isVideo) {
+        String mime = format.sampleMimeType != null ? format.sampleMimeType : "";
+        return isVideo ? "video/avc".equalsIgnoreCase(mime) : "audio/mp4a-latm".equalsIgnoreCase(mime);
+    }
+
+    /** The group's tracks the device plays within the video limit (preferring AVC/H.264 + AAC hardware codecs), and
+     * the wanted one when within the limit; falls back to supported tracks if none meet the limit */
+    private static int[] playable(TrackGroup group, int[] supports, String wanted, boolean isVideo, TrackSelectionParameters params) {
         int[] tracks = new int[group.length];
         int count = 0;
         for (int i = 0; i < group.length; i++) {
-            if (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || wanted.equals(group.getFormat(i).id)) {
+            Format format = group.getFormat(i);
+            boolean allowed = !isVideo || withinVideoLimit(format, params);
+            if (allowed && isPreferredHardwareCodec(format, isVideo)
+                    && (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || wanted.equals(format.id))) {
                 tracks[count++] = i;
             }
         }
-        // (none: the first, which fails as a format the device does not play)
         if (count == 0) {
-            tracks[count++] = 0;
+            for (int i = 0; i < group.length; i++) {
+                Format format = group.getFormat(i);
+                boolean allowed = !isVideo || ("video/avc".equalsIgnoreCase(format.sampleMimeType)
+                        && withinVideoLimit(format, params));
+                if (allowed && (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || wanted.equals(format.id))) {
+                    tracks[count++] = i;
+                }
+            }
         }
+        // No compatible AVC track: return none rather than selecting another codec.
         return Arrays.copyOf(tracks, count);
     }
 

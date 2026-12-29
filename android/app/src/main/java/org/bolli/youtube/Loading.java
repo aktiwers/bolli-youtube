@@ -12,14 +12,15 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator;
  * the app have, and what is behind the picture at most a quarter of that: KEPT_BEHIND). The picture starts with
  * START_MS of media in, and RESTART_MS after it ran dry. */
 final class Loading extends DefaultLoadControl {
-    static final int AHEAD_MS = 30000;
-    private static final int ALWAYS_MS = 6000;
-    private static final int BEHIND_MS = 20000;
-    private static final long BEHIND_BYTES = 16 * 1024 * 1024;
-    private static final int MOST_BYTES = (int) Math.min(64 * 1024 * 1024, Runtime.getRuntime().maxMemory() / 3);
+    static final int MIN_BUFFER_MS = 15000;
+    static final int AHEAD_MS = 20000;
+    private static final int ALWAYS_MS = 4000;
+    private static final int BEHIND_MS = 10000;
+    private static final long BEHIND_BYTES = 8 * 1024 * 1024;
+    private static final int MOST_BYTES = (int) Math.min(32 * 1024 * 1024, Runtime.getRuntime().maxMemory() / 3);
     private static final long KEPT_BEHIND = Math.min(BEHIND_BYTES, MOST_BYTES / 4);
-    private static final int START_MS = 250;
-    private static final int RESTART_MS = 1000;
+    private static final int START_MS = 1000;
+    private static final int RESTART_MS = 1500;
 
     /** The playing formats' bits a second (0: not known) */
     volatile int bitrate;
@@ -35,7 +36,7 @@ final class Loading extends DefaultLoadControl {
     volatile long mostUs;
 
     Loading() {
-        super(new DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE), AHEAD_MS, AHEAD_MS, START_MS, RESTART_MS, MOST_BYTES, false,
+        super(new DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE), MIN_BUFFER_MS, AHEAD_MS, START_MS, RESTART_MS, MOST_BYTES, false,
                 BEHIND_MS, true);
     }
 

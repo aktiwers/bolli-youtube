@@ -171,41 +171,10 @@ var MISS_MS = 8000;
 var MISSES = 2;
 /** Failures the shell tells that are not its player's own: the licence, an address, the line (Report.err) */
 var NOT_OWN = ['protection', 'expired', 'network'];
-/** The shell's player given up is tried again: the web view's plays for this long (ms) after the first time, twice
- * as long after each time more, and after TRIES times for the rest of the run of the app. The best player first
- * again where what failed it has passed (it had stayed given up until the app was started anew, which on a TV can be
- * days); a device where it cannot play pays one start more at 10, 30 and 70 minutes, then none. Tried again, one
- * start without a picture gives it up (not MISSES in a row: it has failed before) */
-var BACK_MS = 10 * 60 * 1000;
-var TRIES = 3;
-
 /** The engine playing here (the element answers for it, the shell's reports are its), and the count of loads */
 var active: NativeEngine | null = null;
 var loads = 0;
-/** The shell's player failed a video by itself, or showed no picture MISSES starts in a row (missed: how many so
- * far): the videos after it play in the web view's until then (ms; 0: not given up; Infinity: for the rest of the run) */
-var brokenUntil = 0;
 var missed = 0;
-/** The shell's player could not play the account's streams as it reads them (by SABR: an init segment that is not
- * the file's head): the web view's plays those until then, a guest's still play here */
-var plainUntil = 0;
-/** How often the shell's player was given up in this run of the app: for every video, and for the account's streams
- * alone (each its own count: the account's streams failing it says nothing of a guest's) */
-var gaveUp = 0;
-var gaveUpPlain = 0;
-
-/** The shell's player is given up (sabr: for the account's streams alone): until when the web view's plays, as a line
- * for the play log */
-function giveUp(sabr: boolean): string {
-    var times = sabr ? ++gaveUpPlain : ++gaveUp;
-    var until = times > TRIES ? Infinity : Date.now() + BACK_MS * Math.pow(2, times - 1);
-    if (sabr) {
-        plainUntil = until;
-    } else {
-        brokenUntil = until;
-    }
-    return times > TRIES ? 'the web view\'s player from here on' : 'the web view\'s player for ' + Math.round((until - Date.now()) / 60000) + ' minutes';
-}
 /** The shell's stop on its way (0: none): a load that comes first takes the shell's player as it is, its decoder
  * and its layer kept for the next video */
 var leaving = 0;
@@ -572,8 +541,8 @@ export class NativeEngine implements LivePlays {
         // no picture for that, not for the player: not counted)
         if (this.moved) {
             missed = 0;
-        } else if (!this.notOwn && (this.late || this.overdue()) && ++missed >= (gaveUp ? 1 : MISSES)) {
-            note(NATIVE_OFF, missed + (missed > 1 ? ' starts in a row' : ' start') + ' showed no picture: ' + giveUp(false));
+        } else if (!this.notOwn && (this.late || this.overdue()) && ++missed >= MISSES) {
+            note(NATIVE_OFF, missed + (missed > 1 ? ' starts in a row' : ' start') + ' showed no picture; native playback remains required');
             missed = 0;
         }
         var shell = this.shell;
@@ -812,11 +781,11 @@ export class NativeEngine implements LivePlays {
         note(NATIVE_FAILED, why + (text ? ': ' + text : ''));
         this.notOwn = this.notOwn || NOT_OWN.indexOf(why) >= 0;
         this.stand();
-        // The shell's player itself (not the line, an address, a file or a decoder, which the page's ladder answers as
-        // its own engines'): the web view's plays the videos from here on, this one started anew where it stood from
-        // the streams in hand, told as 'player' (the account's streams alone where it was those it could not read)
-        if (why === 'player') {
-            note(NATIVE_OFF, (this.s.sabr ? 'the account\'s streams: ' : '') + giveUp(!!this.s.sabr));
+        // Strict Android AVC mode: a native decoder/media failure must not start WebView video.
+        if (why === 'player' || why === 'media') {
+            note(NATIVE_OFF, 'strict native AVC playback stopped; WebView fallback disabled');
+            this.onFail('native-required');
+            return;
         }
         this.onFail(why);
     }
@@ -1025,20 +994,22 @@ function toldLength(s: Streams): number {
 export function install(): void {
     var w = window as unknown as { BolliVideo?: VideoShell; BolliNative?: Hook };
     var shell = w.BolliVideo as VideoShell;
-    // (a web view before Chrome 55 cuts no shape out of an element by clip-path, asked in the form cut() writes;
-    // -webkit-clip-path showed a boxed video as noise on Android 6.0's web view 44, and the shell gives Android before
-    // 7.0 no player: NativeVideo.attach. A web view that cuts shapes also has a <video>'s members on its prototype,
-    // where they can be shadowed and given back. The web view's own player plays every video there)
+    // Allow Android 6.0 / older WebView builds that expose BolliVideo even if clip-path supports() returns false.
     var css = (window as unknown as { CSS?: { supports?: (property: string, value: string) => boolean } }).CSS;
-    if (!shell || !css || !css.supports || !css.supports('clip-path', 'polygon(evenodd, 0 0, 1px 0, 1px 1px)')) {
+    var clipOk = !!(css && css.supports && css.supports('clip-path', 'polygon(evenodd, 0 0, 1px 0, 1px 1px)'));
+    if (!shell) {
         return;
+    }
+    if (!clipOk) {
+        note('native', 'clip-path check bypassed for legacy WebView');
     }
     // (a page that starts anew, the app's restart: what the page before it left in the shell's player is let go)
     shell.stop();
     var licensing = typeof shell.licensed === 'function';
     /** The shell's player takes videos now: the page given its key, not given up for a while */
     var usable = function (now: number): boolean {
-        return !!key && now >= brokenUntil;
+        // Strict Android mode: never hand a video to the WebView player after a native AVC failure.
+        return !!key;
     };
     w.BolliNative = {
         engine: function (video, s, failed, licence, ahead) {
@@ -1060,7 +1031,7 @@ export function install(): void {
         // the shell has a key system's way)
         plays: function (s) {
             var now = Date.now();
-            return usable(now) && !(s.sabr && now < plainUntil) && (!s.drm || licensing) && (!!s.live || toldLength(s) > 0);
+            return usable(now) && (!s.drm || licensing) && (!!s.live || toldLength(s) > 0);
         },
         get drm() {
             return licensing && usable(Date.now());
@@ -1089,7 +1060,7 @@ export function reset(): void {
         active.stop();
     }
     clearTimeout(leaving);
-    leaving = missed = gaveUp = gaveUpPlain = brokenUntil = plainUntil = 0;
+    leaving = missed = 0;
     holding = false;
     key = '';
     cutNow = '';

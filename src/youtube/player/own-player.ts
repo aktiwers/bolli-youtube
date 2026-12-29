@@ -47,7 +47,7 @@ import { holdScript, keepsScript } from '../api/player-script.js';
 import { Replays, replays } from '../api/replays.js';
 import { Segment, segmentAt, segments, skippedText } from '../api/sponsorblock.js';
 import { WatchReport } from '../api/stats.js';
-import { saidBy, saidOfVideo, botRefused, refusal, onlyYouTubePlays, protectedOnly, startedAhead, askAnew, Drm, Asking, audioOf, AudioTrack, copyIn, boostFor, signedInFirst, soundFailed, SOUNDS, someoneSignedIn, soundSignedIn, soundName, soundOf, stereoSound, stableFor, linesFor, linesOf, reachOf, readAs, Caption, captionIn, captionList, codecName, hdrOf, learnMethod, forgetGuestStreams, forgetOtherStreams, forgetStreams, Format, guestCut, guestCutAt, guestCutPassed, guestCutSeen, GUEST_LIVE_PLAYED_S, guestLivePlayed, guestLiveSeen, liveByAccount, kindOf, noneCanPlay, NoStreams, patient, pickFormat, playableStreams, preferred, hdrFailed, av1Told, onAv1Try, keeps, reread, reasonInLanguage, Sabr, sabrStreams, shortList, shortOf, streamsNow, startTrack, Storyboard, storyboardFrame, streamsBy, Streams, streamsFailure, stuckFor, switchedToSabr, unanswered, Upcoming, RATE_SURE, triedOut } from '../api/streams.js';
+import { saidBy, saidOfVideo, botRefused, refusal, onlyYouTubePlays, protectedOnly, startedAhead, askAnew, Drm, Asking, audioOf, AudioTrack, copyIn, boostFor, signedInFirst, soundFailed, SOUNDS, someoneSignedIn, soundSignedIn, soundName, soundOf, stereoSound, stableFor, linesFor, linesOf, reachOf, readAs, Caption, captionIn, captionList, codecName, hdrOf, learnMethod, forgetGuestStreams, forgetOtherStreams, forgetStreams, Format, guestCut, guestCutAt, guestCutPassed, guestCutSeen, GUEST_LIVE_PLAYED_S, guestLivePlayed, guestLiveSeen, liveByAccount, kindOf, noneCanPlay, NoStreams, patient, pickFormat, playableStreams, preferred, hdrFailed, av1Told, onAv1Try, keeps, reread, reasonInLanguage, refreshGuestSession, Sabr, sabrStreams, shortList, shortOf, streamsNow, startTrack, Storyboard, storyboardFrame, streamsBy, Streams, streamsFailure, stuckFor, switchedToSabr, unanswered, Upcoming, RATE_SURE, triedOut } from '../api/streams.js';
 import { answerAnew, setLineDown } from '../api/youtube.js';
 import { watchLaterAdd, watchLaterRemove } from '../api/menu.js';
 import { channelPicture, run, watchIn, watchInfo, WatchInfo } from '../api/watch.js';
@@ -4383,6 +4383,12 @@ export class OwnPlayer {
      * head (the engine's 'stands', or a failure of the segment to come) may have ended: YouTube is asked first
      * (liveOver), unless that was just done (asked: it was, for this failure) or the line is down (ladder.ts liveStep) */
     private failed(why: string, asked?: boolean, lineAsked?: boolean): void {
+        // Android's strict AVC path must never fall through to the WebView video element.
+        // Stop visibly instead; OK can retry the native path after the device/player is corrected.
+        if (why === 'native-required') {
+            this.stopHere('native AVC playback unavailable');
+            return;
+        }
         if ((why === 'media' || why === 'frozen' || why === 'stalled') && this.endsEarly(why)) {
             return;
         }
@@ -4626,7 +4632,19 @@ export class OwnPlayer {
                 keySystemFailed(want.id, (s.drm as Drm).system || 'widevine');
                 this.load(played);
             } else if (step === 'renew') {
-                this.load(played);
+                if (why === 'expired' && s && !byAccount(s)) {
+                    refreshGuestSession().then(function () {
+                        if (self.want === want) {
+                            self.load(played);
+                        }
+                    }, function () {
+                        if (self.want === want) {
+                            self.load(played);
+                        }
+                    });
+                } else {
+                    this.load(played);
+                }
             } else {
                 this.switchWay(by(want.id, !byAccount(s), ''), why, played);
             }

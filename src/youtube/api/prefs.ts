@@ -106,7 +106,7 @@
 // installs it by itself (api/update.ts).
 
 import { KEY as BUTTON } from '../core/keys.js';
-import { oldEngine } from '../core/platform.js';
+import { android, oldEngine } from '../core/platform.js';
 import { forget, load, save } from '../core/store.js';
 import { LOADING_SIGNS } from '../ui/signs.js';
 
@@ -123,6 +123,10 @@ export interface Prefs {
     theme: string;
     startPage: string;
     quality: number;
+    /** Maximum allowed video frame rate (up to 60 fps) */
+    maxFps: number;
+    /** Configurable guest /player client profile ('auto', 'tv', 'visionos', 'ios') */
+    guestClient: 'auto' | 'tv' | 'visionos' | 'ios';
     codec: 'auto' | 'vp9' | 'av1' | 'h264';
     /** HDR where a video has it and the device plays it (api/streams.ts streamsOf); off: every video in SDR */
     hdr: boolean;
@@ -518,8 +522,12 @@ export interface ChoiceSetting {
     choices: Choices;
 }
 
-/** The quality "Highest available": 8K's height, so a player picks the most the video and the device allow */
-export var HIGHEST = 4320;
+/** The quality "Highest available": capped at 1080p */
+export var HIGHEST = 1080;
+/** Offered max frame-rate limits (up to 60 fps for smooth 1080p60) */
+export var MAX_FPS_CHOICES = [30, 60];
+/** Offered guest /player client profiles */
+export var GUEST_CLIENTS = ['auto', 'tv', 'visionos', 'ios'];
 
 /** The settings of the TV, shared by everyone on it: the app's entry on the TV's home screen (one there is) and the
  * version check (the app on this TV, not a person). Every other setting is each account's own (and the guest's): the
@@ -593,7 +601,7 @@ var BAR_TIMES = ['length', 'remaining', 'left', 'ends'];
  * here alone: api/aislist.ts reportName falls back to it, Settings shows it from there */
 export var AI_NAME = 'anonymous-bolli-youtube-user';
 
-var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 0, codec: 'auto', hdr: true, upscaled: true, protectedBest: false, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], autoHide: [], autoHideLeft: 16, autoHideTop: 16, captions: '', captionsPerChannel: false, speed: 1, speedPerChannel: false, speedPerVideo: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionText: '', captionBack: '', captionLine: '', captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, relatedHidden: false, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
+var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], theme: 'youtube', startPage: 'home', quality: 1080, maxFps: 60, guestClient: 'auto', codec: 'auto', hdr: true, upscaled: true, protectedBest: false, sound: 'auto', preload: true, history: true, autoplay: true, autoplayWait: 10, stableVolume: false, voiceBoost: false, volume: 100, previews: 'sound', channelBanner: 'video', railOrder: [], railHidden: [], autoHide: [], autoHideLeft: 16, autoHideTop: 16, captions: '', captionsPerChannel: false, speed: 1, speedPerChannel: false, speedPerVideo: false, audioLanguage: '', captionStyle: 'words', captionSize: 100, captionText: '', captionBack: '', captionLine: '', captionLanguages: [], startSign: 'channel', startPicture: 'tile', sabr: false, nativePlayer: true, pictures: 'sharpest', replays: true, relatedHidden: false, dislikes: true, liveChat: true, chatMode: 'over', chatPosition: 'right', chatHeight: 'tall', chatBottom: 'ticker', chatSide: 'right', chatPicture: 'fit', chatBox: null, chatSize: 'normal', chatBackground: 'bubbles', chatTimes: false, chatAvatars: false, chatFade: 0,
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
     listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', clock12: false, videoClock: 'off', videoClockBar: false, videoClockEnd: false, barTime: 'length', homeContinue: true, homeNext: true, homeLater: true, homeNew: true,
     homeRowSubs: true, homeRowHome: false, homeRowLater: false, tvRows: [], cleanPicture: false, slides: true, longTitles: '', chaptersPause: false, keyboard: 'app', songScreen: 'drift', songBackground: 'blur', songStill: true, shortsRing: 'fades', shortsGlow: false, jumpOn: 'press', quickJumps: true, readAhead: 20, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
@@ -723,6 +731,16 @@ export function prefs(): Prefs {
     if (READ_AHEADS.indexOf(stored.readAhead as number) < 0) {
         delete stored.readAhead;
     }
+    // Enforce 1080p / 60 fps maximum limit on stored preferences
+    if (typeof stored.quality === 'number' && stored.quality > HIGHEST) {
+        stored.quality = HIGHEST;
+    }
+    if (MAX_FPS_CHOICES.indexOf(stored.maxFps as number) < 0) {
+        delete stored.maxFps;
+    }
+    if (GUEST_CLIENTS.indexOf(stored.guestClient as string) < 0) {
+        delete stored.guestClient;
+    }
     // (a margin not offered: the default)
     if (MARGINS.indexOf(stored.autoHideLeft as number) < 0) {
         delete stored.autoHideLeft;
@@ -790,7 +808,18 @@ export function prefDefault<K extends keyof Prefs>(name: K): Prefs[K] {
  * with sound, played there still, which the reporter had to change by hand); each account may still turn them on */
 var OLD_ENGINE: { [name: string]: unknown } = { previews: 'off', preload: false, listPreview: 'previews' };
 
+function hasPreferredAvcDecoder(): boolean {
+    if (typeof window === 'undefined') {
+        return false;
+    }
+    var shell = android();
+    return !!shell && !!shell.preferredDecoder && !!shell.preferredDecoder();
+}
+
 function defaultOf(name: string): any {
+    if (name === 'codec' && hasPreferredAvcDecoder()) {
+        return 'h264';
+    }
     return oldEngine() && name in OLD_ENGINE ? OLD_ENGINE[name] : (DEFAULTS as unknown as { [name: string]: unknown })[name];
 }
 

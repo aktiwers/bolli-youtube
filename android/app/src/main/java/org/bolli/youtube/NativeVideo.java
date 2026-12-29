@@ -32,6 +32,7 @@ import android.widget.FrameLayout;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -49,6 +50,8 @@ import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
 import androidx.media3.exoplayer.drm.ExoMediaDrm;
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
 import androidx.media3.exoplayer.drm.UnsupportedDrmException;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
@@ -81,7 +84,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private static final long REPORT_MS = 1000;
     /** The player is made this long after the app's start (ms: past the first screen's own work), once the page has
      * said hello: where its script takes no video from the shell (a web view before Chrome 55), or the page is not
-     * given the player (Android before 7.0), none is made */
+     * given the player (Android before 6.0 / API 23), none is made */
     private static final long MAKE_MS = 2500;
     /** A request that fails is tried again, RETRY_MS later for each time it has failed (RETRY_MOST_MS at most), for
      * as long as the picture has media to play; with none left, its failure after RETRIES tries again is the player's
@@ -92,6 +95,28 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private static final SecureRandom RANDOM = new SecureRandom();
     /** A licence the page is asked for is waited for this long (ms): two requests to YouTube's licence service */
     private static final long LICENCE_MS = 20000;
+    /**
+     * Strict video policy: only the named Amlogic AVC decoder may be returned for video/avc.
+     * Every other video MIME type is rejected. Audio remains independently handled by Media3's
+     * default selector so the original audio-language and track-selection behavior is preserved.
+     */
+    private static final MediaCodecSelector STRICT_AMLOGIC_AVC_SELECTOR = (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+        if (MimeTypes.isVideo(mimeType)) {
+            if (!"video/avc".equalsIgnoreCase(mimeType)) {
+                return Collections.emptyList();
+            }
+            List<MediaCodecInfo> available = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                    mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+            for (MediaCodecInfo info : available) {
+                if (info.name != null && info.name.equalsIgnoreCase(MainActivity.PREFERRED_VIDEO_DECODER)) {
+                    return Collections.singletonList(info);
+                }
+            }
+            // Deliberately return no decoder: never silently substitute another video codec or decoder.
+            return Collections.emptyList();
+        }
+        return MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+    };
 
     private WebView web;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -179,11 +204,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         this.web = web;
         // As the page's own requests name the app (YouTube serves a client by it)
         agent = web.getSettings().getUserAgentString();
-        // (Android before 7.0 is not given the player: on the emulator's Android 6.0, web view 44, a video in a box (a
-        // tile's preview, a channel's header) came out as noise where a full-screen one played; whether Android's or
-        // the web view's doing is not known, so the page's script leaves such a web view out too (native.ts install).
-        // The web view's own player plays everything there, as in the builds without this layer)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        // Enabled for Android 6.0 (API 23 / Marshmallow) and newer so low-RAM TV boxes can hand playback to Media3;
+        // monitor boxed previews on older WebView builds for any surface/compositing glitches.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             web.addJavascriptInterface(new Bridge(), "BolliVideo");
         }
         makeAt = SystemClock.uptimeMillis() + MAKE_MS;
@@ -199,6 +222,8 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     @Override
     public void stop() {
         free();
+        MediaCache.release();
+        PoTokenProvider.destroyActive();
     }
 
     /** The video let go (the page's stop): the layer gone, the web view opaque again; the decoders stay for the
@@ -263,6 +288,8 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             player.release();
             player = null;
         }
+        MediaCache.release();
+        PoTokenProvider.destroyActive();
         // (on a thread of its own: one being made holds its lock for the service's start)
         new Thread(() -> {
             synchronized (keySystemLock) {
@@ -287,10 +314,17 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         // (by the layer's client: no data for Net.STALL_MS a stall, the next request to another of the video's
         // networks; a host's addresses tried at almost the same time)
         HttpDataSource.Factory http = new OkHttpDataSource.Factory(Net.client()).setUserAgent(agent);
-        requests = () -> new Ranged(http.createDataSource(), this);
-        ExoPlayer made = new ExoPlayer.Builder(activity, new DefaultRenderersFactory(activity).setEnableDecoderFallback(true))
+        requests = MediaCache.wrap(activity, () -> new Ranged(http.createDataSource(), this));
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(activity)
+                .setEnableDecoderFallback(false)
+                .setMediaCodecSelector(STRICT_AMLOGIC_AVC_SELECTOR);
+        ExoPlayer made = new ExoPlayer.Builder(activity, renderers)
                 .setTrackSelector(picker).setLoadControl(loading).setLooper(Looper.getMainLooper()).setUsePlatformDiagnostics(false).build();
-        for (String kind : new String[] { "video/x-vnd.on2.vp9", "video/avc", "video/av01", "audio/mp4a-latm", "audio/opus" }) {
+        made.setTrackSelectionParameters(made.getTrackSelectionParameters().buildUpon()
+                .setMaxVideoSize(Picker.MAX_VIDEO_WIDTH, Picker.MAX_VIDEO_HEIGHT)
+                .setMaxVideoFrameRate((int) Picker.MAX_VIDEO_FPS)
+                .build());
+        for (String kind : new String[] { "video/avc", "audio/mp4a-latm", "audio/opus" }) {
             MediaCodecUtil.warmDecoderInfoCache(kind, false, false);
         }
         player = made;
@@ -497,6 +531,11 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         synchronized (downloads) {
             downloads.add(new long[] { bytes, ms });
         }
+    }
+
+    @Override
+    public String poToken() {
+        return web != null ? PoTokenProvider.getCachedPoToken(web.getContext()) : "";
     }
 
     /** The picture in its box: whole and in its own shape in the middle of it, the box in the web view's own pixels */
