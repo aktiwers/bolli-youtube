@@ -182,30 +182,10 @@ var TRIES = 3;
 /** The engine playing here (the element answers for it, the shell's reports are its), and the count of loads */
 var active: NativeEngine | null = null;
 var loads = 0;
-/** The shell's player failed a video by itself, or showed no picture MISSES starts in a row (missed: how many so
- * far): the videos after it play in the web view's until then (ms; 0: not given up; Infinity: for the rest of the run) */
-var brokenUntil = 0;
+/** The engine playing here (the element answers for it, the shell's reports are its), and the count of loads */
+var active: NativeEngine | null = null;
+var loads = 0;
 var missed = 0;
-/** The shell's player could not play the account's streams as it reads them (by SABR: an init segment that is not
- * the file's head): the web view's plays those until then, a guest's still play here */
-var plainUntil = 0;
-/** How often the shell's player was given up in this run of the app: for every video, and for the account's streams
- * alone (each its own count: the account's streams failing it says nothing of a guest's) */
-var gaveUp = 0;
-var gaveUpPlain = 0;
-
-/** The shell's player is given up (sabr: for the account's streams alone): until when the web view's plays, as a line
- * for the play log */
-function giveUp(sabr: boolean): string {
-    var times = sabr ? ++gaveUpPlain : ++gaveUp;
-    var until = times > TRIES ? Infinity : Date.now() + BACK_MS * Math.pow(2, times - 1);
-    if (sabr) {
-        plainUntil = until;
-    } else {
-        brokenUntil = until;
-    }
-    return times > TRIES ? 'the web view\'s player from here on' : 'the web view\'s player for ' + Math.round((until - Date.now()) / 60000) + ' minutes';
-}
 /** The shell's stop on its way (0: none): a load that comes first takes the shell's player as it is, its decoder
  * and its layer kept for the next video */
 var leaving = 0;
@@ -572,8 +552,8 @@ export class NativeEngine implements LivePlays {
         // no picture for that, not for the player: not counted)
         if (this.moved) {
             missed = 0;
-        } else if (!this.notOwn && (this.late || this.overdue()) && ++missed >= (gaveUp ? 1 : MISSES)) {
-            note(NATIVE_OFF, missed + (missed > 1 ? ' starts in a row' : ' start') + ' showed no picture: ' + giveUp(false));
+        } else if (!this.notOwn && (this.late || this.overdue()) && ++missed >= MISSES) {
+            note(NATIVE_OFF, missed + (missed > 1 ? ' starts in a row' : ' start') + ' showed no picture; native playback remains required');
             missed = 0;
         }
         var shell = this.shell;
@@ -1091,7 +1071,7 @@ export function reset(): void {
         active.stop();
     }
     clearTimeout(leaving);
-    leaving = missed = gaveUp = gaveUpPlain = brokenUntil = plainUntil = 0;
+    leaving = missed = 0;
     holding = false;
     key = '';
     cutNow = '';
