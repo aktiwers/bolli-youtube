@@ -95,40 +95,27 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     private static final SecureRandom RANDOM = new SecureRandom();
     /** A licence the page is asked for is waited for this long (ms): two requests to YouTube's licence service */
     private static final long LICENCE_MS = 20000;
-    /** Prefers the OS/SoC hardware decoder OMX.amlogic.avc.decoder.awesome first, then hardware AVC/AAC decoders,
-     * and avoids falling back to software AV1/VP9 decoders when hardware decoding is available for the MIME type. */
-    private static final MediaCodecSelector HARDWARE_FIRST_SELECTOR = (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
-        List<MediaCodecInfo> infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
-        if (infos.size() <= 1) {
-            return infos;
-        }
-        boolean isVideo = MimeTypes.isVideo(mimeType);
-        boolean isAudio = MimeTypes.isAudio(mimeType);
-        if (!isVideo && !isAudio) {
-            return infos;
-        }
-        List<MediaCodecInfo> preferred = new ArrayList<>();
-        List<MediaCodecInfo> hardware = new ArrayList<>();
-        List<MediaCodecInfo> software = new ArrayList<>();
-        for (MediaCodecInfo info : infos) {
-            if (isVideo && info.name.equalsIgnoreCase(MainActivity.PREFERRED_VIDEO_DECODER)) {
-                preferred.add(info);
-            } else if (info.hardwareAccelerated || MainActivity.isHardwareDecoderName(info.name)) {
-                hardware.add(info);
-            } else {
-                software.add(info);
+    /**
+     * Strict video policy: only the named Amlogic AVC decoder may be returned for video/avc.
+     * Every other video MIME type is rejected. Audio remains independently handled by Media3's
+     * default selector so the original audio-language and track-selection behavior is preserved.
+     */
+    private static final MediaCodecSelector STRICT_AMLOGIC_AVC_SELECTOR = (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+        if (MimeTypes.isVideo(mimeType)) {
+            if (!"video/avc".equalsIgnoreCase(mimeType)) {
+                return Collections.emptyList();
             }
+            List<MediaCodecInfo> available = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                    mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+            for (MediaCodecInfo info : available) {
+                if (info.name != null && info.name.equalsIgnoreCase(MainActivity.PREFERRED_VIDEO_DECODER)) {
+                    return Collections.singletonList(info);
+                }
+            }
+            // Deliberately return no decoder: never silently substitute another video codec or decoder.
+            return Collections.emptyList();
         }
-        List<MediaCodecInfo> ordered = new ArrayList<>(infos.size());
-        ordered.addAll(preferred);
-        ordered.addAll(hardware);
-        // Avoid software AV1/VP9 fallback when hardware decoding is available
-        if (ordered.isEmpty()) {
-            ordered.addAll(software);
-        } else if (!isVideo || (!MimeTypes.VIDEO_AV1.equalsIgnoreCase(mimeType) && !MimeTypes.VIDEO_VP9.equalsIgnoreCase(mimeType))) {
-            ordered.addAll(software);
-        }
-        return ordered;
+        return MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
     };
 
     private WebView web;
@@ -329,15 +316,15 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         HttpDataSource.Factory http = new OkHttpDataSource.Factory(Net.client()).setUserAgent(agent);
         requests = MediaCache.wrap(activity, () -> new Ranged(http.createDataSource(), this));
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(activity)
-                .setEnableDecoderFallback(true)
-                .setMediaCodecSelector(HARDWARE_FIRST_SELECTOR);
+                .setEnableDecoderFallback(false)
+                .setMediaCodecSelector(STRICT_AMLOGIC_AVC_SELECTOR);
         ExoPlayer made = new ExoPlayer.Builder(activity, renderers)
                 .setTrackSelector(picker).setLoadControl(loading).setLooper(Looper.getMainLooper()).setUsePlatformDiagnostics(false).build();
         made.setTrackSelectionParameters(made.getTrackSelectionParameters().buildUpon()
                 .setMaxVideoSize(Picker.MAX_VIDEO_WIDTH, Picker.MAX_VIDEO_HEIGHT)
                 .setMaxVideoFrameRate((int) Picker.MAX_VIDEO_FPS)
                 .build());
-        for (String kind : new String[] { "video/avc", "audio/mp4a-latm", "video/x-vnd.on2.vp9", "video/av01", "audio/opus" }) {
+        for (String kind : new String[] { "video/avc", "audio/mp4a-latm", "audio/opus" }) {
             MediaCodecUtil.warmDecoderInfoCache(kind, false, false);
         }
         player = made;
