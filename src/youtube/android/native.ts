@@ -1039,7 +1039,8 @@ export function install(): void {
     var licensing = typeof shell.licensed === 'function';
     /** The shell's player takes videos now: the page given its key, not given up for a while */
     var usable = function (now: number): boolean {
-        return !!key && now >= brokenUntil;
+        // Strict Android mode: never hand a video to the WebView player after a native AVC failure.
+        return !!key;
     };
     w.BolliNative = {
         engine: function (video, s, failed, licence, ahead) {
@@ -1061,7 +1062,7 @@ export function install(): void {
         // the shell has a key system's way)
         plays: function (s) {
             var now = Date.now();
-            return usable(now) && !(s.sabr && now < plainUntil) && (!s.drm || licensing) && (!!s.live || toldLength(s) > 0);
+            return usable(now) && (!s.drm || licensing) && (!!s.live || toldLength(s) > 0);
         },
         get drm() {
             return licensing && usable(Date.now());
