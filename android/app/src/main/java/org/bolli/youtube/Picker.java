@@ -85,6 +85,10 @@ final class Picker extends MappingTrackSelector {
             Wish wish = type == C.TRACK_TYPE_VIDEO ? video : audio;
             TrackGroup group = groups.get(0);
             int[] tracks = playable(group, supports[i][0], wish.id, type == C.TRACK_TYPE_VIDEO, parameters);
+            // No AVC track means no video selection. Never construct a selection from a VP9/AV1 fallback.
+            if (tracks.length == 0) {
+                continue;
+            }
             String[] ids = new String[tracks.length];
             for (int t = 0; t < tracks.length; t++) {
                 ids[t] = group.getFormat(tracks[t]).id;
@@ -141,23 +145,14 @@ final class Picker extends MappingTrackSelector {
         if (count == 0) {
             for (int i = 0; i < group.length; i++) {
                 Format format = group.getFormat(i);
-                boolean allowed = !isVideo || withinVideoLimit(format, params);
+                boolean allowed = !isVideo || ("video/avc".equalsIgnoreCase(format.sampleMimeType)
+                        && withinVideoLimit(format, params));
                 if (allowed && (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || wanted.equals(format.id))) {
                     tracks[count++] = i;
                 }
             }
         }
-        if (count == 0 && isVideo) {
-            for (int i = 0; i < group.length; i++) {
-                if (RendererCapabilities.getFormatSupport(supports[i]) == C.FORMAT_HANDLED || wanted.equals(group.getFormat(i).id)) {
-                    tracks[count++] = i;
-                }
-            }
-        }
-        // (none: the first, which fails as a format the device does not play)
-        if (count == 0) {
-            tracks[count++] = 0;
-        }
+        // No compatible AVC track: return none rather than selecting another codec.
         return Arrays.copyOf(tracks, count);
     }
 
