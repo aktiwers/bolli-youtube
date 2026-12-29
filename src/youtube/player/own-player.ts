@@ -4383,6 +4383,12 @@ export class OwnPlayer {
      * head (the engine's 'stands', or a failure of the segment to come) may have ended: YouTube is asked first
      * (liveOver), unless that was just done (asked: it was, for this failure) or the line is down (ladder.ts liveStep) */
     private failed(why: string, asked?: boolean, lineAsked?: boolean): void {
+        // Android's strict AVC path must never fall through to the WebView video element.
+        // Stop visibly instead; OK can retry the native path after the device/player is corrected.
+        if (why === 'native-required') {
+            this.stopHere('native AVC playback unavailable');
+            return;
+        }
         if ((why === 'media' || why === 'frozen' || why === 'stalled') && this.endsEarly(why)) {
             return;
         }
