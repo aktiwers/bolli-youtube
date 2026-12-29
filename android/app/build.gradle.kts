@@ -32,6 +32,9 @@ android {
         versionName = appVersion
         versionCode = versionCodeOf(appVersion)
         manifestPlaceholders["label"] = info["title"] as String
+        ndk {
+            abiFilters.add("armeabi-v7a")
+        }
         // A part only one app's build has (MainActivity.Extra: its class's name; null: none)
         buildConfigField("String", "EXTRA", quoted("org.bolli.youtube.NativeVideo"))
         // As the LG TV's browser names itself (the web app there: its
